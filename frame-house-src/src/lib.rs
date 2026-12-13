@@ -1201,6 +1201,7 @@ fn build_solidcraft_components(parts: &[MaterialPart]) -> Value {
     }
 
     let by_body: BTreeMap<&str, &MaterialPart> = parts.iter().map(|part| (part.body_name.as_str(), part)).collect();
+    let mut part_component_by_body = BTreeMap::<String, u64>::new();
     let mut metadata_errors = Vec::new();
     let mut assigned = 0usize;
     for component in components {
@@ -1213,6 +1214,7 @@ fn build_solidcraft_components(parts: &[MaterialPart]) -> Value {
             metadata_errors.push(json!({"тело": body, "ошибка": "SolidCraft не вернул ID компонента"}));
             continue;
         };
+        part_component_by_body.insert(body.to_string(), component_id);
         let mut section = [part.width, part.height];
         section.sort_by(|a, b| a.total_cmp(b));
         let properties = json!({
@@ -1234,13 +1236,160 @@ fn build_solidcraft_components(parts: &[MaterialPart]) -> Value {
             Err(error) => metadata_errors.push(json!({"тело": body, "ошибка": error.to_string()}))
         }
     }
+    if assigned != parts.len() || !metadata_errors.is_empty() {
+        return json!({
+            "готово": false,
+            "создано_компонентов": components.len(),
+            "метаданные_назначены": assigned,
+            "ошибки_метаданных": metadata_errors,
+            "статус": "не удалось назначить метаданные всем деталям"
+        });
+    }
+
+    // Получаем реальные ID размещений деталей, чтобы собрать настоящую иерархию компонентов.
+    let tree_raw = match commands::run("component.list", "{}") {
+        Ok(reply) => reply,
+        Err(error) => return json!({"готово": false, "статус": "не удалось прочитать дерево компонентов", "причина": error.to_string()}),
+    };
+    let tree: Value = match serde_json::from_str(&tree_raw) {
+        Ok(value) => value,
+        Err(error) => return json!({"готово": false, "статус": "не удалось разобрать дерево компонентов", "причина": error.to_string()}),
+    };
+    let mut occurrence_by_component = BTreeMap::<u64, u64>::new();
+    if let Some(nodes) = tree["components"].as_array() {
+        for node in nodes {
+            let Some(component_id) = node["id"].as_u64() else { continue; };
+            if let Some(occurrences) = node["occurrences"].as_array() {
+                for occurrence in occurrences {
+                    if occurrence["component"].as_u64() == Some(component_id) {
+                        if let Some(occurrence_id) = occurrence["id"].as_u64() {
+                            occurrence_by_component.insert(component_id, occurrence_id);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    let mut assemblies = BTreeMap::<String, (String, u64)>::new();
+    let mut subassemblies = Vec::new();
+    let mut groups: BTreeMap<(String, String), (String, String, Vec<String>)> = BTreeMap::new();
+    for part in parts {
+        let entry = groups.entry((part.assembly_id.clone(), part.subassembly_id.clone()))
+            .or_insert_with(|| (part.assembly_name.clone(), part.subassembly_name.clone(), Vec::new()));
+        entry.2.push(part.body_name.clone());
+    }
+
+    for ((assembly_id, subassembly_id), (assembly_name, subassembly_name, bodies)) in groups {
+        let assembly_component = if let Some((_, id)) = assemblies.get(&assembly_id) {
+            *id
+        } else {
+            let raw = match commands::run("component.create", &json!({
+                "name": format!("{} [{}]", assembly_name, assembly_id),
+                "parent": 0,
+                "activate": false,
+                "grounded": false
+            }).to_string()) {
+                Ok(reply) => reply,
+                Err(error) => return json!({"готово": false, "статус": "не удалось создать сборку", "сборка": assembly_id, "причина": error.to_string()}),
+            };
+            let value: Value = match serde_json::from_str(&raw) {
+                Ok(value) => value,
+                Err(error) => return json!({"готово": false, "статус": "не удалось разобрать ответ создания сборки", "сборка": assembly_id, "причина": error.to_string()}),
+            };
+            let Some(id) = value["component"].as_u64() else {
+                return json!({"готово": false, "статус": "SolidCraft не вернул ID сборки", "сборка": assembly_id});
+            };
+            if let Err(error) = commands::run("component.metadata.set", &json!({
+                "component": id,
+                "part_number": assembly_id,
+                "description": assembly_name,
+                "properties": {"assembly_id": assembly_id, "assembly": assembly_name}
+            }).to_string()) {
+                return json!({"готово": false, "статус": "не удалось назначить свойства сборки", "сборка": assembly_id, "причина": error.to_string()});
+            }
+            assemblies.insert(assembly_id.clone(), (assembly_name.clone(), id));
+            id
+        };
+
+        let raw = match commands::run("component.create", &json!({
+            "name": format!("{} [{}]", subassembly_name, subassembly_id),
+            "parent": assembly_component,
+            "activate": false,
+            "grounded": false
+        }).to_string()) {
+            Ok(reply) => reply,
+            Err(error) => return json!({"готово": false, "статус": "не удалось создать подсборку", "подсборка": subassembly_id, "причина": error.to_string()}),
+        };
+        let value: Value = match serde_json::from_str(&raw) {
+            Ok(value) => value,
+            Err(error) => return json!({"готово": false, "статус": "не удалось разобрать ответ создания подсборки", "подсборка": subassembly_id, "причина": error.to_string()}),
+        };
+        let Some(subassembly_component) = value["component"].as_u64() else {
+            return json!({"готово": false, "статус": "SolidCraft не вернул ID подсборки", "подсборка": subassembly_id});
+        };
+        if let Err(error) = commands::run("component.metadata.set", &json!({
+            "component": subassembly_component,
+            "part_number": subassembly_id,
+            "description": subassembly_name,
+            "properties": {
+                "assembly_id": assembly_id,
+                "assembly": assembly_name,
+                "subassembly_id": subassembly_id,
+                "subassembly": subassembly_name
+            }
+        }).to_string()) {
+            return json!({"готово": false, "статус": "не удалось назначить свойства подсборки", "подсборка": subassembly_id, "причина": error.to_string()});
+        }
+
+        let mut occurrence_ids = Vec::new();
+        for body in &bodies {
+            let Some(part_component) = part_component_by_body.get(body).copied() else {
+                return json!({"готово": false, "статус": "не найден компонент детали", "тело": body});
+            };
+            let Some(occurrence_id) = occurrence_by_component.get(&part_component).copied() else {
+                return json!({"готово": false, "статус": "не найдено размещение компонента детали", "тело": body, "component": part_component});
+            };
+            occurrence_ids.push(occurrence_id);
+        }
+        let moved_raw = match commands::run("browser.reparent", &json!({
+            "occurrences": occurrence_ids,
+            "component": subassembly_component
+        }).to_string()) {
+            Ok(reply) => reply,
+            Err(error) => return json!({"готово": false, "статус": "не удалось собрать детали в подсборку", "подсборка": subassembly_id, "причина": error.to_string()}),
+        };
+        let moved: Value = serde_json::from_str(&moved_raw).unwrap_or_else(|_| json!({"ответ": moved_raw}));
+        let moved_count = moved["occurrences"].as_array().map(Vec::len).unwrap_or(0);
+        if moved_count != occurrence_ids.len() {
+            return json!({
+                "готово": false,
+                "статус": "число перемещённых компонентов не совпало с числом деталей подсборки",
+                "подсборка": subassembly_id,
+                "ожидалось": occurrence_ids.len(),
+                "перемещено": moved_count
+            });
+        }
+        subassemblies.push(json!({
+            "сборка_id": assembly_id,
+            "сборка": assembly_name,
+            "component_сборки": assembly_component,
+            "подсборка_id": subassembly_id,
+            "подсборка": subassembly_name,
+            "component": subassembly_component,
+            "деталей": bodies.len(),
+            "размещений_перемещено": moved_count
+        }));
+    }
+
     json!({
-        "готово": assigned == parts.len() && metadata_errors.is_empty(),
-        "создано_компонентов": components.len(),
+        "готово": true,
+        "создано_компонентов_деталей": components.len(),
         "метаданные_назначены": assigned,
-        "ошибки_метаданных": metadata_errors,
+        "сборок": assemblies.len(),
+        "подсборок": subassemblies,
         "страниц_спецификаций": pages.len(),
-        "примечание": "Каждая деталь перенесена в отдельный компонент SolidCraft; геометрия сохраняет исходное положение."
+        "примечание": "Каждая доска и балка является отдельным компонентом SolidCraft. Детали размещены внутри реальных компонентов сборок и подсборок; исходные мировые координаты сохранены."
     })
 }
 
