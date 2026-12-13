@@ -4,6 +4,52 @@ use craft::plugin::commands;
 use craft::plugin::types::{FieldFailure, PluginError};
 use exports::craft::plugin::entry::Guest;
 use serde_json::{Value, json};
+use std::cell::RefCell;
+use std::collections::BTreeMap;
+
+#[derive(Clone)]
+struct MaterialPart { name: String, length: f64, width: f64, height: f64 }
+
+thread_local! {
+    static MATERIAL_PARTS: RefCell<Vec<MaterialPart>> = const { RefCell::new(Vec::new()) };
+}
+fn reset_material_parts() { MATERIAL_PARTS.with(|parts| parts.borrow_mut().clear()); }
+fn record_material_part(name: &str, length: f64, width: f64, height: f64) {
+    MATERIAL_PARTS.with(|parts| parts.borrow_mut().push(MaterialPart {
+        name: name.to_string(), length, width, height
+    }));
+}
+fn material_schedule_json() -> Value {
+    let parts = MATERIAL_PARTS.with(|items| items.borrow().clone());
+    let mut groups: BTreeMap<(u64,u64,u64),u32> = BTreeMap::new();
+    let mut rows = Vec::new();
+    let mut csv = String::from("Наименование;Сечение, мм;Длина, мм;Количество\n");
+    let mut total_volume = 0.0;
+    let mut total_length = 0.0;
+    for part in &parts {
+        let length = part.length.max(part.width).max(part.height);
+        let mut section = [part.length, part.width, part.height];
+        section.sort_by(|a,b| a.total_cmp(b));
+        let (w,h) = (section[0],section[1]);
+        let key = ((length*10.0).round() as u64,(w*10.0).round() as u64,(h*10.0).round() as u64);
+        *groups.entry(key).or_insert(0) += 1;
+        total_volume += part.length*part.width*part.height/1_000_000_000.0;
+        total_length += length/1000.0;
+        rows.push(json!({"наименование":part.name,"длина_мм":(length*10.0).round()/10.0,
+            "ширина_сечения_мм":(w*10.0).round()/10.0,"высота_сечения_мм":(h*10.0).round()/10.0}));
+        csv.push_str(&format!("{};{}x{};{};1\n",part.name.replace(';',","),
+            (w*10.0).round()/10.0,(h*10.0).round()/10.0,(length*10.0).round()/10.0));
+    }
+    let grouped: Vec<Value> = groups.into_iter().map(|((l,w,h),qty)| {
+        let (length,width,height)=(l as f64/10.0,w as f64/10.0,h as f64/10.0);
+        json!({"сечение_мм":format!("{}×{}",width,height),"длина_мм":length,"количество":qty,
+            "суммарная_длина_м":(length*qty as f64/1000.0*100.0).round()/100.0})
+    }).collect();
+    json!({"деталей_в_ведомости":parts.len(),
+        "суммарная_длина_пиломатериала_м":(total_length*100.0).round()/100.0,
+        "ориентировочный_объём_м3":(total_volume*1000.0).round()/1000.0,
+        "группировка_по_сечению_и_длине":grouped,"поштучная_ведомость":rows,"csv":csv})
+}
 
 struct Plugin;
 
@@ -26,6 +72,7 @@ impl Guest for Plugin {
         if entry != "create-frame-house" {
             return Err(invalid("entry", format!("Неизвестная операция: {entry}")));
         }
+        reset_material_parts();
         let p: Value = serde_json::from_str(&params)
             .map_err(|e| invalid("params", format!("Не удалось прочитать параметры: {e}")))?;
 
@@ -225,6 +272,7 @@ impl Guest for Plugin {
             "фронтонных_стоек": gable_studs,
             "укосин_стен": wall_braces,
             "создано_тел": count,
+            "ведомость_пиломатериалов": material_schedule_json(),
             "вертикальных_стоек_и_коротышей": studs,
             "элементов_обвязки_и_подоконников": plates,
             "перемычек": headers,
@@ -701,6 +749,7 @@ fn make_box(name: &str, length: f64, width: f64, height: f64, corner: [f64; 3]) 
         "body_name": name
     });
     commands::run("solid.box", &args.to_string())?;
+    record_material_part(name, length, width, height);
     Ok(())
 }
 
