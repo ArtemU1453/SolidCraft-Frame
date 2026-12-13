@@ -194,26 +194,47 @@ fn export_material_schedule(schedule: &Value) -> String {
         csv.push_str(&format!("Примечание каталога;{}\r\n", csv_escape(note)));
     }
 
-    csv.push_str("\r\nГЕОМЕТРИЧЕСКИЕ КАНДИДАТЫ НА СОЕДИНЕНИЯ\r\nДеталь А;Деталь Б;Плоскость контакта;X, мм;Y, мм;Z, мм;Площадь контакта, мм²\r\n");
+    csv.push_str("\r\nКОНТАКТЫ ПО ГРАНЯМ\r\nДеталь А;Деталь Б;Плоскость;X, мм;Y, мм;Z, мм;Площадь оболочек, мм²;Приближённая геометрия\r\n");
     let geometry = &schedule["геометрический_реестр_контактов"]["реестр"];
     if let Some(contacts) = geometry["контакты"].as_array() {
         for contact in contacts {
             let coords = contact["координаты_мм"].as_array();
             let coordinate = |index: usize| coords.and_then(|items| items.get(index))
                 .and_then(Value::as_f64).map(format_mm).unwrap_or_default();
-            let area = contact["площадь_контакта_мм2"].as_f64().map(format_mm).unwrap_or_default();
-            csv.push_str(&format!("{};{};{};{};{};{};{}\r\n",
+            let area = contact["площадь_контакта_оболочек_мм2"].as_f64().map(format_mm).unwrap_or_default();
+            csv.push_str(&format!("{};{};{};{};{};{};{};{}\r\n",
                 csv_escape(contact["деталь_а"].as_str().unwrap_or("")),
                 csv_escape(contact["деталь_б"].as_str().unwrap_or("")),
                 csv_escape(contact["плоскость"].as_str().unwrap_or("")),
-                coordinate(0), coordinate(1), coordinate(2), area));
+                coordinate(0), coordinate(1), coordinate(2), area,
+                contact["приближённая_геометрия"].as_bool().unwrap_or(false)));
         }
     }
-    let total_contacts = geometry["всего_геометрических_контактов"].as_u64().unwrap_or(0);
-    let shown_contacts = geometry["записей_показано"].as_u64().unwrap_or(0);
-    let omitted_contacts = geometry["записей_не_поместилось"].as_u64().unwrap_or(0);
-    csv.push_str(&format!("ИТОГО геометрических кандидатов;{};Показано;{};Не помещено;{}\r\n",
+    let total_contacts = geometry["всего_контактов_по_грани"].as_u64().unwrap_or(0);
+    let shown_contacts = geometry["контактов_показано"].as_u64().unwrap_or(0);
+    let omitted_contacts = geometry["записей_контактов_не_поместилось"].as_u64().unwrap_or(0);
+    csv.push_str(&format!("ИТОГО контактов по граням;{};Показано;{};Не помещено;{}\r\n",
         total_contacts, shown_contacts, omitted_contacts));
+
+    csv.push_str("\r\nПЕРЕСЕЧЕНИЯ ГЕОМЕТРИЧЕСКИХ ОБОЛОЧЕК\r\nДеталь А;Деталь Б;Перекрытие X, мм;Перекрытие Y, мм;Перекрытие Z, мм;Объём оболочек, мм³;Приближённая геометрия\r\n");
+    if let Some(intersections) = geometry["пересечения"].as_array() {
+        for item in intersections {
+            let overlap = item["перекрытие_по_XYZ_мм"].as_array();
+            let dimension = |index: usize| overlap.and_then(|items| items.get(index))
+                .and_then(Value::as_f64).map(format_mm).unwrap_or_default();
+            let volume = item["объём_пересечения_оболочек_мм3"].as_f64().map(format_mm).unwrap_or_default();
+            csv.push_str(&format!("{};{};{};{};{};{};{}\r\n",
+                csv_escape(item["деталь_а"].as_str().unwrap_or("")),
+                csv_escape(item["деталь_б"].as_str().unwrap_or("")),
+                dimension(0), dimension(1), dimension(2), volume,
+                item["приближённая_геометрия"].as_bool().unwrap_or(false)));
+        }
+    }
+    let total_intersections = geometry["всего_пересечений_оболочек"].as_u64().unwrap_or(0);
+    let shown_intersections = geometry["пересечений_показано"].as_u64().unwrap_or(0);
+    let omitted_intersections = geometry["записей_пересечений_не_поместилось"].as_u64().unwrap_or(0);
+    csv.push_str(&format!("ИТОГО пересечений оболочек;{};Показано;{};Не помещено;{}\r\n",
+        total_intersections, shown_intersections, omitted_intersections));
     if let Some(warning) = geometry["предупреждение"].as_str() {
         csv.push_str(&format!("Ограничение реестра;{}\r\n", csv_escape(warning)));
     }
