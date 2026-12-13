@@ -1217,6 +1217,41 @@ impl Guest for Plugin {
             top_plates, corner_posts, [width - stud_depth, stud_depth, 0.0], right_door, right_window,
             &mut count, &mut studs, &mut plates, &mut headers)?;
 
+        // C17: физический каркас простых внутренних перегородок.
+        // Поддерживаются только оси, параллельные X или Y; диагональные стены
+        // отклоняются до создания тел, чтобы не выдавать осевые коробки за повёрнутую геометрию.
+        let mut internal_wall_count = 0u32;
+        for wall in &internal_walls {
+            let dx = wall.end[0] - wall.start[0];
+            let dy = wall.end[1] - wall.start[1];
+            let along_x = dy.abs() <= 0.01 && dx.abs() > 0.01;
+            let along_y = dx.abs() <= 0.01 && dy.abs() > 0.01;
+            let length = dx.abs().max(dy.abs());
+            if !along_x && !along_y {
+                return Err(invalid("internal_walls", format!(
+                    "Перегородка «{}» расположена по диагонали. В версии C17 поддерживаются только оси, параллельные X или Y.",
+                    wall.name
+                )));
+            }
+            if length < 2.0 * stud_width + stud_width {
+                return Err(invalid("internal_walls", format!(
+                    "Перегородка «{}» слишком короткая для двух крайних стоек и принятого сечения.",
+                    wall.name
+                )));
+            }
+            if wall.height <= (top_plates as f64 + 1.0) * stud_width {
+                return Err(invalid("internal_walls", format!(
+                    "Высота перегородки «{}» недостаточна для выбранного числа обвязок и сечения.",
+                    wall.name
+                )));
+            }
+            build_internal_partition(
+                wall, along_x, stud_width, stud_depth, spacing, top_plates,
+                &mut count, &mut studs, &mut plates
+            )?;
+            internal_wall_count += 1;
+        }
+
         let mut wall_braces = 0u32;
         if wall_bracing_enabled {
             wall_braces = build_wall_bracing(
@@ -1275,7 +1310,7 @@ impl Guest for Plugin {
         let fastener_family = p["fastener_catalog_family"].as_str().unwrap_or("socket_head_cap_screw");
         let fastener_catalog = inspect_fastener_catalog(inspect_catalog, fastener_family);
         let mut material_metadata = json!({
-            "schema": 13,
+            "schema": 14,
             "граф_стен": wall_graph.clone(),
             "реестр_деталей": material_schedule["поштучная_ведомость"].clone(),
             "реестр_сборок": material_schedule["реестр_сборок"].clone(),
@@ -1420,7 +1455,7 @@ impl Guest for Plugin {
             "левый_оконный_проём": left_window.is_some(),
             "правый_дверной_проём": right_door.is_some(),
             "правый_оконный_проём": right_window.is_some(),
-            "стен": 4,
+            "стен": 4 + internal_wall_count,\n            "внутренних_перегородок_создано": internal_wall_count,
             "примечание": "Дверные и оконные проёмы с усилением доступны на всех четырёх стенах."
         }).to_string())
     }
@@ -3220,6 +3255,60 @@ fn build_floor_frame(
             *count += 1;
             *plates += 1;
         }
+    }
+    Ok(())
+}
+
+fn build_internal_partition(
+    wall: &WallAxisDefinition, along_x: bool, sw: f64, sd: f64,
+    spacing: f64, top_count: u32,
+    count: &mut u32, studs: &mut u32, plates: &mut u32
+) -> Result<(), PluginError> {
+    let length = if along_x {
+        (wall.end[0] - wall.start[0]).abs()
+    } else {
+        (wall.end[1] - wall.start[1]).abs()
+    };
+    let stud_height = wall.height - (top_count as f64 + 1.0) * sw;
+    let base_x = wall.start[0].min(wall.end[0]);
+    let base_y = wall.start[1].min(wall.end[1]);
+    let (plate_length, plate_width, plate_corner) = if along_x {
+        (length, sd, [base_x, base_y - sd / 2.0, 0.0])
+    } else {
+        (sd, length, [base_x - sd / 2.0, base_y, 0.0])
+    };
+
+    make_box_role(
+        &format!("{} — нижняя обвязка", wall.name),
+        "bottom_plate", plate_length, plate_width, sw, plate_corner
+    )?;
+    *count += 1;
+    *plates += 1;
+
+    for layer in 0..top_count {
+        let mut corner = plate_corner;
+        corner[2] = sw + stud_height + layer as f64 * sw;
+        make_box_role(
+            &format!("{} — верхняя обвязка {}", wall.name, layer + 1),
+            "top_plate", plate_length, plate_width, sw, corner
+        )?;
+        *count += 1;
+        *plates += 1;
+    }
+
+    let positions = stud_positions(length, sw, spacing);
+    for (index, position) in positions.iter().enumerate() {
+        let (stud_length, stud_width, corner) = if along_x {
+            (sw, sd, [base_x + position - sw / 2.0, base_y - sd / 2.0, sw])
+        } else {
+            (sd, sw, [base_x - sd / 2.0, base_y + position - sw / 2.0, sw])
+        };
+        make_box_role(
+            &format!("{} — стойка {}", wall.name, index + 1),
+            "wall_stud", stud_length, stud_width, stud_height, corner
+        )?;
+        *count += 1;
+        *studs += 1;
     }
     Ok(())
 }
