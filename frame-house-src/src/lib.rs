@@ -72,8 +72,20 @@ impl Guest for Plugin {
             })
         } else { None };
 
+        let rear_door = if p["rear_door_enabled"].as_bool().unwrap_or(false) {
+            Some(Opening { left: number(&p, "rear_door_offset", 900.0)?,
+                width: number(&p, "rear_door_width", 900.0)?, bottom: 0.0,
+                height: number(&p, "rear_door_height", 2100.0)?, is_door: true })
+        } else { None };
+        let rear_window = if p["rear_window_enabled"].as_bool().unwrap_or(false) {
+            Some(Opening { left: number(&p, "rear_window_offset", 3000.0)?,
+                width: number(&p, "rear_window_width", 1200.0)?,
+                bottom: number(&p, "rear_window_sill", 900.0)?,
+                height: number(&p, "rear_window_height", 1200.0)?, is_door: false })
+        } else { None };
+
         let stud_top = wall_height - top_plates as f64 * stud_width;
-        for (name, opening) in [("дверь", door), ("окно", window)] {
+        for (name, opening) in [("передняя дверь", door), ("переднее окно", window), ("задняя дверь", rear_door), ("заднее окно", rear_window)] {
             if let Some(o) = opening {
                 if o.width < 2.0 * stud_width || o.left < 2.0 * stud_width
                     || o.right() > width - 2.0 * stud_width
@@ -84,9 +96,11 @@ impl Guest for Plugin {
                 }
             }
         }
-        if let (Some(d), Some(w)) = (door, window) {
-            if d.left < w.right() + 2.0 * stud_width && w.left < d.right() + 2.0 * stud_width {
-                return Err(invalid("openings", "Дверной и оконный проёмы пересекаются или расположены слишком близко друг к другу."));
+        for (d, w) in [(door, window), (rear_door, rear_window)] {
+            if let (Some(d), Some(w)) = (d, w) {
+                if d.left < w.right() + 2.0 * stud_width && w.left < d.right() + 2.0 * stud_width {
+                    return Err(invalid("openings", "Дверной и оконный проёмы одной стены пересекаются или расположены слишком близко."));
+                }
             }
         }
 
@@ -95,12 +109,13 @@ impl Guest for Plugin {
         let mut plates = 0u32;
         let mut headers = 0u32;
 
-        build_front_wall(width, wall_height, stud_width, stud_depth, spacing, top_plates,
+        build_front_wall("Передняя стена", width, wall_height, stud_width, stud_depth, spacing, top_plates,
             corner_posts, [0.0, 0.0, 0.0], door, window,
             &mut count, &mut studs, &mut plates, &mut headers)?;
 
-        build_long_wall("Задняя стена", width, wall_height, stud_width, stud_depth, spacing,
-            top_plates, corner_posts, [0.0, depth - stud_depth, 0.0], &mut count, &mut studs, &mut plates)?;
+        build_front_wall("Задняя стена", width, wall_height, stud_width, stud_depth, spacing, top_plates,
+            corner_posts, [0.0, depth - stud_depth, 0.0], rear_door, rear_window,
+            &mut count, &mut studs, &mut plates, &mut headers)?;
 
         let side_length = depth - 2.0 * stud_depth;
         build_side_wall("Левая стена", side_length, wall_height, stud_width, stud_depth, spacing,
@@ -120,32 +135,34 @@ impl Guest for Plugin {
             "перемычек": headers,
             "дверной_проём": door.is_some(),
             "оконный_проём": window.is_some(),
+            "задний_дверной_проём": rear_door.is_some(),
+            "задний_оконный_проём": rear_window.is_some(),
             "стен": 4,
-            "примечание": "Проёмы и их усиления построены на передней стене. Остальные стены сплошные."
+            "примечание": "Дверные и оконные проёмы с усилением доступны на передней и задней стенах. Боковые стены пока сплошные."
         }).to_string())
     }
 }
 
 fn build_front_wall(
-    length: f64, height: f64, sw: f64, sd: f64, spacing: f64,
+    wall_label: &str, length: f64, height: f64, sw: f64, sd: f64, spacing: f64,
     top_count: u32, corner_posts: bool, origin: [f64; 3],
     door: Option<Opening>, window: Option<Opening>,
     count: &mut u32, studs: &mut u32, plates: &mut u32, headers: &mut u32
 ) -> Result<(), PluginError> {
     let stud_height = height - (top_count as f64 + 1.0) * sw;
     if let Some(d) = door {
-        make_box("Передняя стена — нижняя обвязка слева от двери", d.left, sd, sw, origin)?;
-        make_box("Передняя стена — нижняя обвязка справа от двери", length - d.right(), sd, sw,
+        make_box("{wall_label} — нижняя обвязка слева от двери", d.left, sd, sw, origin)?;
+        make_box("{wall_label} — нижняя обвязка справа от двери", length - d.right(), sd, sw,
             [d.right(), origin[1], origin[2]])?;
         *count += 2; *plates += 2;
     } else {
-        make_box("Передняя стена — нижняя обвязка", length, sd, sw, origin)?;
+        make_box("{wall_label} — нижняя обвязка", length, sd, sw, origin)?;
         *count += 1; *plates += 1;
     }
 
     for layer in 0..top_count {
         let z = sw + stud_height + layer as f64 * sw;
-        make_box(&format!("Передняя стена — верхняя обвязка {}", layer + 1), length, sd, sw,
+        make_box(&format!("{wall_label} — верхняя обвязка {}", layer + 1), length, sd, sw,
             [origin[0], origin[1], z])?;
         *count += 1; *plates += 1;
     }
@@ -164,18 +181,18 @@ fn build_front_wall(
         let inside_opening = [door, window].iter().flatten()
             .any(|o| left < o.right() + sw && right > o.left - sw);
         if !inside_opening {
-            make_box(&format!("Передняя стена — стойка {}", i + 1), sw, sd, stud_height,
+            make_box(&format!("{wall_label} — стойка {}", i + 1), sw, sd, stud_height,
                 [origin[0] + left, origin[1], origin[2] + sw])?;
             *count += 1; *studs += 1;
         }
     }
 
     if let Some(o) = door {
-        add_opening_frame("Дверь", o, sw, sd, stud_height, spacing, origin,
+        add_opening_frame(&format!("{wall_label} — дверь"), o, sw, sd, stud_height, spacing, origin,
             count, studs, plates, headers)?;
     }
     if let Some(o) = window {
-        add_opening_frame("Окно", o, sw, sd, stud_height, spacing, origin,
+        add_opening_frame(&format!("{wall_label} — окно"), o, sw, sd, stud_height, spacing, origin,
             count, studs, plates, headers)?;
     }
     Ok(())
@@ -210,10 +227,10 @@ fn add_opening_frame(
     *count += 1; *headers += 1;
 
     if !o.is_door {
-        make_box("Окно — подоконная доска", o.width, sd, sw,
+        make_box(&format!("{label} — подоконная доска"), o.width, sd, sw,
             [origin[0] + o.left, origin[1], origin[2] + o.bottom])?;
         *count += 1; *plates += 1;
-        add_cripples("Окно — короткие стойки под подоконником", o.left, o.right(),
+        add_cripples(&format!("{label} — короткие стойки под подоконником"), o.left, o.right(),
             origin[2] + sw, origin[2] + o.bottom, sw, sd, spacing, origin[1], count, studs)?;
     }
 
