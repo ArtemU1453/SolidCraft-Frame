@@ -655,7 +655,8 @@
     "limits": {
       "fuel": 1000000000,
       "memory_mib": 32,
-      "deadline_ms": 10000
+      "deadline_ms": 10000,
+      "host_calls": 2000
     }
   }
 }
