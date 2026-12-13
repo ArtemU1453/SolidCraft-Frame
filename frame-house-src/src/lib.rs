@@ -305,6 +305,7 @@ fn build_wall_bracing(
     commands::run("sketch.options", &json!({"sketch_3d":true}).to_string())?;
 
     let mut created = 0u32;
+    let mut brace_lengths = Vec::new();
     let wall_top = wall_height - sw / 2.0;
     let wall_bottom = sw / 2.0;
 
@@ -336,6 +337,10 @@ fn build_wall_bracing(
                      [fixed, bay_end + offset, wall_top])
                 };
                 commands::run("sketch.line3d", &json!({"points":[p1,p2]}).to_string())?;
+                let dx = p2[0] - p1[0];
+                let dy = p2[1] - p1[1];
+                let dz = p2[2] - p1[2];
+                brace_lengths.push((dx*dx + dy*dy + dz*dz).sqrt());
                 created += 1;
                 break;
             }
