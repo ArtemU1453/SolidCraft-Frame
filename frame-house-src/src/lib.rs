@@ -345,7 +345,7 @@ impl Guest for Plugin {
             false
         };
 
-        let (drawing_created, wall_drawings) = if create_general_drawing {
+        let (drawing_created, wall_drawings, detail_drawings) = if create_general_drawing {
             let general = commands::run("drawing.create", &json!({
                 "name": "Каркасный дом — комплект чертежей",
                 "first_sheet_name": "Общий вид",
@@ -360,9 +360,18 @@ impl Guest for Plugin {
             } else {
                 Vec::new()
             };
-            (Some(general), walls)
+            let details = if p["create_detail_drawings"].as_bool().unwrap_or(true) {
+                build_assembly_detail_drawings(
+                    [door, window], [rear_door, rear_window],
+                    [left_door, left_window], [right_door, right_window],
+                    floor_frame, roof_enabled, wall_bracing_enabled
+                )?
+            } else {
+                Vec::new()
+            };
+            (Some(general), walls, details)
         } else {
-            (None, Vec::new())
+            (None, Vec::new(), Vec::new())
         };
 
         Ok(json!({
@@ -385,6 +394,7 @@ impl Guest for Plugin {
             "точная_ведомость_сохранена_в_документе": metadata_saved,
             "чертёж_общего_вида": drawing_created,
             "чертежи_отдельных_стен": wall_drawings,
+            "монтажные_чертежи_узлов": detail_drawings,
             "вертикальных_стоек_и_коротышей": studs,
             "элементов_обвязки_и_подоконников": plates,
             "перемычек": headers,
@@ -642,6 +652,157 @@ fn build_wall_drawings(
             "точек_привязки_проёмов": opening_chain_points.len()
         }));
     }
+    Ok(created)
+}
+
+fn build_detail_sheet(
+    sheet_name: &str,
+    direction: &str,
+    visible_prefixes: &[String],
+    visible_bodies: &[String],
+    parts: &[MaterialPart],
+) -> Result<Value, PluginError> {
+    let mut hidden_names: Vec<String> = parts.iter()
+        .filter(|part| !visible_prefixes.iter().any(|prefix| part.name.starts_with(prefix)))
+        .map(|part| part.name.clone())
+        .collect();
+    for body in ["Стропило", "Коньковая доска", "Затяжка", "Укосина стены"] {
+        if !visible_bodies.iter().any(|visible| visible == body) {
+            hidden_names.push(body.to_string());
+        }
+    }
+    hidden_names.sort();
+    hidden_names.dedup();
+    let hide_bodies: Vec<Value> = hidden_names.iter()
+        .map(|body| json!({"body": body}))
+        .collect();
+
+    commands::run("drawing.sheet.add", &json!({
+        "name": sheet_name,
+        "orientation": "landscape"
+    }).to_string())?;
+    let view_result = commands::run("drawing.view.base", &json!({
+        "sheet": sheet_name,
+        "view": direction,
+        "hide_bodies": hide_bodies
+    }).to_string())?;
+    let view_json: Value = serde_json::from_str(&view_result)
+        .map_err(|e| invalid("drawing_view", format!("Не удалось прочитать вид монтажного листа «{sheet_name}»: {e}")))?;
+    let view_id = extract_view_id(&view_json)
+        .ok_or_else(|| invalid("drawing_view", format!("SolidCraft не вернул идентификатор вида монтажного листа «{sheet_name}».")))?;
+
+    let mut dimension_results = Vec::new();
+    let mut dimension_bodies: Vec<String> = parts.iter()
+        .filter(|part| visible_prefixes.iter().any(|prefix| part.name.starts_with(prefix)))
+        .map(|part| part.name.clone())
+        .collect();
+    dimension_bodies.extend(visible_bodies.iter().cloned());
+    dimension_bodies.sort();
+    dimension_bodies.dedup();
+
+    for body in dimension_bodies {
+        match commands::run("drawing.dimension.from_model", &json!({
+            "view": view_id,
+            "body": body
+        }).to_string()) {
+            Ok(result) => {
+                let parsed: Value = serde_json::from_str(&result)
+                    .unwrap_or_else(|_| json!({"ответ": result}));
+                dimension_results.push(json!({"деталь": body, "результат": parsed}));
+            }
+            Err(error) => dimension_results.push(json!({
+                "деталь": body,
+                "статус": "размеры не добавлены",
+                "причина": error.to_string()
+            }))
+        }
+    }
+
+    Ok(json!({
+        "лист": sheet_name,
+        "направление": direction,
+        "вид": view_json,
+        "размеры_деталей": dimension_results,
+        "показано_групп_деталей": visible_prefixes.len() + visible_bodies.len()
+    }))
+}
+
+fn build_assembly_detail_drawings(
+    front: [Option<Opening>; 2],
+    rear: [Option<Opening>; 2],
+    left: [Option<Opening>; 2],
+    right: [Option<Opening>; 2],
+    include_floor: bool,
+    include_roof: bool,
+    include_bracing: bool,
+) -> Result<Vec<Value>, PluginError> {
+    let parts = MATERIAL_PARTS.with(|items| items.borrow().clone());
+    let walls = [
+        ("Передняя стена", "front", front),
+        ("Задняя стена", "back", rear),
+        ("Левая стена", "left", left),
+        ("Правая стена", "right", right),
+    ];
+    let mut created = Vec::new();
+
+    for (wall_name, direction, openings) in walls {
+        for (kind, opening) in [("дверь", openings[0]), ("окно", openings[1])] {
+            if opening.is_none() { continue; }
+            let prefix = format!("{wall_name} — {kind}");
+            if !parts.iter().any(|part| part.name.starts_with(&prefix)) { continue; }
+            let sheet_name = format!("Узел {} — {}", kind, wall_name.to_lowercase());
+            let visible_prefixes = vec![prefix];
+            match build_detail_sheet(&sheet_name, direction, &visible_prefixes, &[], &parts) {
+                Ok(detail) => created.push(detail),
+                Err(error) => created.push(json!({
+                    "лист": sheet_name,
+                    "статус": "не удалось создать монтажный лист",
+                    "причина": error.to_string()
+                }))
+            }
+        }
+    }
+
+    if include_floor {
+        let prefixes = vec!["Пол первого этажа".to_string()];
+        match build_detail_sheet("Сборка каркаса пола", "iso", &prefixes, &[], &parts) {
+            Ok(detail) => created.push(detail),
+            Err(error) => created.push(json!({
+                "лист": "Сборка каркаса пола",
+                "статус": "не удалось создать монтажный лист",
+                "причина": error.to_string()
+            }))
+        }
+    }
+
+    if include_roof {
+        let bodies = vec![
+            "Стропило".to_string(),
+            "Коньковая доска".to_string(),
+            "Затяжка".to_string()
+        ];
+        match build_detail_sheet("Сборка стропильной системы", "front", &[], &bodies, &parts) {
+            Ok(detail) => created.push(detail),
+            Err(error) => created.push(json!({
+                "лист": "Сборка стропильной системы",
+                "статус": "не удалось создать монтажный лист",
+                "причина": error.to_string()
+            }))
+        }
+    }
+
+    if include_bracing {
+        let bodies = vec!["Укосина стены".to_string()];
+        match build_detail_sheet("Узел установки укосины", "iso", &[], &bodies, &parts) {
+            Ok(detail) => created.push(detail),
+            Err(error) => created.push(json!({
+                "лист": "Узел установки укосины",
+                "статус": "не удалось создать монтажный лист",
+                "причина": error.to_string()
+            }))
+        }
+    }
+
     Ok(created)
 }
 
