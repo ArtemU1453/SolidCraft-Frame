@@ -36,6 +36,7 @@ struct AssemblyNode {
     assembly_name: String,
     subassembly_id: String,
     subassembly_name: String,
+    related_assembly_ids: Vec<String>,
     participant_ids: Vec<String>,
     participant_marks: Vec<String>,
     location: [f64; 3],
@@ -127,6 +128,27 @@ fn node_type_for_roles(a: &str, b: &str) -> Option<(&'static str, &'static str)>
     }
 }
 
+// Контекстная классификация стеновых узлов. В текущем генераторе существуют
+// четыре наружные стены W1–W4; внутренних перегородок пока нет, поэтому
+// Т-образные примыкания не выводятся из одних лишь ограничивающих коробок.
+fn node_type_for_parts(a: &MaterialPart, b: &MaterialPart) -> Option<(&'static str, &'static str)> {
+    let wall_ids = ["W1", "W2", "W3", "W4"];
+    let is_wall_a = wall_ids.contains(&a.assembly_id.as_str());
+    let is_wall_b = wall_ids.contains(&b.assembly_id.as_str());
+    let pair_is_adjacent = matches!(
+        (a.assembly_id.as_str(), b.assembly_id.as_str()),
+        ("W1", "W3") | ("W3", "W1") |
+        ("W1", "W4") | ("W4", "W1") |
+        ("W2", "W3") | ("W3", "W2") |
+        ("W2", "W4") | ("W4", "W2")
+    );
+    if is_wall_a && is_wall_b && pair_is_adjacent
+        && a.role == "wall_stud" && b.role == "wall_stud" {
+        return Some(("N-WALL-CORNER", "Угловое сопряжение смежных наружных стен"));
+    }
+    node_type_for_roles(a.role, b.role)
+}
+
 fn assembly_node_registry_json(parts: &[MaterialPart]) -> Value {
     let mut nodes = Vec::<AssemblyNode>::new();
     for i in 0..parts.len() {
@@ -134,7 +156,7 @@ fn assembly_node_registry_json(parts: &[MaterialPart]) -> Value {
             let a = &parts[i];
             let b = &parts[j];
             if a.id == b.id { continue; }
-            let Some((node_type, title)) = node_type_for_roles(a.role, b.role) else { continue; };
+            let Some((node_type, title)) = node_type_for_parts(a, b) else { continue; };
             let Some(location) = bounds_contact(a, b) else { continue; };
             let mut participant_ids = vec![a.id.clone(), b.id.clone()];
             participant_ids.sort();
@@ -143,6 +165,9 @@ fn assembly_node_registry_json(parts: &[MaterialPart]) -> Value {
                 (state ^ (*byte as u64)).wrapping_mul(0x100000001b3)
             });
             let assembly = if a.assembly_id <= b.assembly_id { a } else { b };
+            let mut related_assembly_ids = vec![a.assembly_id.clone(), b.assembly_id.clone()];
+            related_assembly_ids.sort();
+            related_assembly_ids.dedup();
             let mut marks = vec![a.mark.clone(), b.mark.clone()];
             marks.sort();
             nodes.push(AssemblyNode {
@@ -154,6 +179,7 @@ fn assembly_node_registry_json(parts: &[MaterialPart]) -> Value {
                 assembly_name: assembly.assembly_name.clone(),
                 subassembly_id: assembly.subassembly_id.clone(),
                 subassembly_name: assembly.subassembly_name.clone(),
+                related_assembly_ids,
                 participant_ids,
                 participant_marks: marks,
                 location,
@@ -172,6 +198,7 @@ fn assembly_node_registry_json(parts: &[MaterialPart]) -> Value {
         "сборка": node.assembly_name,
         "подсборка_id": node.subassembly_id,
         "подсборка": node.subassembly_name,
+        "связанные_сборки_id": node.related_assembly_ids,
         "participant_part_ids": node.participant_ids,
         "марки_деталей": node.participant_marks,
         "координата_мм": node.location,
