@@ -463,6 +463,114 @@ fn door_support_layer_register(parts: &[MaterialPart], expected_layers: u32, exp
     })
 }
 
+// C31: проверка торцевого опирания коробчатых деталей перемычки на опорные стойки.
+// Геометрия MaterialPart с corner описывает прямоугольные параллелепипеды;
+// контакт проверяется по координатам граней, а не только по общему AABB-кандидату.
+fn door_header_end_contact(header: &MaterialPart, support: &MaterialPart, axis: usize) -> Option<Value> {
+    let (hmin, hmax) = part_bounds(header);
+    let (smin, smax) = part_bounds(support);
+    let tol = 1.0;
+    let left_touch = (hmin[axis] - smax[axis]).abs() <= tol;
+    let right_touch = (hmax[axis] - smin[axis]).abs() <= tol;
+    if !left_touch && !right_touch { return None; }
+    let mut overlap = [0.0; 3];
+    for i in 0..3 {
+        if i == axis { continue; }
+        overlap[i] = hmax[i].min(smax[i]) - hmin[i].max(smin[i]);
+        if overlap[i] <= 0.0 { return None; }
+    }
+    let area = overlap.iter().product::<f64>();
+    let mut point = [0.0; 3];
+    for i in 0..3 {
+        point[i] = if i == axis {
+            if left_touch { (hmin[i] + smax[i]) / 2.0 } else { (hmax[i] + smin[i]) / 2.0 }
+        } else {
+            (hmin[i].max(smin[i]) + hmax[i].min(smax[i])) / 2.0
+        };
+    }
+    Some(json!({
+        "координата_контакта_мм": point,
+        "площадь_геометрического_контакта_мм2": area,
+        "торец": if left_touch { "левый" } else { "правый" },
+        "допуск_мм": tol,
+        "статус": "торцевой_контакт_граней_обнаружен"
+    }))
+}
+
+fn door_header_layer_geometry_register(parts: &[MaterialPart]) -> Value {
+    let headers: Vec<&MaterialPart> = parts.iter()
+        .filter(|part| part.role == "header" && part.name.contains("дверь"))
+        .collect();
+    let supports: Vec<&MaterialPart> = parts.iter()
+        .filter(|part| part.role == "jack_stud" && part.name.contains("дверь"))
+        .collect();
+    let mut entries = Vec::<Value>::new();
+    let mut failed = Vec::<String>::new();
+    let mut matched_support_ids = BTreeSet::<String>::new();
+
+    for header in &headers {
+        let Some((stem, layer_text)) = header.name.split_once(" — перемычка — слой ") else {
+            failed.push(header.name.clone());
+            continue;
+        };
+        let layer_number = layer_text.parse::<u32>().ok();
+        let axis = if header.length >= header.width { 0 } else { 1 };
+        let expected = supports.iter().filter(|support| {
+            let Some((support_stem, support_layer)) = support.name.rsplit_once(" — слой ") else { return false; };
+            support_stem.starts_with(stem)
+                && support_stem.contains("опорная стойка")
+                && support_layer.parse::<u32>().ok() == layer_number
+        }).collect::<Vec<_>>();
+        let mut end_contacts = Vec::<Value>::new();
+        let mut left_ok = false;
+        let mut right_ok = false;
+        for support in expected {
+            if let Some(contact) = door_header_end_contact(header, support, axis) {
+                let end = contact["торец"].as_str().unwrap_or("");
+                if end == "левый" { left_ok = true; } else if end == "правый" { right_ok = true; }
+                matched_support_ids.insert(support.id.clone());
+                end_contacts.push(json!({
+                    "опора_id": support.id,
+                    "марка_опоры": support.mark,
+                    "имя_опоры": support.name,
+                    "контакт": contact
+                }));
+            }
+        }
+        let status = if left_ok && right_ok { "оба_торца_геометрически_опираются" }
+            else if left_ok || right_ok { "опирание_только_с_одного_торца" }
+            else { "нет_подтверждённого_торцевого_контакта" };
+        if !(left_ok && right_ok) { failed.push(header.name.clone()); }
+        entries.push(json!({
+            "перемычка_id": header.id,
+            "марка": header.mark,
+            "имя": header.name,
+            "номер_слоя": layer_number,
+            "ось_проверки": if axis == 0 { "X" } else { "Y" },
+            "контакты_опор": end_contacts,
+            "левый_торец_опирается": left_ok,
+            "правый_торец_опирается": right_ok,
+            "статус": status
+        }));
+    }
+    let unmatched_supports = supports.iter()
+        .filter(|support| !matched_support_ids.contains(&support.id))
+        .map(|support| json!({"id":support.id,"марка":support.mark,"имя":support.name}))
+        .collect::<Vec<_>>();
+    json!({
+        "схема": 1,
+        "назначение": "Проверка торцевого контакта каждого слоя дверной перемычки с опорными стойками того же номера слоя.",
+        "перемычек_слоёв": headers.len(),
+        "проверенных_слоёв": entries.len(),
+        "слоёв_с_двумя_опорами": entries.iter().filter(|e| e["статус"] == "оба_торца_геометрически_опираются").count(),
+        "слои_с_ошибками": failed,
+        "опоры_без_парного_контакта": unmatched_supports,
+        "слои": entries,
+        "статус": if headers.is_empty() { "нет_дверных_перемычек" } else if !failed.is_empty() || !unmatched_supports.is_empty() { "требуется_исправление_геометрии" } else { "геометрическое_опирание_слоёв_проверено" },
+        "ограничение": "Проверяются торцевые грани прямоугольных геометрических тел и площадь их геометрического перекрытия. Это не расчёт прочности, смятия, прогиба, устойчивости, крепежа или совместной работы слоёв."
+    })
+}
+
 fn door_header_support_register(parts: &[MaterialPart]) -> Value {
     let headers: Vec<&MaterialPart> = parts.iter()
         .filter(|part| part.role == "header" && part.name.contains("дверь"))
@@ -1631,6 +1739,7 @@ impl Guest for Plugin {
         });
         let material_schedule = material_schedule_json(stock_length, saw_kerf);
         let door_support_register = door_header_support_register(&material_parts);
+        let door_header_geometry_register = door_header_layer_geometry_register(&material_parts);
         let joint_schedule = assembly_joint_schedule_json();
         let wall_graph = perimeter_wall_graph_json(width, depth, wall_height, &internal_walls);
         let wall_joint_register = wall_joint_work_register(&wall_graph);
@@ -1641,6 +1750,7 @@ impl Guest for Plugin {
         let mut material_metadata = json!({
             "schema": 18,
             "реестр_опирания_дверных_перемычек": door_support_register.clone(),
+            "реестр_геометрического_опирания_слоёв_перемычек": door_header_geometry_register.clone(),
             "граф_стен": wall_graph.clone(),
             "реестр_конструктивной_проработки_узлов": wall_joint_register.clone(),
             "пакеты_детализации_узлов": wall_joint_detail_register.clone(),
@@ -1777,6 +1887,7 @@ impl Guest for Plugin {
             "слоёв_дверной_перемычки": door_header_layers,
             "слоёв_опорных_стоек_дверей": door_support_layers,
             "реестр_опирания_дверных_перемычек": door_support_register,
+            "реестр_геометрического_опирания_слоёв_перемычек": door_header_geometry_register,
             "реестр_комплектации_слоёв_опорных_стоек": door_support_layer_register(
                 &material_parts, door_support_layers, stud_width * stud_depth
             ),
