@@ -2269,7 +2269,7 @@ fn build_node_type_detail_drawings(
 
             let view_id = result.get("вид").and_then(extract_view_id);
             let mut dimensions = Vec::new();
-            if let Some(view_id) = view_id {
+            if let Some(view_id) = view_id.as_deref() {
                 for body in &bodies {
                     match commands::run("drawing.dimension.from_model", &json!({
                         "view": view_id,
@@ -2324,7 +2324,7 @@ fn build_node_type_detail_drawings(
             };
             let table_id = parts_list["id"].as_str().map(str::to_string);
             let mut balloons = Vec::new();
-            if let (Some(view_id), Some(table_id)) = (view_id, table_id.as_deref()) {
+            if let (Some(view_id), Some(table_id)) = (view_id.as_deref(), table_id.as_deref()) {
                 for (index, part) in participants.iter().enumerate() {
                     let Some(corner) = part.corner else {
                         balloons.push(json!({
