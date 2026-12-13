@@ -447,12 +447,13 @@ fn door_header_support_register(parts: &[MaterialPart]) -> Value {
             }
         }
         if header_matches.is_empty() { unmatched_headers.push(header.name.clone()); }
+        let support_match_count = header_matches.len();
         contacts.push(json!({
             "перемычка_id": header.id,
             "марка_перемычки": header.mark,
             "имя_перемычки": header.name,
             "опоры": header_matches,
-            "количество_кандидатов_опирания": header_matches.len()
+            "количество_кандидатов_опирания": support_match_count
         }));
     }
     let unmatched_supports: Vec<String> = supports.iter()
