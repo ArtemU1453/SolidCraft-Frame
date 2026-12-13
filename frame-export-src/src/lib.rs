@@ -313,7 +313,7 @@ fn export_material_schedule(schedule: &Value) -> String {
                 point("from",0),point("from",1),point("from",2),
                 point("to",0),point("to",1),point("to",2),
                 item["overlap_mm3"].as_f64().map(format_mm).unwrap_or_default(),
-                item["exact"].as_bool().map(|v| if v {"точная"} else {"по сетке"}).unwrap_or("не указано"));
+                item["exact"].as_bool().map(|v| if v {"точная"} else {"по сетке"}).unwrap_or("точная"));
         }
     }
     csv.push_str("\r\nНЕПРОВЕРЕННЫЕ ПАРЫ\r\nТело А;Тело Б;Причина;Расстояние, мм;Точность\r\n");
