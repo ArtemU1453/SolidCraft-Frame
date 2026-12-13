@@ -707,7 +707,6 @@ impl Guest for Plugin {
             "геометрический_реестр_контактов": {
                 "реестр": geometric_register
             },
-            "точная_проверка_пересечений": exact_interference.clone(),
             "каталог_стандартного_крепежа": {
                 "выбранное_семейство": fastener_family,
                 "результат_запроса": fastener_catalog.clone()
