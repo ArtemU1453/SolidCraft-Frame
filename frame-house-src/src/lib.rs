@@ -7,6 +7,20 @@ use serde_json::{Value, json};
 
 struct Plugin;
 
+#[derive(Clone, Copy)]
+struct Opening {
+    left: f64,
+    width: f64,
+    bottom: f64,
+    height: f64,
+    is_door: bool,
+}
+
+impl Opening {
+    fn right(&self) -> f64 { self.left + self.width }
+    fn top(&self) -> f64 { self.bottom + self.height }
+}
+
 impl Guest for Plugin {
     fn execute(entry: String, params: String) -> Result<String, PluginError> {
         if entry != "create-frame-house" {
@@ -38,18 +52,61 @@ impl Guest for Plugin {
             return Err(invalid("dimensions", "Габариты дома слишком малы для выбранного сечения пиломатериала и количества обвязок."));
         }
 
+        let door = if p["front_door_enabled"].as_bool().unwrap_or(true) {
+            Some(Opening {
+                left: number(&p, "front_door_offset", 900.0)?,
+                width: number(&p, "front_door_width", 900.0)?,
+                bottom: 0.0,
+                height: number(&p, "front_door_height", 2100.0)?,
+                is_door: true,
+            })
+        } else { None };
+
+        let window = if p["front_window_enabled"].as_bool().unwrap_or(true) {
+            Some(Opening {
+                left: number(&p, "front_window_offset", 3000.0)?,
+                width: number(&p, "front_window_width", 1200.0)?,
+                bottom: number(&p, "front_window_sill", 900.0)?,
+                height: number(&p, "front_window_height", 1200.0)?,
+                is_door: false,
+            })
+        } else { None };
+
+        let stud_top = wall_height - top_plates as f64 * stud_width;
+        for (name, opening) in [("дверь", door), ("окно", window)] {
+            if let Some(o) = opening {
+                if o.width < 2.0 * stud_width || o.left < 2.0 * stud_width
+                    || o.right() > width - 2.0 * stud_width
+                    || o.top() + stud_width > stud_top
+                    || (!o.is_door && o.bottom < 2.0 * stud_width)
+                {
+                    return Err(invalid(name, format!("Параметры проёма «{name}» не помещаются в стену или слишком малы для выбранного сечения стоек.")));
+                }
+            }
+        }
+        if let (Some(d), Some(w)) = (door, window) {
+            if d.left < w.right() + stud_width && w.left < d.right() + stud_width {
+                return Err(invalid("openings", "Дверной и оконный проёмы пересекаются или расположены слишком близко друг к другу."));
+            }
+        }
+
         let mut count = 0u32;
         let mut studs = 0u32;
         let mut plates = 0u32;
+        let mut headers = 0u32;
 
-        // Передняя и задняя стены: длина по X, толщина стены по Y.
-        build_long_wall("Передняя стена", width, wall_height, stud_width, stud_depth, spacing, top_plates, corner_posts, [0.0, 0.0, 0.0], &mut count, &mut studs, &mut plates)?;
-        build_long_wall("Задняя стена", width, wall_height, stud_width, stud_depth, spacing, top_plates, corner_posts, [0.0, depth - stud_depth, 0.0], &mut count, &mut studs, &mut plates)?;
+        build_front_wall(width, wall_height, stud_width, stud_depth, spacing, top_plates,
+            corner_posts, [0.0, 0.0, 0.0], door, window,
+            &mut count, &mut studs, &mut plates, &mut headers)?;
 
-        // Боковые стены размещаются между передней и задней стенами.
+        build_long_wall("Задняя стена", width, wall_height, stud_width, stud_depth, spacing,
+            top_plates, corner_posts, [0.0, depth - stud_depth, 0.0], &mut count, &mut studs, &mut plates)?;
+
         let side_length = depth - 2.0 * stud_depth;
-        build_side_wall("Левая стена", side_length, wall_height, stud_width, stud_depth, spacing, top_plates, corner_posts, [0.0, stud_depth, 0.0], &mut count, &mut studs, &mut plates)?;
-        build_side_wall("Правая стена", side_length, wall_height, stud_width, stud_depth, spacing, top_plates, corner_posts, [width - stud_depth, stud_depth, 0.0], &mut count, &mut studs, &mut plates)?;
+        build_side_wall("Левая стена", side_length, wall_height, stud_width, stud_depth, spacing,
+            top_plates, corner_posts, [0.0, stud_depth, 0.0], &mut count, &mut studs, &mut plates)?;
+        build_side_wall("Правая стена", side_length, wall_height, stud_width, stud_depth, spacing,
+            top_plates, corner_posts, [width - stud_depth, stud_depth, 0.0], &mut count, &mut studs, &mut plates)?;
 
         Ok(json!({
             "результат": "Каркас четырёх стен создан",
@@ -58,28 +115,41 @@ impl Guest for Plugin {
             "высота_стен_мм": wall_height,
             "шаг_стоек_мм": spacing,
             "создано_тел": count,
-            "вертикальных_стоек": studs,
-            "элементов_обвязки": plates,
+            "вертикальных_стоек_и_коротышей": studs,
+            "элементов_обвязки_и_подоконников": plates,
+            "перемычек": headers,
+            "дверной_проём": door.is_some(),
+            "оконный_проём": window.is_some(),
             "стен": 4,
-            "примечание": "Оконные и дверные проёмы, перекрытия и кровля будут добавлены в следующих версиях."
+            "примечание": "Проёмы и их усиления построены на передней стене. Остальные стены сплошные."
         }).to_string())
     }
 }
 
-fn build_long_wall(
-    label: &str, length: f64, height: f64, sw: f64, sd: f64, spacing: f64,
+fn build_front_wall(
+    length: f64, height: f64, sw: f64, sd: f64, spacing: f64,
     top_count: u32, corner_posts: bool, origin: [f64; 3],
-    count: &mut u32, studs: &mut u32, plates: &mut u32
+    door: Option<Opening>, window: Option<Opening>,
+    count: &mut u32, studs: &mut u32, plates: &mut u32, headers: &mut u32
 ) -> Result<(), PluginError> {
-    let bottom_z = 0.0;
     let stud_height = height - (top_count as f64 + 1.0) * sw;
-    make_box(&format!("{label} — нижняя обвязка"), length, sd, sw, [origin[0], origin[1], bottom_z])?;
-    *count += 1; *plates += 1;
-    for layer in 0..top_count {
-        let z = sw + stud_height + layer as f64 * sw;
-        make_box(&format!("{label} — верхняя обвязка {}", layer + 1), length, sd, sw, [origin[0], origin[1], z])?;
+    if let Some(d) = door {
+        make_box("Передняя стена — нижняя обвязка слева от двери", d.left, sd, sw, origin)?;
+        make_box("Передняя стена — нижняя обвязка справа от двери", length - d.right(), sd, sw,
+            [d.right(), origin[1], origin[2]])?;
+        *count += 2; *plates += 2;
+    } else {
+        make_box("Передняя стена — нижняя обвязка", length, sd, sw, origin)?;
         *count += 1; *plates += 1;
     }
+
+    for layer in 0..top_count {
+        let z = sw + stud_height + layer as f64 * sw;
+        make_box(&format!("Передняя стена — верхняя обвязка {}", layer + 1), length, sd, sw,
+            [origin[0], origin[1], z])?;
+        *count += 1; *plates += 1;
+    }
+
     let mut positions = stud_positions(length, sw, spacing);
     if corner_posts {
         positions.push(sw / 2.0);
@@ -87,8 +157,114 @@ fn build_long_wall(
     }
     positions.sort_by(|a, b| a.partial_cmp(b).unwrap());
     positions.dedup_by(|a, b| (*a - *b).abs() < 0.1);
+
     for (i, x) in positions.iter().enumerate() {
-        make_box(&format!("{label} — стойка {}", i + 1), sw, sd, stud_height, [origin[0] + x - sw / 2.0, origin[1], sw])?;
+        let left = *x - sw / 2.0;
+        let right = *x + sw / 2.0;
+        let inside_opening = [door, window].iter().flatten()
+            .any(|o| left < o.right() && right > o.left);
+        if !inside_opening {
+            make_box(&format!("Передняя стена — стойка {}", i + 1), sw, sd, stud_height,
+                [origin[0] + left, origin[1], origin[2] + sw])?;
+            *count += 1; *studs += 1;
+        }
+    }
+
+    if let Some(o) = door {
+        add_opening_frame("Дверь", o, sw, sd, stud_height, spacing, origin,
+            count, studs, plates, headers)?;
+    }
+    if let Some(o) = window {
+        add_opening_frame("Окно", o, sw, sd, stud_height, spacing, origin,
+            count, studs, plates, headers)?;
+    }
+    Ok(())
+}
+
+fn add_opening_frame(
+    label: &str, o: Opening, sw: f64, sd: f64, stud_height: f64,
+    spacing: f64, origin: [f64; 3],
+    count: &mut u32, studs: &mut u32, plates: &mut u32, headers: &mut u32
+) -> Result<(), PluginError> {
+    let left_king = o.left - 2.0 * sw;
+    let left_jack = o.left - sw;
+    let right_jack = o.right();
+    let right_king = o.right() + sw;
+
+    make_box(&format!("{label} — левая коренная стойка"), sw, sd, stud_height,
+        [origin[0] + left_king, origin[1], origin[2] + sw])?;
+    make_box(&format!("{label} — правая коренная стойка"), sw, sd, stud_height,
+        [origin[0] + right_jack, origin[1], origin[2] + sw])?;
+    *count += 2; *studs += 2;
+
+    let header_z = origin[2] + o.top();
+    let jack_height = o.top() - sw;
+    make_box(&format!("{label} — левая опорная стойка"), sw, sd, jack_height,
+        [origin[0] + left_jack, origin[1], origin[2] + sw])?;
+    make_box(&format!("{label} — правая опорная стойка"), sw, sd, jack_height,
+        [origin[0] + right_jack, origin[1], origin[2] + sw])?;
+    *count += 2; *studs += 2;
+
+    make_box(&format!("{label} — перемычка"), o.width + 2.0 * sw, sd, sw,
+        [origin[0] + left_king, origin[1], header_z])?;
+    *count += 1; *headers += 1;
+
+    if !o.is_door {
+        make_box("Окно — подоконная доска", o.width, sd, sw,
+            [origin[0] + o.left, origin[1], origin[2] + o.bottom])?;
+        *count += 1; *plates += 1;
+        add_cripples("Окно — короткие стойки под подоконником", o.left, o.right(),
+            origin[2] + sw, origin[2] + o.bottom, sw, sd, spacing, origin[1], count, studs)?;
+    }
+
+    let upper_start = o.top() + sw;
+    let upper_end = stud_height + sw;
+    add_cripples(&format!("{label} — короткие стойки над перемычкой"),
+        o.left, o.right(), origin[2] + upper_start, origin[2] + upper_end,
+        sw, sd, spacing, origin[1], count, studs)?;
+    Ok(())
+}
+
+fn add_cripples(
+    label: &str, left: f64, right: f64, z_start: f64, z_end: f64,
+    sw: f64, sd: f64, spacing: f64, y: f64,
+    count: &mut u32, studs: &mut u32
+) -> Result<(), PluginError> {
+    let height = z_end - z_start;
+    if height < sw { return Ok(()); }
+    let mut x = left + spacing;
+    let mut index = 1u32;
+    while x < right - sw / 2.0 {
+        make_box(&format!("{label} {}", index), sw, sd, height,
+            [x - sw / 2.0, y, z_start])?;
+        *count += 1; *studs += 1;
+        index += 1;
+        x += spacing;
+    }
+    Ok(())
+}
+
+fn build_long_wall(
+    label: &str, length: f64, height: f64, sw: f64, sd: f64, spacing: f64,
+    top_count: u32, corner_posts: bool, origin: [f64; 3],
+    count: &mut u32, studs: &mut u32, plates: &mut u32
+) -> Result<(), PluginError> {
+    let stud_height = height - (top_count as f64 + 1.0) * sw;
+    make_box(&format!("{label} — нижняя обвязка"), length, sd, sw, origin)?;
+    *count += 1; *plates += 1;
+    for layer in 0..top_count {
+        let z = sw + stud_height + layer as f64 * sw;
+        make_box(&format!("{label} — верхняя обвязка {}", layer + 1), length, sd, sw,
+            [origin[0], origin[1], z])?;
+        *count += 1; *plates += 1;
+    }
+    let mut positions = stud_positions(length, sw, spacing);
+    if corner_posts { positions.extend([sw / 2.0, length - sw / 2.0]); }
+    positions.sort_by(|a, b| a.partial_cmp(b).unwrap());
+    positions.dedup_by(|a, b| (*a - *b).abs() < 0.1);
+    for (i, x) in positions.iter().enumerate() {
+        make_box(&format!("{label} — стойка {}", i + 1), sw, sd, stud_height,
+            [origin[0] + x - sw / 2.0, origin[1], sw])?;
         *count += 1; *studs += 1;
     }
     Ok(())
@@ -100,22 +276,21 @@ fn build_side_wall(
     count: &mut u32, studs: &mut u32, plates: &mut u32
 ) -> Result<(), PluginError> {
     let stud_height = height - (top_count as f64 + 1.0) * sw;
-    make_box(&format!("{label} — нижняя обвязка"), sd, length, sw, [origin[0], origin[1], 0.0])?;
+    make_box(&format!("{label} — нижняя обвязка"), sd, length, sw, origin)?;
     *count += 1; *plates += 1;
     for layer in 0..top_count {
         let z = sw + stud_height + layer as f64 * sw;
-        make_box(&format!("{label} — верхняя обвязка {}", layer + 1), sd, length, sw, [origin[0], origin[1], z])?;
+        make_box(&format!("{label} — верхняя обвязка {}", layer + 1), sd, length, sw,
+            [origin[0], origin[1], z])?;
         *count += 1; *plates += 1;
     }
     let mut positions = stud_positions(length, sw, spacing);
-    if corner_posts {
-        positions.push(sw / 2.0);
-        positions.push(length - sw / 2.0);
-    }
+    if corner_posts { positions.extend([sw / 2.0, length - sw / 2.0]); }
     positions.sort_by(|a, b| a.partial_cmp(b).unwrap());
     positions.dedup_by(|a, b| (*a - *b).abs() < 0.1);
     for (i, y) in positions.iter().enumerate() {
-        make_box(&format!("{label} — стойка {}", i + 1), sd, sw, stud_height, [origin[0], origin[1] + y - sw / 2.0, sw])?;
+        make_box(&format!("{label} — стойка {}", i + 1), sd, sw, stud_height,
+            [origin[0], origin[1] + y - sw / 2.0, sw])?;
         *count += 1; *studs += 1;
     }
     Ok(())
