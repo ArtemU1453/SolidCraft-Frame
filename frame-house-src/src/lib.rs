@@ -9,22 +9,60 @@ use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Clone)]
 struct MaterialPart {
-    name: String, body_name: String, role: &'static str, length: f64, width: f64, height: f64,
+    id: String, mark: String, name: String, body_name: String, role: &'static str,
+    length: f64, width: f64, height: f64,
     corner: Option<[f64; 3]>, axis: Option<[[f64; 3]; 2]>,
 }
 thread_local! {
     static MATERIAL_PARTS: RefCell<Vec<MaterialPart>> = const { RefCell::new(Vec::new()) };
 }
 fn reset_material_parts() { MATERIAL_PARTS.with(|parts| parts.borrow_mut().clear()); }
+
+// Постоянный ID детали не зависит от её позиции в списке: он строится из семантической роли
+// и уникального проектного имени. Поэтому изменение размеров не меняет марку существующей детали.
+fn material_identity(name: &str, role: &str) -> (String, String) {
+    let source = format!("{role}\\0{name}");
+    let hash = source.as_bytes().iter().fold(0xcbf29ce484222325u64, |state, byte| {
+        (state ^ (*byte as u64)).wrapping_mul(0x100000001b3)
+    });
+    let prefix = match role {
+        "wall_stud" | "gable_stud" | "king_stud" | "jack_stud" | "cripple_stud" => "ST",
+        "bottom_plate" | "top_plate" | "floor_rim" => "OB",
+        "header" | "sill" => "PR",
+        "floor_joist" | "blocking" => "LG",
+        "rafter" | "ridge" | "collar_tie" => "KR",
+        "brace" => "UK",
+        _ => "DT",
+    };
+    (format!("scf:part:{role}:{hash:016x}"), format!("{prefix}-{hash:08X}"))
+}
 fn record_material_box(name: &str, role: &'static str, length: f64, width: f64, height: f64, corner: [f64; 3]) {
+    let (id, mark) = material_identity(name, role);
     MATERIAL_PARTS.with(|parts| parts.borrow_mut().push(MaterialPart {
-        name: name.to_string(), body_name: name.to_string(), role, length, width, height, corner: Some(corner), axis: None
+        id, mark, name: name.to_string(), body_name: name.to_string(), role, length, width, height,
+        corner: Some(corner), axis: None
     }));
 }
 fn record_material_member(name: &str, body_name: &str, role: &'static str, length: f64, width: f64, height: f64, start: [f64; 3], end: [f64; 3]) {
+    let (id, mark) = material_identity(name, role);
     MATERIAL_PARTS.with(|parts| parts.borrow_mut().push(MaterialPart {
-        name: name.to_string(), body_name: body_name.to_string(), role, length, width, height, corner: None, axis: Some([start, end])
+        id, mark, name: name.to_string(), body_name: body_name.to_string(), role, length, width, height,
+        corner: None, axis: Some([start, end])
     }));
+}
+
+// frame.member возвращает created_bodies непосредственно в ответе команды.
+// Не подменяем этот результат косвенным сравнением двух списков тел.
+fn created_bodies_from_reply(raw: &str, expected: usize) -> Result<Vec<String>, PluginError> {
+    let value: Value = serde_json::from_str(raw)
+        .map_err(|e| invalid("frame.member", format!("Не удалось разобрать список созданных тел: {e}")))?;
+    let names = value["created_bodies"].as_array()
+        .ok_or_else(|| invalid("frame.member", "SolidCraft не вернул created_bodies; ведомость не может надёжно связать детали с телами."))?;
+    let result: Vec<String> = names.iter().filter_map(Value::as_str).map(str::to_string).collect();
+    if result.len() != expected || result.iter().any(String::is_empty) {
+        return Err(invalid("frame.member", format!("Ожидалось тел: {expected}, SolidCraft вернул имён: {}. Генерация ведомости остановлена, чтобы не перепутать марки деталей.", result.len())));
+    }
+    Ok(result)
 }
 fn current_body_names() -> Result<Vec<String>, PluginError> {
     let raw = commands::run("inspect.measure", r#"{"names_only":true}"#)?;
@@ -62,8 +100,14 @@ fn exact_interference_json(initial_body_names: &[String], parts: &[MaterialPart]
         let mut item = raw.clone();
         let a = raw["a"].as_str().unwrap_or("");
         let b = raw["b"].as_str().unwrap_or("");
-        if let Some(part) = by_body.get(a) { item["деталь_а"] = json!(part.name); item["роль_детали_а"] = json!(part.role); }
-        if let Some(part) = by_body.get(b) { item["деталь_б"] = json!(part.name); item["роль_детали_б"] = json!(part.role); }
+        if let Some(part) = by_body.get(a) {
+            item["id_детали_а"] = json!(part.id); item["марка_детали_а"] = json!(part.mark);
+            item["деталь_а"] = json!(part.name); item["роль_детали_а"] = json!(part.role);
+        }
+        if let Some(part) = by_body.get(b) {
+            item["id_детали_б"] = json!(part.id); item["марка_детали_б"] = json!(part.mark);
+            item["деталь_б"] = json!(part.name); item["роль_детали_б"] = json!(part.role);
+        }
         item
     };
     let all_hits = value["interferences"].as_array().cloned().unwrap_or_default();
@@ -189,7 +233,8 @@ fn geometry_contact_register_json(parts: &[MaterialPart]) -> Value {
                 (amin[1].max(bmin[1]) + amax[1].min(bmax[1])) / 2.0,
                 (amin[2].max(bmin[2]) + amax[2].min(bmax[2])) / 2.0
             ];
-            intersections.push(json!({"деталь_а":a.name,"имя_тела_а":a.body_name,"деталь_б":b.name,"имя_тела_б":b.body_name,
+            intersections.push(json!({"id_детали_а":a.id,"марка_детали_а":a.mark,"деталь_а":a.name,"имя_тела_а":a.body_name,
+                "id_детали_б":b.id,"марка_детали_б":b.mark,"деталь_б":b.name,"имя_тела_б":b.body_name,
                 "код_узла":node_code,"тип_узла":node_type,
                 "роль_детали_а":a.role,"роль_детали_б":b.role,
                 "уверенность_классификации":confidence,"основание_классификации":classification_basis,
@@ -221,7 +266,8 @@ fn geometry_contact_register_json(parts: &[MaterialPart]) -> Value {
                 normal[axis] = if ab { 1.0 } else { -1.0 };
                 let (node_code, node_type, classification_basis, confidence) =
                     classify_geometric_contact(a, b, approximate);
-                contacts.push(json!({"деталь_а":a.name,"имя_тела_а":a.body_name,"деталь_б":b.name,"имя_тела_б":b.body_name,"код_узла":node_code,
+                contacts.push(json!({"id_детали_а":a.id,"марка_детали_а":a.mark,"деталь_а":a.name,"имя_тела_а":a.body_name,
+                    "id_детали_б":b.id,"марка_детали_б":b.mark,"деталь_б":b.name,"имя_тела_б":b.body_name,"код_узла":node_code,
                     "тип_узла":node_type,"роль_детали_а":a.role,"роль_детали_б":b.role,
                     "уверенность_классификации":confidence,"основание_классификации":classification_basis,
                     "тип_геометрической_зоны":"площадка_касания_AABB",
@@ -324,7 +370,7 @@ fn material_schedule_json(stock_length: f64, saw_kerf: f64) -> Value {
     let mut groups: BTreeMap<(u64,u64,u64),u32> = BTreeMap::new();
     let mut cuts_by_section: BTreeMap<(u64,u64),Vec<(String,f64)>> = BTreeMap::new();
     let mut rows = Vec::new();
-    let mut csv = String::from("Наименование;Сечение, мм;Длина, мм;Количество\n");
+    let mut csv = String::from("Марка;ID детали;Наименование;Сечение, мм;Длина, мм;Количество\n");
     let mut total_volume = 0.0;
     let mut total_length = 0.0;
     for part in &parts {
@@ -338,9 +384,9 @@ fn material_schedule_json(stock_length: f64, saw_kerf: f64) -> Value {
             .or_insert_with(Vec::new).push((part.name.clone(),length));
         total_volume += part.length*part.width*part.height/1_000_000_000.0;
         total_length += length/1000.0;
-        rows.push(json!({"наименование":part.name,"имя_тела":part.body_name,"роль":part.role,"длина_мм":(length*10.0).round()/10.0,
+        rows.push(json!({"id":part.id,"марка":part.mark,"наименование":part.name,"имя_тела":part.body_name,"роль":part.role,"длина_мм":(length*10.0).round()/10.0,
             "ширина_сечения_мм":(w*10.0).round()/10.0,"высота_сечения_мм":(h*10.0).round()/10.0}));
-        csv.push_str(&format!("{};{}x{};{};1\n",part.name.replace(';',","),
+        csv.push_str(&format!("{};{};{};{}x{};{};1\n",part.mark,part.id,part.name.replace(';',","),
             (w*10.0).round()/10.0,(h*10.0).round()/10.0,(length*10.0).round()/10.0));
     }
     let grouped: Vec<Value> = groups.into_iter().map(|((l,w,h),qty)| {
@@ -738,7 +784,8 @@ impl Guest for Plugin {
         let fastener_family = p["fastener_catalog_family"].as_str().unwrap_or("socket_head_cap_screw");
         let fastener_catalog = inspect_fastener_catalog(inspect_catalog, fastener_family);
         let mut material_metadata = json!({
-            "schema": 8,
+            "schema": 9,
+            "реестр_деталей": material_schedule["поштучная_ведомость"].clone(),
             "поштучная_ведомость": material_schedule["поштучная_ведомость"].clone(),
             "карта_раскроя": material_schedule["карта_раскроя"].clone(),
             "деталей_в_ведомости": material_schedule["деталей_в_ведомости"].clone(),
@@ -1334,13 +1381,12 @@ fn build_wall_bracing(
 
     if created > 0 {
         commands::run("sketch.finish", "{}")?;
-        let before_member = current_body_names()?;
-        commands::run("frame.member", &json!({
+        let member_reply = commands::run("frame.member", &json!({
             "sketch": sketch,
             "body_name": "Укосина стены",
             "profile": {"kind":"bar","width":brace_width,"height":brace_height}
         }).to_string())?;
-        let created_names = newly_created_body_names(&before_member)?;
+        let created_names = created_bodies_from_reply(&member_reply, brace_members.len())?;
         for (index, (length, start, end)) in brace_members.iter().enumerate() {
             let body_name = created_names.get(index).map(String::as_str).unwrap_or("");
             record_material_member(&format!("Укосина стены {}", index + 1), body_name, "brace", *length, brace_width, brace_height, *start, *end);
@@ -1401,13 +1447,12 @@ fn build_gable_roof(
         ]}).to_string())?;
     }
     commands::run("sketch.finish", "{}")?;
-    let before_rafters = current_body_names()?;
-    commands::run("frame.member", &json!({
+    let rafter_reply = commands::run("frame.member", &json!({
         "sketch": rafters_sketch,
         "body_name": "Стропило",
         "profile": {"kind":"bar","width":rafter_width,"height":rafter_height}
     }).to_string())?;
-    let rafter_body_names = newly_created_body_names(&before_rafters)?;
+    let rafter_body_names = created_bodies_from_reply(&rafter_reply, positions.len() * 2)?;
     let rafter_length = ((ridge_x + overhang).powi(2) + rise.powi(2)).sqrt();
     for (index, position) in positions.iter().enumerate() {
         let y = position - overhang;
@@ -1428,13 +1473,12 @@ fn build_gable_roof(
         [ridge_x, depth + overhang, ridge_z + half_section]
     ]}).to_string())?;
     commands::run("sketch.finish", "{}")?;
-    let before_ridge = current_body_names()?;
-    commands::run("frame.member", &json!({
+    let ridge_reply = commands::run("frame.member", &json!({
         "sketch": ridge_sketch,
         "body_name": "Коньковая доска",
         "profile": {"kind":"bar","width":rafter_width,"height":rafter_height}
     }).to_string())?;
-    let ridge_names = newly_created_body_names(&before_ridge)?;
+    let ridge_names = created_bodies_from_reply(&ridge_reply, 1)?;
     record_material_member("Коньковая доска", ridge_names.first().map(String::as_str).unwrap_or(""), "ridge", depth + 2.0 * overhang, rafter_width, rafter_height,
         [ridge_x, -overhang, ridge_z + half_section], [ridge_x, depth + overhang, ridge_z + half_section]);
 
@@ -1455,13 +1499,12 @@ fn build_gable_roof(
             ]}).to_string())?;
         }
         commands::run("sketch.finish", "{}")?;
-        let before_ties = current_body_names()?;
-        commands::run("frame.member", &json!({
+        let ties_reply = commands::run("frame.member", &json!({
             "sketch": ties_sketch,
             "body_name": "Затяжка",
             "profile": {"kind":"bar","width":tie_width,"height":tie_height}
         }).to_string())?;
-        let tie_body_names = newly_created_body_names(&before_ties)?;
+        let tie_body_names = created_bodies_from_reply(&ties_reply, positions.len())?;
         tie_count = positions.len() as u32;
         let tie_length = width * (1.0 - 0.65);
         for (index, position) in positions.iter().enumerate() {
