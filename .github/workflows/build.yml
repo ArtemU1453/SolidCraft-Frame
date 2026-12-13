@@ -41,7 +41,7 @@ jobs:
           cd frame-house
           zip -j ../dist/solidcraft-frame.zip plugin.json solidcraft-frame.wasm
           cd ..
-          cd ../frame-export
+          cd frame-export
           zip -j ../dist/solidcraft-frame-export.zip plugin.json solidcraft-frame-export.wasm
           cd ..
           sha256sum dist/solidcraft-frame.zip dist/solidcraft-frame-export.zip > dist/SHA256SUMS.txt
