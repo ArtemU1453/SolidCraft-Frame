@@ -661,6 +661,7 @@ fn build_detail_sheet(
     visible_prefixes: &[String],
     visible_bodies: &[String],
     parts: &[MaterialPart],
+    dimension_parts: bool,
 ) -> Result<Value, PluginError> {
     let mut hidden_names: Vec<String> = parts.iter()
         .filter(|part| !visible_prefixes.iter().any(|prefix| part.name.starts_with(prefix)))
@@ -692,11 +693,20 @@ fn build_detail_sheet(
         .ok_or_else(|| invalid("drawing_view", format!("SolidCraft не вернул идентификатор вида монтажного листа «{sheet_name}».")))?;
 
     let mut dimension_results = Vec::new();
-    let mut dimension_bodies: Vec<String> = parts.iter()
-        .filter(|part| visible_prefixes.iter().any(|prefix| part.name.starts_with(prefix)))
-        .map(|part| part.name.clone())
-        .collect();
-    dimension_bodies.extend(visible_bodies.iter().cloned());
+    let mut dimension_bodies: Vec<String> = if dimension_parts {
+        parts.iter()
+            .filter(|part| {
+                visible_prefixes.iter().any(|prefix| part.name.starts_with(prefix))
+                    && (part.name.ends_with("коренная стойка")
+                        || part.name.ends_with("опорная стойка")
+                        || part.name.ends_with("перемычка")
+                        || part.name.ends_with("подоконная доска"))
+            })
+            .map(|part| part.name.clone())
+            .collect()
+    } else {
+        Vec::new()
+    };
     dimension_bodies.sort();
     dimension_bodies.dedup();
 
@@ -752,7 +762,7 @@ fn build_assembly_detail_drawings(
             if !parts.iter().any(|part| part.name.starts_with(&prefix)) { continue; }
             let sheet_name = format!("Узел {} — {}", kind, wall_name.to_lowercase());
             let visible_prefixes = vec![prefix];
-            match build_detail_sheet(&sheet_name, direction, &visible_prefixes, &[], &parts) {
+            match build_detail_sheet(&sheet_name, direction, &visible_prefixes, &[], &parts, true) {
                 Ok(detail) => created.push(detail),
                 Err(error) => created.push(json!({
                     "лист": sheet_name,
@@ -765,7 +775,7 @@ fn build_assembly_detail_drawings(
 
     if include_floor {
         let prefixes = vec!["Пол первого этажа".to_string()];
-        match build_detail_sheet("Сборка каркаса пола", "iso", &prefixes, &[], &parts) {
+        match build_detail_sheet("Сборка каркаса пола", "iso", &prefixes, &[], &parts, false) {
             Ok(detail) => created.push(detail),
             Err(error) => created.push(json!({
                 "лист": "Сборка каркаса пола",
@@ -781,7 +791,7 @@ fn build_assembly_detail_drawings(
             "Коньковая доска".to_string(),
             "Затяжка".to_string()
         ];
-        match build_detail_sheet("Сборка стропильной системы", "front", &[], &bodies, &parts) {
+        match build_detail_sheet("Сборка стропильной системы", "front", &[], &bodies, &parts, false) {
             Ok(detail) => created.push(detail),
             Err(error) => created.push(json!({
                 "лист": "Сборка стропильной системы",
@@ -793,7 +803,7 @@ fn build_assembly_detail_drawings(
 
     if include_bracing {
         let bodies = vec!["Укосина стены".to_string()];
-        match build_detail_sheet("Узел установки укосины", "iso", &[], &bodies, &parts) {
+        match build_detail_sheet("Узел установки укосины", "iso", &[], &bodies, &parts, false) {
             Ok(detail) => created.push(detail),
             Err(error) => created.push(json!({
                 "лист": "Узел установки укосины",
