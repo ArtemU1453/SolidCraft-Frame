@@ -335,6 +335,75 @@ fn wall_joint_work_register(graph: &Value) -> Value {
     })
 }
 
+// C20: паспорт детализации каждого топологического узла. Это перечень проектных
+// кандидатов, а не генератор физических деталей и не расчёт крепежа.
+fn wall_joint_detail_packages(graph: &Value) -> Value {
+    let nodes = graph["узлы_сопряжения"].as_array().cloned().unwrap_or_default();
+    let mut seen = BTreeSet::<String>::new();
+    let mut packages = Vec::<Value>::new();
+
+    for node in nodes {
+        let node_id = node["узел_id"].as_str().unwrap_or("").to_string();
+        if node_id.is_empty() || !seen.insert(node_id.clone()) { continue; }
+        let relation = node["тип_связи"].as_str().unwrap_or("неизвестный_узел");
+        let (title, candidate_roles, note) = match relation {
+            "угол_90" => (
+                "Угловое сопряжение стен",
+                vec!["corner_support_stud", "blocking"],
+                "Проверить взаимное положение стоек двух стен, опорную ширину и необходимость блокировок."
+            ),
+            "т_примыкание" => (
+                "Т-образное примыкание перегородки",
+                vec!["partition_support_stud", "blocking"],
+                "Проверить опирание торца перегородки, передачу нагрузки и непрерывность обвязок основной стены."
+            ),
+            "пересечение_осей" => (
+                "Пересечение стен",
+                vec!["crossing_support_stud", "blocking"],
+                "Определить приоритет стены, физическую раскладку стоек и устранить конфликтующие объёмы."
+            ),
+            "стык_по_концам_осей" => (
+                "Торцевой стык стен",
+                vec!["splice_backing", "blocking"],
+                "Проверить стыковочную накладку или опорную стойку и схему передачи усилий."
+            ),
+            _ => (
+                "Не классифицированное сопряжение",
+                vec!["manual_detail_required"],
+                "Требуется ручная классификация и конструктивная проработка."
+            )
+        };
+        packages.push(json!({
+            "пакет_id": format!("SCF-JOINT-PKG-{}", node_id),
+            "узел_id": node_id,
+            "наименование": title,
+            "тип_связи": relation,
+            "стены": node["стены"],
+            "координата_привязки_мм": node["координата_привязки_мм"],
+            "кандидатные_роли_деталей": candidate_roles,
+            "количество_деталей": null,
+            "спецификация_материала": "не_рассчитана",
+            "геометрическое_размещение": "не_выполнено",
+            "проверка_дубликатов": "уникальность_пакета_по_узел_id",
+            "монтажный_чертёж": "не_сформирован",
+            "следующее_действие": note,
+            "статус": "задание_на_детализацию"
+        }));
+    }
+
+    json!({
+        "версия_реестра": 1,
+        "количество_пакетов": packages.len(),
+        "пакеты": packages,
+        "ограничения": [
+            "Пакеты формируются по уникальному ID топологического узла.",
+            "Кандидатные роли не являются созданными телами и не включаются в ведомость пиломатериалов.",
+            "Количество, сечение, длина и объём материалов не рассчитываются до определения геометрии деталей.",
+            "Крепёж, несущая способность и монтажные чертежи не назначаются автоматически."
+        ]
+    })
+}
+
 fn perimeter_wall_graph_json(width: f64, depth: f64, wall_height: f64, internal_walls: &[WallAxisDefinition]) -> Value {
     let walls = vec![
         WallAxisDefinition { id: "W1".to_string(), name: "Передняя стена".to_string(), wall_type: "наружная".to_string(),
@@ -1386,6 +1455,7 @@ impl Guest for Plugin {
         let joint_schedule = assembly_joint_schedule_json();
         let wall_graph = perimeter_wall_graph_json(width, depth, wall_height, &internal_walls);
         let wall_joint_register = wall_joint_work_register(&wall_graph);
+        let wall_joint_detail_register = wall_joint_detail_packages(&wall_graph);
         let inspect_catalog = p["inspect_fastener_catalog"].as_bool().unwrap_or(true);
         let fastener_family = p["fastener_catalog_family"].as_str().unwrap_or("socket_head_cap_screw");
         let fastener_catalog = inspect_fastener_catalog(inspect_catalog, fastener_family);
@@ -1393,6 +1463,7 @@ impl Guest for Plugin {
             "schema": 16,
             "граф_стен": wall_graph.clone(),
             "реестр_конструктивной_проработки_узлов": wall_joint_register.clone(),
+            "пакеты_детализации_узлов": wall_joint_detail_register.clone(),
             "реестр_деталей": material_schedule["поштучная_ведомость"].clone(),
             "реестр_сборок": material_schedule["реестр_сборок"].clone(),
             "поштучная_ведомость": material_schedule["поштучная_ведомость"].clone(),
@@ -1514,6 +1585,7 @@ impl Guest for Plugin {
             "ведомость_монтажных_узлов": joint_schedule,
             "граф_стен": wall_graph,
             "реестр_конструктивной_проработки_узлов": wall_joint_register,
+            "пакеты_детализации_узлов": wall_joint_detail_register,
             "точная_проверка_пересечений": exact_interference,
             "каталог_стандартного_крепежа": fastener_catalog,
             "точная_ведомость_сохранена_в_документе": metadata_saved,
