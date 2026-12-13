@@ -16,11 +16,6 @@ thread_local! {
     static MATERIAL_PARTS: RefCell<Vec<MaterialPart>> = const { RefCell::new(Vec::new()) };
 }
 fn reset_material_parts() { MATERIAL_PARTS.with(|parts| parts.borrow_mut().clear()); }
-fn record_material_part(name: &str, length: f64, width: f64, height: f64) {
-    MATERIAL_PARTS.with(|parts| parts.borrow_mut().push(MaterialPart {
-        name: name.to_string(), length, width, height, corner: None, axis: None
-    }));
-}
 fn record_material_box(name: &str, length: f64, width: f64, height: f64, corner: [f64; 3]) {
     MATERIAL_PARTS.with(|parts| parts.borrow_mut().push(MaterialPart {
         name: name.to_string(), length, width, height, corner: Some(corner), axis: None
@@ -1233,7 +1228,6 @@ fn build_gable_roof(
             "profile": {"kind":"bar","width":tie_width,"height":tie_height}
         }).to_string())?;
         tie_count = positions.len() as u32;
-        let tie_length = width * (1.0 - 0.65);
         for (index, position) in positions.iter().enumerate() {
             let y = position - overhang;
             record_material_member(&format!("Затяжка {}", index + 1), tie_length, tie_width, tie_height,
