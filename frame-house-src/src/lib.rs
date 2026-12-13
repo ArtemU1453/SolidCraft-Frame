@@ -345,18 +345,24 @@ impl Guest for Plugin {
             false
         };
 
-        let drawing_created = if create_general_drawing {
-            Some(commands::run("drawing.create", &json!({
-                "name": "Каркасный дом — общий вид",
+        let (drawing_created, wall_drawings) = if create_general_drawing {
+            let general = commands::run("drawing.create", &json!({
+                "name": "Каркасный дом — комплект чертежей",
                 "first_sheet_name": "Общий вид",
                 "standard_views": true,
                 "language": "ru",
                 "units": "mm",
                 "projection": "third",
                 "line_group": 0.5
-            }).to_string())?)
+            }).to_string())?;
+            let walls = if p["create_wall_drawings"].as_bool().unwrap_or(true) {
+                build_wall_drawings()?
+            } else {
+                Vec::new()
+            };
+            (Some(general), walls)
         } else {
-            None
+            (None, Vec::new())
         };
 
         Ok(json!({
@@ -378,6 +384,7 @@ impl Guest for Plugin {
             "ведомость_пиломатериалов": material_schedule,
             "точная_ведомость_сохранена_в_документе": metadata_saved,
             "чертёж_общего_вида": drawing_created,
+            "чертежи_отдельных_стен": wall_drawings,
             "вертикальных_стоек_и_коротышей": studs,
             "элементов_обвязки_и_подоконников": plates,
             "перемычек": headers,
