@@ -164,20 +164,20 @@ fn export_material_schedule(schedule: &Value) -> String {
         schedule["суммарная_длина_пиломатериала_м"].as_f64().map(format_mm).unwrap_or_default(),
         schedule["ориентировочный_объём_м3"].as_f64().map(format_mm).unwrap_or_default()
     ));
-    csv.push_str("\\r\\nРЕЕСТР УЗЛОВ, ТРЕБУЮЩИХ НАЗНАЧЕНИЯ КРЕПЕЖА\\r\\nТип узла;Количество деталей;Статус крепежа;Примечание\\r\\n");
+    csv.push_str("\r\nРЕЕСТР УЗЛОВ, ТРЕБУЮЩИХ НАЗНАЧЕНИЯ КРЕПЕЖА\r\nТип узла;Количество деталей;Статус крепежа;Примечание\r\n");
     if let Some(nodes) = schedule["реестр_крепёжных_узлов"]["узлы"].as_array() {
         for node in nodes {
             let name = node["тип_узла"].as_str().unwrap_or("");
             let count = node["количество_деталей"].as_u64().unwrap_or(0);
             let status = node["статус_крепежа"].as_str().unwrap_or("Не назначен");
             let note = node["примечание"].as_str().unwrap_or("");
-            csv.push_str(&format!("{};{};{};{}\\r\\n",
+            csv.push_str(&format!("{};{};{};{}\r\n",
                 csv_escape(name), count, csv_escape(status), csv_escape(note)));
         }
     }
     let register_note = schedule["реестр_крепёжных_узлов"]["предупреждение"]
         .as_str().unwrap_or("Крепёж не назначен.");
-    csv.push_str(&format!("Примечание по крепежу;{}\\r\\n", csv_escape(register_note)));
+    csv.push_str(&format!("Примечание по крепежу;{}\r\n", csv_escape(register_note)));
     csv.push_str("Примечание: длины и сечения взяты из параметров созданных деталей; карта раскроя учитывает заданную ширину пропила, но не учитывает припуски на торцовку и сортность древесины.\r\n");
     csv
 }
