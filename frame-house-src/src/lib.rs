@@ -1923,6 +1923,12 @@ impl Guest for Plugin {
                     ("Левая стена", "left", left_door),
                     ("Правая стена", "right", right_door),
                 ]));
+                sheets.extend(build_door_opening_detail_drawings([
+                    ("Передняя стена", "front", door),
+                    ("Задняя стена", "back", rear_door),
+                    ("Левая стена", "left", left_door),
+                    ("Правая стена", "right", right_door),
+                ]));
                 sheets.extend(build_node_type_detail_drawings(
                     &material_parts,
                     p["node_sheet_offset"].as_u64().unwrap_or(0).min(usize::MAX as u64) as usize,
@@ -3466,6 +3472,109 @@ fn build_node_type_detail_drawings(
 
 // C28: отдельный монтажный лист для широкого дверного/гаражного проёма.
 // Виды строятся по фактическим телам текущей параметрической модели.
+// C33: комплект отдельных монтажных листов для каждого дверного/гаражного узла.
+fn build_door_opening_detail_drawings(
+    openings: [(&'static str, &'static str, Option<Opening>); 4],
+) -> Vec<Value> {
+    let parts = MATERIAL_PARTS.with(|items| items.borrow().clone());
+    let mut created = Vec::new();
+    for (wall_name, direction, opening) in openings {
+        let Some(opening) = opening.filter(|item| item.is_door) else { continue; };
+        let prefix = format!("{wall_name} — дверь");
+        let node_parts: Vec<&MaterialPart> = parts.iter()
+            .filter(|part| part.name.starts_with(&prefix)
+                && matches!(part.role, "header" | "jack_stud" | "king_stud" | "cripple_stud"))
+            .collect();
+        if node_parts.is_empty() {
+            created.push(json!({
+                "узел":prefix,"статус":"детали дверного узла не найдены в реестре модели",
+                "ширина_проёма_мм":opening.width,"высота_проёма_мм":opening.height
+            }));
+            continue;
+        }
+        let categories: [(&str, &str, fn(&&MaterialPart)->bool); 3] = [
+            ("Сборка", "все детали узла", |part| matches!(part.role,"header"|"jack_stud"|"king_stud"|"cripple_stud")),
+            ("Перемычка", "слои перемычки", |part| part.role == "header"),
+            ("Опоры", "опорные и коренные стойки", |part| matches!(part.role,"jack_stud"|"king_stud"))
+        ];
+        for (category, description, predicate) in categories {
+            let selected: Vec<&MaterialPart> = node_parts.iter().copied().filter(predicate).collect();
+            if selected.is_empty() { continue; }
+            let sheet_name = format!("Дверной узел — {wall_name} — {category}");
+            let hidden: Vec<Value> = parts.iter()
+                .filter(|part| !selected.iter().any(|keep| keep.body_name == part.body_name))
+                .map(|part| json!({"body":part.body_name}))
+                .collect();
+            let result = (|| -> Result<Value, PluginError> {
+                commands::run("drawing.sheet.add", &json!({
+                    "name":sheet_name,"size":{"standard":"a3"},"orientation":"landscape"
+                }).to_string())?;
+                let raw_view = commands::run("drawing.view.base", &json!({
+                    "sheet":sheet_name,"view":direction,"hide_bodies":hidden
+                }).to_string())?;
+                let view_json: Value = serde_json::from_str(&raw_view)
+                    .map_err(|e| invalid("drawing_view",format!("Не удалось прочитать вид дверного узла: {e}")))?;
+                let view_id = extract_view_id(&view_json)
+                    .ok_or_else(|| invalid("drawing_view","SolidCraft не вернул ID вида дверного узла."))?;
+                let mut dimensions = Vec::new();
+                for part in &selected {
+                    match commands::run("drawing.dimension.from_model",&json!({
+                        "view":view_id,"body":part.body_name
+                    }).to_string()) {
+                        Ok(raw) => dimensions.push(json!({
+                            "деталь_id":part.id,"марка":part.mark,"роль":part.role,
+                            "имя":part.name,"результат":serde_json::from_str::<Value>(&raw).unwrap_or_else(|_|json!({"ответ":raw}))
+                        })),
+                        Err(error) => dimensions.push(json!({
+                            "деталь_id":part.id,"марка":part.mark,"роль":part.role,
+                            "имя":part.name,"статус":"размеры не добавлены","причина":error.to_string()
+                        }))
+                    }
+                }
+                let rows: Vec<String> = selected.iter().map(|part| format!(
+                    "{} | {} | {} | {:.0}×{:.0}×{:.0} мм",
+                    part.mark,part.role,part.name,part.length,part.width,part.height
+                )).collect();
+                let note = format!(
+                    "МОНТАЖНЫЙ ЧЕРТЁЖ ДВЕРНОГО УЗЛА\nСтена: {wall_name}\nРаздел: {description}\nПроём: {:.0}×{:.0} мм\n\nПОЗИЦИИ И ГАБАРИТЫ:\n{}\n\nРазмеры приведены по геометрической модели. До строительства проверить конструктивный расчёт, опирание, крепёж и совместную работу слоёв.",
+                    opening.width,opening.height,rows.join("\n")
+                );
+                let note_status = match commands::run("drawing.note.add",&json!({
+                    "anchor":{"sheet":sheet_name},"at":[15.0,265.0],
+                    "content":note,"cap_mm":2.2,"align":"left"
+                }).to_string()) {
+                    Ok(raw) => json!({"статус":"позиционная ведомость добавлена","ответ":serde_json::from_str::<Value>(&raw).unwrap_or_else(|_|json!({"ответ":raw}))}),
+                    Err(error) => json!({"статус":"не удалось добавить позиционную ведомость","причина":error.to_string()})
+                };
+                let check = match commands::run("drawing.check",&json!({"sheet":sheet_name}).to_string()) {
+                    Ok(raw) => serde_json::from_str::<Value>(&raw).unwrap_or_else(|_|json!({"ответ":raw})),
+                    Err(error) => json!({"статус":"проверка листа недоступна","причина":error.to_string()})
+                };
+                Ok(json!({
+                    "лист":sheet_name,"тип":"отдельный монтажный чертёж дверного узла",
+                    "раздел":category,"описание":description,
+                    "ширина_проёма_мм":opening.width,"высота_проёма_мм":opening.height,
+                    "направление_вида":direction,"вид":view_json,
+                    "детали":selected.iter().map(|part|json!({
+                        "id":part.id,"марка":part.mark,"роль":part.role,"имя":part.name,
+                        "габариты_мм":[part.length,part.width,part.height]
+                    })).collect::<Vec<_>>(),
+                    "размеры_по_модели":dimensions,"позиционная_ведомость":note_status,
+                    "проверка_чертежа":check,"статус_конструктивной_проверки":"не выполнена"
+                }))
+            })();
+            match result {
+                Ok(value) => created.push(value),
+                Err(error) => created.push(json!({
+                    "лист":sheet_name,"раздел":category,"статус":"ошибка создания листа",
+                    "причина":error.to_string(),"ширина_проёма_мм":opening.width
+                }))
+            }
+        }
+    }
+    created
+}
+
 fn build_wide_door_detail_drawings(
     openings: [(&'static str, &'static str, Option<Opening>); 4],
 ) -> Vec<Value> {
