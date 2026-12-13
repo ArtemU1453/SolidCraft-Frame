@@ -1325,7 +1325,7 @@ fn build_floor_frame(
     let clear_depth = depth - 2.0 * sd;
     let positions = stud_positions(clear_width, sw, spacing);
     for (index, center) in positions.iter().enumerate() {
-        make_box_role(&format!("{label} — балка {}"), "floor_joist", index + 1),
+        make_box_role(&format!("{label} — балка {}", index + 1), "floor_joist",
             sw, clear_depth, sd, [sd + center - sw / 2.0, sd, z])?;
         *count += 1;
         *plates += 1;
@@ -1335,7 +1335,7 @@ fn build_floor_frame(
     for (index, pair) in positions.windows(2).enumerate() {
         let gap = pair[1] - pair[0] - sw;
         if gap > 0.0 {
-            make_box_role(&format!("{label} — распорка {}"), "blocking", index + 1),
+            make_box_role(&format!("{label} — распорка {}", index + 1), "blocking",
                 gap, sw, sd,
                 [sd + pair[0] + sw / 2.0, sd + clear_depth / 2.0 - sw / 2.0, z])?;
             *count += 1;
@@ -1364,7 +1364,7 @@ fn build_front_wall(
 
     for layer in 0..top_count {
         let z = sw + stud_height + layer as f64 * sw;
-        make_box_role(&format!("{wall_label} — верхняя обвязка {}"), "top_plate", layer + 1), length, sd, sw,
+        make_box_role(&format!("{wall_label} — верхняя обвязка {}", layer + 1), "top_plate", length, sd, sw,
             [origin[0], origin[1], z])?;
         *count += 1; *plates += 1;
     }
@@ -1383,7 +1383,7 @@ fn build_front_wall(
         let inside_opening = [door, window].iter().flatten()
             .any(|o| left < o.right() + sw && right > o.left - sw);
         if !inside_opening {
-            make_box_role(&format!("{wall_label} — стойка {}"), "wall_stud", i + 1), sw, sd, stud_height,
+            make_box_role(&format!("{wall_label} — стойка {}", i + 1), "wall_stud", sw, sd, stud_height,
                 [origin[0] + left, origin[1], origin[2] + sw])?;
             *count += 1; *studs += 1;
         }
@@ -1454,7 +1454,7 @@ fn add_cripples(
     let mut x = left + spacing;
     let mut index = 1u32;
     while x < right - sw / 2.0 {
-        make_box_role(&format!("{label} {}"), "cripple_stud", index), sw, sd, height,
+        make_box_role(&format!("{label} {}", index), "cripple_stud", sw, sd, height,
             [x - sw / 2.0, y, z_start])?;
         *count += 1; *studs += 1;
         index += 1;
@@ -1498,7 +1498,7 @@ fn build_side_wall_openings(
     }
     for layer in 0..top_count {
         let z = sw + stud_height + layer as f64 * sw;
-        make_box_role(&format!("{label} — верхняя обвязка {}"), "top_plate", layer + 1), sd, length, sw,
+        make_box_role(&format!("{label} — верхняя обвязка {}", layer + 1), "top_plate", sd, length, sw,
             [origin[0], origin[1], origin[2] + z])?;
         *count += 1; *plates += 1;
     }
@@ -1512,7 +1512,7 @@ fn build_side_wall_openings(
         let blocked = [door, window].iter().flatten()
             .any(|o| left < o.right() + sw && right > o.left - sw);
         if !blocked {
-            make_box_role(&format!("{label} — стойка {}"), "wall_stud", i + 1), sd, sw, stud_height,
+            make_box_role(&format!("{label} — стойка {}", i + 1), "wall_stud", sd, sw, stud_height,
                 [origin[0], origin[1] + left, origin[2] + sw])?;
             *count += 1; *studs += 1;
         }
