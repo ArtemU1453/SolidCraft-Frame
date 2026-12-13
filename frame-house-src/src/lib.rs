@@ -646,10 +646,10 @@ impl Guest for Plugin {
                 ("контакты", "контактов_показано", "всего_контактов_по_грани", "записей_контактов_не_поместилось"),
                 ("пересечения", "пересечений_показано", "всего_пересечений_оболочек", "записей_пересечений_не_поместилось")
             ] {
+                let total = registry[total_key].as_u64().unwrap_or(0);
                 if let Some(items) = registry[array_key].as_array_mut() {
                     items.truncate(geometry_detail_limit);
                     let shown = items.len() as u64;
-                    let total = registry[total_key].as_u64().unwrap_or(shown);
                     registry[shown_key] = json!(shown);
                     registry[dropped_key] = json!(total.saturating_sub(shown));
                 }
