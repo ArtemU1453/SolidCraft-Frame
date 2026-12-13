@@ -140,7 +140,7 @@ fn export_material_schedule(schedule: &Value) -> String {
     }
 
     if let Some(joints) = schedule["ведомость_монтажных_узлов"]["узлы"].as_array() {
-        csv.push_str("\\r\\nВЕДОМОСТЬ МОНТАЖНЫХ УЗЛОВ\\r\\nКод;Соединение;Количество соединений;Крепёж;Примечание\\r\\n");
+        csv.push_str("\r\nВЕДОМОСТЬ МОНТАЖНЫХ УЗЛОВ\r\nКод;Соединение;Количество соединений;Крепёж;Примечание\r\n");
         for joint in joints {
             let code = joint["код_узла"].as_str().unwrap_or("");
             let title = joint["соединение"].as_str().unwrap_or("");
@@ -148,14 +148,14 @@ fn export_material_schedule(schedule: &Value) -> String {
             let fastener = joint["крепёж"].as_str().unwrap_or("Не назначен");
             let note = joint["примечание"].as_str().unwrap_or("");
             csv.push_str(&format!(
-                "{};{};{};{};{}\\r\\n",
+                "{};{};{};{};{}\r\n",
                 csv_escape(code), csv_escape(title), quantity,
                 csv_escape(fastener), csv_escape(note)
             ));
         }
         let total = schedule["ведомость_монтажных_узлов"]["всего_соединений"].as_u64().unwrap_or(0);
-        csv.push_str(&format!(";ИТОГО соединений;{};;;\\r\\n", total));
-        csv.push_str("Примечание: это предварительный подсчёт геометрических соединений. Размеры, тип и количество крепежа не назначены; ведомость не является спецификацией для закупки или строительства.\\r\\n");
+        csv.push_str(&format!(";ИТОГО соединений;{};;;\r\n", total));
+        csv.push_str("Примечание: это предварительный подсчёт геометрических соединений. Размеры, тип и количество крепежа не назначены; ведомость не является спецификацией для закупки или строительства.\r\n");
     }
 
     csv.push_str(&format!(
