@@ -195,15 +195,14 @@ fn export_material_schedule(schedule: &Value) -> String {
         csv.push_str(&format!("Примечание каталога;{}\r\n", csv_escape(note)));
     }
 
-    csv.push_str("\r\nКОНТАКТЫ И КЛАССИФИКАЦИЯ УЗЛОВ\r\nКод узла;Тип узла;Деталь А;Роль А;Деталь Б;Роль Б;Уверенность;Основание классификации;Плоскость;X, мм;Y, мм;Z, мм;Площадь оболочек, мм²;Приближённая геометрия\r\n");
-    let geometry = &schedule["геометрический_реестр_контактов"]["реестр"];
+    csv.push_str("\r\nКОНТАКТЫ И ГЕОМЕТРИЧЕСКИЕ ЗОНЫ УЗЛОВ\r\nКод узла;Тип узла;Деталь А;Роль А;Деталь Б;Роль Б;Уверенность;Основание;Тип зоны;Плоскость;Центр X, мм;Центр Y, мм;Центр Z, мм;Размер X, мм;Размер Y, мм;Размер Z, мм;Нормаль X;Нормаль Y;Нормаль Z;Площадь зоны, мм²;Приближённая геометрия;Крепёжные точки рассчитаны\r\n");
     if let Some(contacts) = geometry["контакты"].as_array() {
         for contact in contacts {
-            let coords = contact["координаты_мм"].as_array();
-            let coordinate = |index: usize| coords.and_then(|items| items.get(index))
-                .and_then(Value::as_f64).map(format_mm).unwrap_or_default();
+            let field = |key: &str, index: usize| contact[key].as_array()
+                .and_then(|items| items.get(index)).and_then(Value::as_f64)
+                .map(format_mm).unwrap_or_default();
             let area = contact["площадь_контакта_оболочек_мм2"].as_f64().map(format_mm).unwrap_or_default();
-            csv.push_str(&format!("{};{};{};{};{};{};{};{};{};{};{};{};{};{}\r\n",
+            let fields = vec![
                 csv_escape(contact["код_узла"].as_str().unwrap_or("UNCLASSIFIED")),
                 csv_escape(contact["тип_узла"].as_str().unwrap_or("Не классифицировано")),
                 csv_escape(contact["деталь_а"].as_str().unwrap_or("")),
@@ -212,9 +211,16 @@ fn export_material_schedule(schedule: &Value) -> String {
                 csv_escape(contact["роль_детали_б"].as_str().unwrap_or("unclassified")),
                 csv_escape(contact["уверенность_классификации"].as_str().unwrap_or("нет")),
                 csv_escape(contact["основание_классификации"].as_str().unwrap_or("")),
+                csv_escape(contact["тип_геометрической_зоны"].as_str().unwrap_or("")),
                 csv_escape(contact["плоскость"].as_str().unwrap_or("")),
-                coordinate(0), coordinate(1), coordinate(2), area,
-                contact["приближённая_геометрия"].as_bool().unwrap_or(false)));
+                field("центр_зоны_мм", 0), field("центр_зоны_мм", 1), field("центр_зоны_мм", 2),
+                field("размер_зоны_мм", 0), field("размер_зоны_мм", 1), field("размер_зоны_мм", 2),
+                field("нормаль_зоны", 0), field("нормаль_зоны", 1), field("нормаль_зоны", 2),
+                area,
+                contact["приближённая_геометрия"].as_bool().unwrap_or(false).to_string(),
+                contact["крепёжные_точки_рассчитаны"].as_bool().unwrap_or(false).to_string()
+            ];
+            csv.push_str(&format!("{}\r\n", fields.join(";")));
         }
     }
     let total_contacts = geometry["всего_контактов_по_грани"].as_u64().unwrap_or(0);
@@ -243,7 +249,32 @@ fn export_material_schedule(schedule: &Value) -> String {
                 item["приближённая_геометрия"].as_bool().unwrap_or(false)));
         }
     }
-    let total_intersections = geometry["всего_пересечений_оболочек"].as_u64().unwrap_or(0);
+    csv.push_str("\r\nПЕРЕСЕЧЕНИЯ ОБОЛОЧЕК И ЗОНЫ ПЕРЕКРЫТИЯ\r\nКод узла;Тип узла;Деталь А;Роль А;Деталь Б;Роль Б;Уверенность;Основание;Тип зоны;Центр X, мм;Центр Y, мм;Центр Z, мм;Размер X, мм;Размер Y, мм;Размер Z, мм;Объём зоны, мм³;Приближённая геометрия;Крепёжные точки рассчитаны\r\n");
+    if let Some(intersections) = geometry["пересечения"].as_array() {
+        for item in intersections {
+            let field = |key: &str, index: usize| item[key].as_array()
+                .and_then(|items| items.get(index)).and_then(Value::as_f64)
+                .map(format_mm).unwrap_or_default();
+            let volume = item["объём_пересечения_оболочек_мм3"].as_f64().map(format_mm).unwrap_or_default();
+            let fields = vec![
+                csv_escape(item["код_узла"].as_str().unwrap_or("UNCLASSIFIED")),
+                csv_escape(item["тип_узла"].as_str().unwrap_or("Не классифицировано")),
+                csv_escape(item["деталь_а"].as_str().unwrap_or("")),
+                csv_escape(item["роль_детали_а"].as_str().unwrap_or("unclassified")),
+                csv_escape(item["деталь_б"].as_str().unwrap_or("")),
+                csv_escape(item["роль_детали_б"].as_str().unwrap_or("unclassified")),
+                csv_escape(item["уверенность_классификации"].as_str().unwrap_or("нет")),
+                csv_escape(item["основание_классификации"].as_str().unwrap_or("")),
+                csv_escape(item["тип_геометрической_зоны"].as_str().unwrap_or("")),
+                field("центр_зоны_мм", 0), field("центр_зоны_мм", 1), field("центр_зоны_мм", 2),
+                field("размер_зоны_мм", 0), field("размер_зоны_мм", 1), field("размер_зоны_мм", 2),
+                volume,
+                item["приближённая_геометрия"].as_bool().unwrap_or(false).to_string(),
+                item["крепёжные_точки_рассчитаны"].as_bool().unwrap_or(false).to_string()
+            ];
+            csv.push_str(&format!("{}\r\n", fields.join(";")));
+        }
+    }
     let shown_intersections = geometry["пересечений_показано"].as_u64().unwrap_or(0);
     let omitted_intersections = geometry["записей_пересечений_не_поместилось"].as_u64().unwrap_or(0);
     csv.push_str(&format!("ИТОГО пересечений оболочек;{};Показано;{};Не помещено;{}\r\n",
