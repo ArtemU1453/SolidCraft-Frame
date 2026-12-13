@@ -178,7 +178,23 @@ fn export_material_schedule(schedule: &Value) -> String {
     let register_note = schedule["реестр_крепёжных_узлов"]["предупреждение"]
         .as_str().unwrap_or("Крепёж не назначен.");
     csv.push_str(&format!("Примечание по крепежу;{}\r\n", csv_escape(register_note)));
-    csv.push_str("Примечание: длины и сечения взяты из параметров созданных деталей; карта раскроя учитывает заданную ширину пропила, но не учитывает припуски на торцовку и сортность древесины.\r\n");
+
+    csv.push_str("\\r\\nКАТАЛОГ СТАНДАРТНОГО КРЕПЕЖА — РЕЗУЛЬТАТ ЗАПРОСА\\r\\nСемейство;Статус;Данные библиотеки\\r\\n");
+    let catalog = &schedule["каталог_стандартного_крепежа"];
+    let family = catalog["выбранное_семейство"].as_str().unwrap_or("Не выбрано");
+    let result = &catalog["результат_запроса"];
+    let status = result["проверка"].as_str().unwrap_or("Данные каталога отсутствуют");
+    let payload = result["данные"].to_string();
+    csv.push_str(&format!("{};{};{}\\r\\n",
+        csv_escape(family), csv_escape(status), csv_escape(&payload)));
+    if let Some(error) = result["ошибка"].as_str() {
+        csv.push_str(&format!("Ошибка запроса;{}\\r\\n", csv_escape(error)));
+    }
+    if let Some(note) = result["примечание"].as_str() {
+        csv.push_str(&format!("Примечание каталога;{}\\r\\n", csv_escape(note)));
+    }
+
+    csv.push_str("Примечание: длины и сечения взяты из параметров созданных деталей; карта раскроя учитывает заданную ширину пропила, но не учитывает припуски на торцовку и сортность древесины.\\r\\n");
     csv
 }
 
