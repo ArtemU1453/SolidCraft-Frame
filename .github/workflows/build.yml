@@ -28,19 +28,30 @@ jobs:
           wasm-tools component new target/wasm32-unknown-unknown/release/frame_house_src.wasm -o ../frame-house/solidcraft-frame.wasm
       - name: Проверить структуру WebAssembly component
         run: wasm-tools component wit frame-house/solidcraft-frame.wasm > /tmp/solidcraft-frame.wit
+      - name: Собрать CSV-экспортёр
+        working-directory: frame-export-src
+        run: |
+          cargo build --release --target wasm32-unknown-unknown
+          wasm-tools component new target/wasm32-unknown-unknown/release/frame_export_src.wasm -o ../frame-export/solidcraft-frame-export.wasm
+      - name: Проверить структуру экспортёра
+        run: wasm-tools component wit frame-export/solidcraft-frame-export.wasm > /tmp/solidcraft-frame-export.wit
       - name: Создать установочный ZIP
         run: |
           mkdir -p dist
           cd frame-house
           zip -j ../dist/solidcraft-frame.zip plugin.json solidcraft-frame.wasm
           cd ..
-          sha256sum dist/solidcraft-frame.zip > dist/SHA256SUMS.txt
+          cd ../frame-export
+          zip -j ../dist/solidcraft-frame-export.zip plugin.json solidcraft-frame-export.wasm
+          cd ..
+          sha256sum dist/solidcraft-frame.zip dist/solidcraft-frame-export.zip > dist/SHA256SUMS.txt
       - name: Опубликовать готовый установочный пакет
         uses: actions/upload-artifact@v4
         with:
           name: solidcraft-frame-install
           path: |
             dist/solidcraft-frame.zip
-            dist/ША256.txt
+            dist/solidcraft-frame-export.zip
+            dist/SHA256SUMS.txt
           if-no-files-found: error
           retention-days: 30
