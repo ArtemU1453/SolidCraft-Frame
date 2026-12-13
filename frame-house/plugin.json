@@ -1,8 +1,8 @@
 {
   "id": "solidcraft-frame",
   "name": "Каркасное строительство",
-  "version": "1.2.0",
-  "description": "Каркасный дом с ведомостью пиломатериалов и автоматической картой раскроя по стандартной длине заготовки с учётом пропила.",
+  "version": "1.3.0",
+  "description": "Каркасный дом с точной ведомостью пиломатериалов, сохранением данных деталей в документе и автоматической картой раскроя.",
   "capabilities": [
     "commands@0.2"
   ],
@@ -14,7 +14,8 @@
       "sketch.options",
       "sketch.line3d",
       "sketch.finish",
-      "frame.member"
+      "frame.member",
+      "document.metadata.set"
     ],
     "entries": [
       {
