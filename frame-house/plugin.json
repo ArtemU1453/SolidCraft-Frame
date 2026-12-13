@@ -1,8 +1,8 @@
 {
   "id": "solidcraft-frame",
   "name": "Каркасное строительство",
-  "version": "1.3.0",
-  "description": "Каркасный дом с точной ведомостью пиломатериалов, сохранением данных деталей в документе и автоматической картой раскроя.",
+  "version": "1.4.0",
+  "description": "Параметрическое проектирование каркасного дома с точной ведомостью, картой раскроя и автоматическим чертежом общего вида.",
   "capabilities": [
     "commands@0.2"
   ],
@@ -15,7 +15,8 @@
       "sketch.line3d",
       "sketch.finish",
       "frame.member",
-      "document.metadata.set"
+      "document.metadata.set",
+      "drawing.create"
     ],
     "entries": [
       {
@@ -494,6 +495,12 @@
               "minimum": 1,
               "maximum": 8,
               "unit": "мм"
+            },
+            "create_general_drawing": {
+              "type": "boolean",
+              "title": "Создать чертёж общего вида",
+              "description": "После построения модели создаёт лист с фасадом, видом сверху, боковым и изометрическим видами.",
+              "default": true
             }
           },
           "required": [
