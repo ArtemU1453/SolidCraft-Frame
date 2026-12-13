@@ -1066,9 +1066,9 @@ impl Guest for Plugin {
                 for item in items {
                     let a = item["имя_тела_а"].as_str().unwrap_or("").to_string();
                     let b = item["имя_тела_б"].as_str().unwrap_or("").to_string();
-                    let has_pair = |v: &[Value]| v.iter().any(|x| (x["a"].as_str()==Some(a) && x["b"].as_str()==Some(b)) || (x["a"].as_str()==Some(b) && x["b"].as_str()==Some(a)));
+                    let has_pair = |v: &[Value]| v.iter().any(|x| (x["a"].as_str()==Some(a.as_str()) && x["b"].as_str()==Some(b.as_str())) || (x["a"].as_str()==Some(b.as_str()) && x["b"].as_str()==Some(a.as_str())));
                     item["результат_точной_геометрии"] = json!(if has_pair(&clearance_overlaps) {"точное_объёмное_пересечение"} else if has_pair(&clearance_near) {"точный_контакт_или_зазор_до_0_1мм"} else if has_pair(&clearance_unchecked) {"точная_проверка_не_выполнена"} else if clearance_complete {"точный_контакт_не_подтверждён"} else {"результат_не_определён"});
-                    if let Some(hit) = clearance_near.iter().find(|x| (x["a"].as_str()==Some(a) && x["b"].as_str()==Some(b)) || (x["a"].as_str()==Some(b) && x["b"].as_str()==Some(a))) {
+                    if let Some(hit) = clearance_near.iter().find(|x| (x["a"].as_str()==Some(a.as_str()) && x["b"].as_str()==Some(b.as_str())) || (x["a"].as_str()==Some(b.as_str()) && x["b"].as_str()==Some(a.as_str()))) {
                         item["расстояние_между_поверхностями_мм"] = hit["distance_mm"].clone();
                         item["ближайшая_точка_а_мм"] = hit["from"].clone();
                         item["ближайшая_точка_б_мм"] = hit["to"].clone();
