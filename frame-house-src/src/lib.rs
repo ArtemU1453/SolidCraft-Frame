@@ -1549,6 +1549,7 @@ fn build_solidcraft_components(parts: &[MaterialPart]) -> Value {
         "метаданные_назначены": assigned,
         "сборок": assemblies.len(),
         "подсборок": subassemblies,
+        "пути_размещений_деталей": paths_by_body,
         "иерархия_проверена": true,
         "компонентов_сверено": expected_parents.len(),
         "страниц_спецификаций": pages.len(),
