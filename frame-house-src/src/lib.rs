@@ -116,6 +116,71 @@ fn material_schedule_json(stock_length: f64, saw_kerf: f64) -> Value {
     })
 }
 
+fn assembly_joint_schedule_json() -> Value {
+    let parts = MATERIAL_PARTS.with(|items| items.borrow().clone());
+    let count = |predicate: &dyn Fn(&str) -> bool| -> u32 {
+        parts.iter().filter(|part| predicate(&part.name)).count() as u32
+    };
+
+    let full_studs = count(&|name| {
+        name.contains(" — стойка ")
+            || name.ends_with("коренная стойка")
+            || name.ends_with("опорная стойка")
+            || name.contains("короткие стойки")
+    });
+    let headers = count(&|name| name.ends_with("перемычка"));
+    let sills = count(&|name| name.ends_with("подоконная доска"));
+    let braces = count(&|name| name.starts_with("Укосина стены "));
+    let rafters = count(&|name| name.starts_with("Стропило "));
+    let ties = count(&|name| name.starts_with("Затяжка "));
+    let floor_joists = count(&|name| name.starts_with("Пол первого этажа — балка "));
+    let ridge = count(&|name| name == "Коньковая доска");
+
+    let mut joints = Vec::new();
+    let mut add = |code: &str, title: &str, quantity: u32, note: &str| {
+        if quantity > 0 {
+            joints.push(json!({
+                "код_узла": code,
+                "соединение": title,
+                "количество_соединений": quantity,
+                "крепёж": "Не назначен",
+                "примечание": note
+            }));
+        }
+    };
+
+    add("W-STUD-END", "Стойка — обвязка или ригель", full_studs.saturating_mul(2),
+        "Подсчёт по концам стоек и коротышей; способ и крепёж назначаются конструктором.");
+    add("W-HEADER-END", "Перемычка — опорная стойка", headers.saturating_mul(2),
+        "Два торцевых соединения на каждую перемычку; несущая схема требует проверки.");
+    add("W-SILL-END", "Подоконная доска — боковая стойка", sills.saturating_mul(2),
+        "Два торцевых соединения на каждую подоконную доску.");
+    add("B-BRACE-END", "Укосина — каркас стены", braces.saturating_mul(2),
+        "Два конца каждой укосины; тип узла и крепёж не рассчитаны.");
+    add("R-RAFTER-SEAT", "Стропило — опорная зона стены", rafters.saturating_mul(2),
+        "Две опорные зоны на стропило; узел опирания и удержание от отрыва требуют расчёта.");
+    add("R-RAFTER-RIDGE", "Стропило — коньковая доска", rafters,
+        "Одна коньковая зона на каждое стропило; геометрическая оценка, не расчёт крепежа.");
+    add("R-TIE-END", "Затяжка — стропильная пара", ties.saturating_mul(2),
+        "Два конца на затяжку; растягивающее усилие и соединение не проверяются.");
+    add("F-JOIST-END", "Лага пола — периметральная балка", floor_joists.saturating_mul(2),
+        "Две опорные зоны на лагу; подвесы/опирание и крепёж не назначены.");
+    add("R-RIDGE-END", "Коньковая доска — торцевое завершение", if ridge > 0 { 2 } else { 0 },
+        "Условные два торцевых узла; конструктивное решение определяется проектом.");
+
+    let total: u32 = joints.iter()
+        .map(|joint| joint["количество_соединений"].as_u64().unwrap_or(0) as u32)
+        .sum();
+
+    json!({
+        "назначение": "Предварительная геометрическая ведомость соединений для планирования монтажных узлов.",
+        "всего_соединений": total,
+        "узлы": joints,
+        "крепёжная_спецификация_готова": false,
+        "предупреждение": "Количество соединений получено по составу геометрической модели. Тип, размер, количество и несущая способность крепежа не назначены. Не использовать для закупки крепежа или строительства без расчёта конструктора."
+    })
+}
+
 struct Plugin;
 
 #[derive(Clone, Copy)]
@@ -327,13 +392,15 @@ impl Guest for Plugin {
         }
 
         let material_schedule = material_schedule_json(stock_length, saw_kerf);
+        let joint_schedule = assembly_joint_schedule_json();
         let material_metadata = json!({
-            "schema": 1,
+            "schema": 2,
             "поштучная_ведомость": material_schedule["поштучная_ведомость"].clone(),
             "карта_раскроя": material_schedule["карта_раскроя"].clone(),
             "деталей_в_ведомости": material_schedule["деталей_в_ведомости"].clone(),
             "суммарная_длина_пиломатериала_м": material_schedule["суммарная_длина_пиломатериала_м"].clone(),
-            "ориентировочный_объём_м3": material_schedule["ориентировочный_объём_м3"].clone()
+            "ориентировочный_объём_м3": material_schedule["ориентировочный_объём_м3"].clone(),
+            "ведомость_монтажных_узлов": joint_schedule.clone()
         });
         let metadata_saved = if material_metadata.to_string().len() <= 60 * 1024 {
             commands::run("document.metadata.set", &json!({
@@ -391,6 +458,7 @@ impl Guest for Plugin {
             "укосин_стен": wall_braces,
             "создано_тел": count,
             "ведомость_пиломатериалов": material_schedule,
+            "ведомость_монтажных_узлов": joint_schedule,
             "точная_ведомость_сохранена_в_документе": metadata_saved,
             "чертёж_общего_вида": drawing_created,
             "чертежи_отдельных_стен": wall_drawings,
