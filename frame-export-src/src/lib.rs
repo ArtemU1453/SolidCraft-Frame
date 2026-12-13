@@ -3,7 +3,7 @@ wit_bindgen::generate!({ path: "wit", world: "exporter-plugin" });
 use craft::plugin::commands;
 use craft::plugin::types::{FieldFailure, PluginError};
 use exports::craft::plugin::formats_provider::Guest;
-use serde_json::{Value, json};
+use serde_json::Value;
 
 struct Plugin;
 
