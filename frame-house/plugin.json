@@ -1,15 +1,20 @@
 {
   "id": "solidcraft-frame",
   "name": "Каркасное строительство",
-  "version": "0.6.0",
-  "description": "Каркасный дом с проёмами на всех стенах, каркасом пола и опциональным межэтажным перекрытием.",
+  "version": "0.7.0",
+  "description": "Каркасный дом с проёмами на всех стенах, каркасом пола, межэтажным перекрытием и параметрической двускатной крышей.",
   "capabilities": [
     "commands@0.2"
   ],
   "runtime": {
     "module": "solidcraft-frame.wasm",
     "commands": [
-      "solid.box"
+      "solid.box",
+      "sketch.create",
+      "sketch.options",
+      "sketch.line3d",
+      "sketch.finish",
+      "frame.member"
     ],
     "entries": [
       {
@@ -371,6 +376,52 @@
               "default": 600,
               "minimum": 300,
               "maximum": 1000,
+              "unit": "мм"
+            },
+            "include_gable_roof": {
+              "type": "boolean",
+              "title": "Создать двускатную крышу",
+              "description": "Создаёт отдельные стропила по 3D-траекториям.",
+              "default": false
+            },
+            "roof_overhang": {
+              "type": "number",
+              "title": "Свес крыши",
+              "default": 300,
+              "minimum": 0,
+              "maximum": 1000,
+              "unit": "мм"
+            },
+            "roof_rise": {
+              "type": "number",
+              "title": "Подъём конька над стенами",
+              "default": 1800,
+              "minimum": 300,
+              "maximum": 6000,
+              "unit": "мм"
+            },
+            "rafter_spacing": {
+              "type": "number",
+              "title": "Шаг стропил",
+              "default": 600,
+              "minimum": 300,
+              "maximum": 1000,
+              "unit": "мм"
+            },
+            "rafter_width": {
+              "type": "number",
+              "title": "Ширина стропила",
+              "default": 50,
+              "minimum": 30,
+              "maximum": 100,
+              "unit": "мм"
+            },
+            "rafter_height": {
+              "type": "number",
+              "title": "Высота стропила",
+              "default": 200,
+              "minimum": 100,
+              "maximum": 300,
               "unit": "мм"
             }
           },
