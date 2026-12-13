@@ -70,8 +70,12 @@ fn exact_interference_json(initial_body_names: &[String], parts: &[MaterialPart]
     let all_unchecked = value["unchecked"].as_array().cloned().unwrap_or_default();
     let exact_hits: Vec<Value> = all_hits.iter().take(80).map(enrich).collect();
     let unchecked: Vec<Value> = all_unchecked.iter().take(80).map(enrich).collect();
+    let partial = value["budget_exceeded"].as_bool().unwrap_or(false)
+        || value["pairs_not_checked"].as_u64().unwrap_or(0) > 0
+        || value["truncated"].as_bool().unwrap_or(false);
     json!({
-        "статус":"выполнено","метод":"inspect.interference — точное Boolean-пересечение фактических тел SolidCraft",
+        "статус":if partial { "частично_выполнено" } else { "выполнено" },
+        "метод":"inspect.interference — точное Boolean-пересечение фактических тел SolidCraft",
         "тел_создано":names.len(),"тел_проверено":value["checked"],"точных_пересечений":value["count"],
         "пересечений_показано":exact_hits.len(),"пересечений_не_поместилось":all_hits.len().saturating_sub(exact_hits.len()),
         "пар_кандидатов":value["pairs_candidate"],"пар_проверено_boolean":value["pairs_intersected"],
