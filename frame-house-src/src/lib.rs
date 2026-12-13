@@ -263,17 +263,16 @@ fn build_wall_bracing(
     // На каждой стене выбирается первый свободный пролёт. Пролёты с дверями
     // или окнами целиком пропускаются, чтобы укосина не пересекала проём.
     let walls = [
-        ("Передняя стена", width, sd / 2.0, 0.0, front, true),
-        ("Задняя стена", width, depth - sd / 2.0, 0.0, rear, true),
-        ("Левая стена", depth - 2.0 * sd, sd / 2.0, sd, left, false),
-        ("Правая стена", depth - 2.0 * sd, width - sd / 2.0, sd, right, false)
+        ("Передняя стена", width, sd / 2.0, 0.0, front, true, sd + sw),
+        ("Задняя стена", width, depth - sd / 2.0, 0.0, rear, true, sd + sw),
+        ("Левая стена", depth - 2.0 * sd, sd / 2.0, sd, left, false, sw),
+        ("Правая стена", depth - 2.0 * sd, width - sd / 2.0, sd, right, false, sw)
     ];
 
-    for (name, length, fixed, offset, openings, along_x) in walls {
-        let start = sd + sw;
-        let end = length - sd - sw;
+    for (name, length, fixed, offset, openings, along_x, margin) in walls {
+        let start = margin;
+        let end = length - margin;
         let mut position = start;
-        let mut placed = false;
         while position + bay_width <= end + 0.001 {
             let bay_start = position;
             let bay_end = position + bay_width;
@@ -289,14 +288,12 @@ fn build_wall_bracing(
                      [fixed, bay_end + offset, wall_top])
                 };
                 commands::run("sketch.line3d", &json!({"points":[p1,p2]}).to_string())?;
-                placed = true;
                 created += 1;
                 break;
             }
             position += bay_width;
         }
         let _ = name;
-        let _ = placed;
     }
 
     if created > 0 {
