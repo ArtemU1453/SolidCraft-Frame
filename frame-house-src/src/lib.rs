@@ -356,7 +356,7 @@ impl Guest for Plugin {
                 "line_group": 0.5
             }).to_string())?;
             let walls = if p["create_wall_drawings"].as_bool().unwrap_or(true) {
-                build_wall_drawings()?
+                build_wall_drawings(width, depth, stud_width, stud_depth, spacing, corner_posts, [door, window], [rear_door, rear_window], [left_door, left_window], [right_door, right_window])?
             } else {
                 Vec::new()
             };
@@ -413,18 +413,33 @@ fn extract_view_id(value: &Value) -> Option<String> {
         .or_else(|| value.get("id").and_then(Value::as_str).map(str::to_string))
 }
 
-fn build_wall_drawings() -> Result<Vec<Value>, PluginError> {
+fn extract_view_id(value: &Value) -> Option<String> {
+    value.get("view")
+        .and_then(|view| view.as_str().map(str::to_string)
+            .or_else(|| view.get("id").and_then(Value::as_str).map(str::to_string)))
+        .or_else(|| value.get("id").and_then(Value::as_str).map(str::to_string))
+}
+
+fn build_wall_drawings(
+    width: f64, depth: f64, sw: f64, sd: f64, spacing: f64, corner_posts: bool,
+    front: [Option<Opening>; 2], rear: [Option<Opening>; 2],
+    left: [Option<Opening>; 2], right: [Option<Opening>; 2]
+) -> Result<Vec<Value>, PluginError> {
     let parts = MATERIAL_PARTS.with(|items| items.borrow().clone());
     let walls = [
-        ("Передняя", "Передняя стена", Some("Передний фронтон"), "front"),
-        ("Задняя", "Задняя стена", Some("Задний фронтон"), "back"),
-        ("Левая", "Левая стена", None, "left"),
-        ("Правая", "Правая стена", None, "right"),
+        ("Передняя", "Передняя стена", Some("Передний фронтон"), "front",
+            width, [0.0, 0.0, 0.0], true, front),
+        ("Задняя", "Задняя стена", Some("Задний фронтон"), "back",
+            width, [0.0, depth - sd, 0.0], true, rear),
+        ("Левая", "Левая стена", None, "left",
+            depth - 2.0 * sd, [0.0, sd, 0.0], false, left),
+        ("Правая", "Правая стена", None, "right",
+            depth - 2.0 * sd, [width - sd, sd, 0.0], false, right),
     ];
     let frame_member_bodies = ["Стропило", "Коньковая доска", "Затяжка", "Укосина стены"];
     let mut created = Vec::new();
 
-    for (label, prefix, gable_prefix, direction) in walls {
+    for (label, prefix, gable_prefix, direction, wall_length, origin, along_x, openings) in walls {
         let mut hidden_names: Vec<String> = parts.iter()
             .filter(|part| {
                 let belongs_to_wall = part.name.starts_with(prefix)
@@ -456,8 +471,6 @@ fn build_wall_drawings() -> Result<Vec<Value>, PluginError> {
         let view_id = extract_view_id(&view_json)
             .ok_or_else(|| invalid("drawing_view", format!("SolidCraft не вернул идентификатор вида листа «{sheet_name}».")))?;
 
-        // Переносим на лист реальные размеры параметров деталей, а не текстовые подписи.
-        // Виды сами отфильтровывают размеры, которые нельзя корректно показать с этой стороны.
         let mut dimensioned_bodies = Vec::new();
         let top_plate_name = format!("{prefix} — верхняя обвязка 1");
         if parts.iter().any(|part| part.name == top_plate_name) {
@@ -495,11 +508,83 @@ fn build_wall_drawings() -> Result<Vec<Value>, PluginError> {
             }
         }
 
+        // Размерная цепочка по фактическим углам стоек. Сначала выполняется dry-run,
+        // чтобы не оставлять на листе некорректные или неподдерживаемые привязки.
+        let mut positions = stud_positions(wall_length, sw, spacing);
+        if corner_posts {
+            positions.extend([sw / 2.0, wall_length - sw / 2.0]);
+        }
+        positions.sort_by(|a, b| a.partial_cmp(b).unwrap());
+        positions.dedup_by(|a, b| (*a - *b).abs() < 0.1);
+
+        let mut chain_points: Vec<Value> = Vec::new();
+        for center in positions {
+            let local_left = center - sw / 2.0;
+            let local_right = center + sw / 2.0;
+            let blocked = openings.iter().flatten().any(|o|
+                local_left < o.right() + sw && local_right > o.left - sw
+            );
+            if blocked { continue; }
+            let point = if along_x {
+                [origin[0] + local_left, origin[1], origin[2] + sw]
+            } else {
+                [origin[0], origin[1] + local_left, origin[2] + sw]
+            };
+            chain_points.push(json!({"point": point}));
+        }
+
+        let mut chain_results = Vec::new();
+        let mut start = 0usize;
+        while start + 2 < chain_points.len() {
+            let end = (start + 64).min(chain_points.len());
+            let chunk = &chain_points[start..end];
+            let dimension_args = json!({
+                "view": view_id,
+                "kind": {"chain": {"points": chunk, "direction": "horizontal"}},
+                "offset_mm": 14,
+                "decimals": 0,
+                "dry_run": true
+            });
+            match commands::run("drawing.dimension.add", &dimension_args.to_string()) {
+                Ok(preview) => {
+                    let preview_json: Value = serde_json::from_str(&preview)
+                        .unwrap_or_else(|_| json!({"ответ": preview}));
+                    let mut actual_args = dimension_args.clone();
+                    actual_args["dry_run"] = json!(false);
+                    match commands::run("drawing.dimension.add", &actual_args.to_string()) {
+                        Ok(result) => {
+                            let parsed: Value = serde_json::from_str(&result)
+                                .unwrap_or_else(|_| json!({"ответ": result}));
+                            chain_results.push(json!({
+                                "точек": chunk.len(),
+                                "предварительная_проверка": preview_json,
+                                "размерная_цепочка": parsed
+                            }));
+                        }
+                        Err(error) => chain_results.push(json!({
+                            "точек": chunk.len(),
+                            "предварительная_проверка": preview_json,
+                            "ошибка_добавления": error.to_string()
+                        }))
+                    }
+                }
+                Err(error) => chain_results.push(json!({
+                    "точек": chunk.len(),
+                    "статус": "цепочка пропущена: SolidCraft не подтвердил привязки",
+                    "причина": error.to_string()
+                }))
+            }
+            if end == chain_points.len() { break; }
+            start = end - 1;
+        }
+
         created.push(json!({
             "лист": sheet_name,
             "направление": direction,
             "вид": view_json,
-            "размеры_деталей": dimension_results
+            "размеры_деталей": dimension_results,
+            "размерная_цепочка_шага_стоек": chain_results,
+            "точек_шага_стоек": chain_points.len()
         }));
     }
     Ok(created)
