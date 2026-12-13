@@ -465,7 +465,7 @@ fn build_gable_roof(
             "profile": {"kind":"bar","width":tie_width,"height":tie_height}
         }).to_string())?;
         tie_count = positions.len() as u32;
-        let tie_length = width * (1.0 - 2.0 * 0.65);
+        let tie_length = width * (1.0 - 0.65);
         for index in 0..tie_count {
             record_material_part(&format!("Затяжка {}", index + 1), tie_length, tie_width, tie_height);
         }
