@@ -318,7 +318,7 @@ fn build_long_wall(
 
 fn read_opening(p: &Value, prefix: &str, is_door: bool) -> Result<Option<Opening>, PluginError> {
     let enabled_key = format!("{prefix}_enabled");
-    if !p[&enabled_key].as_bool().unwrap_or(false) { return Ok(None); }
+    if !p.get(&enabled_key).and_then(Value::as_bool).unwrap_or(false) { return Ok(None); }
     let width_key = format!("{prefix}_width");
     let height_key = format!("{prefix}_height");
     let offset_key = format!("{prefix}_offset");
@@ -395,10 +395,10 @@ fn build_side_wall_openings(
                     [origin[0], origin[1] + o.left, origin[2] + o.bottom])?;
                 *count += 1; *plates += 1;
                 add_side_cripples(&format!("{tag} — короткие стойки под подоконником"),
-                    o.left, o.right(), sw, o.bottom, sd, spacing, origin, count, studs)?;
+                    o.left, o.right(), sw, o.bottom, sw, sd, spacing, origin, count, studs)?;
             }
             add_side_cripples(&format!("{tag} — короткие стойки над перемычкой"),
-                o.left, o.right(), o.top() + sw, stud_height + sw, sd, spacing, origin, count, studs)?;
+                o.left, o.right(), o.top() + sw, stud_height + sw, sw, sd, spacing, origin, count, studs)?;
         }
     }
     Ok(())
