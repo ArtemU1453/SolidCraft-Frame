@@ -2291,7 +2291,7 @@ fn build_node_type_detail_drawings(
                 dimensions.push(json!({"статус":"не получен ID вида; ассоциативные размеры не запрошены"}));
             }
 
-            let parts_list = if let (Some(component), Some(_view)) = (subassembly_component, view_id) {
+            let parts_list = if let (Some(component), Some(_view)) = (subassembly_component, view_id.as_deref()) {
                 match commands::run("drawing.table.add", &json!({
                     "sheet": sheet_name,
                     "kind": "parts_list",
@@ -2335,7 +2335,8 @@ fn build_node_type_detail_drawings(
                         continue;
                     };
                     let component_path = component_assembly["пути_размещений_деталей"]
-                        [&part.body_name]["path"].as_array();
+                        .get(part.body_name.as_str())
+                        .and_then(|item| item["path"].as_array());
                     let Some(path) = component_path else {
                         balloons.push(json!({
                             "деталь":part.body_name,
