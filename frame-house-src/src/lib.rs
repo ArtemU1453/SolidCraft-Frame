@@ -37,6 +37,8 @@ impl Guest for Plugin {
         let spacing = number(&p, "stud_spacing", 600.0)?;
         let top_plates = integer(&p, "top_plates", 2)?;
         let corner_posts = p["include_corner_posts"].as_bool().unwrap_or(true);
+        let floor_frame = p["include_floor_frame"].as_bool().unwrap_or(true);
+        let floor_spacing = number(&p, "floor_joist_spacing", 600.0)?;
 
         if !(2000.0..=30000.0).contains(&width)
             || !(2000.0..=30000.0).contains(&depth)
@@ -45,6 +47,7 @@ impl Guest for Plugin {
             || !(80.0..=250.0).contains(&stud_depth)
             || !(300.0..=1000.0).contains(&spacing)
             || !(1..=3).contains(&top_plates)
+            || !(300.0..=1000.0).contains(&floor_spacing)
         {
             return Err(invalid("dimensions", "Один или несколько параметров выходят за допустимые пределы."));
         }
@@ -109,6 +112,11 @@ impl Guest for Plugin {
         let mut plates = 0u32;
         let mut headers = 0u32;
 
+        if floor_frame {
+            build_floor_frame(width, depth, stud_width, stud_depth, floor_spacing,
+                &mut count, &mut plates)?;
+        }
+
         build_front_wall("Передняя стена", width, wall_height, stud_width, stud_depth, spacing, top_plates,
             corner_posts, [0.0, 0.0, 0.0], door, window,
             &mut count, &mut studs, &mut plates, &mut headers)?;
@@ -153,6 +161,8 @@ impl Guest for Plugin {
             "глубина_дома_мм": depth,
             "высота_стен_мм": wall_height,
             "шаг_стоек_мм": spacing,
+            "каркас_пола": floor_frame,
+            "шаг_балок_пола_мм": if floor_frame { floor_spacing } else { 0.0 },
             "создано_тел": count,
             "вертикальных_стоек_и_коротышей": studs,
             "элементов_обвязки_и_подоконников": plates,
@@ -169,6 +179,32 @@ impl Guest for Plugin {
             "примечание": "Дверные и оконные проёмы с усилением доступны на всех четырёх стенах."
         }).to_string())
     }
+}
+
+
+fn build_floor_frame(
+    width: f64, depth: f64, sw: f64, sd: f64, spacing: f64,
+    count: &mut u32, plates: &mut u32
+) -> Result<(), PluginError> {
+    let z = -sd;
+    make_box("Пол — передняя обвязочная балка", width, sd, sd, [0.0, 0.0, z])?;
+    make_box("Пол — задняя обвязочная балка", width, sd, sd, [0.0, depth - sd, z])?;
+    make_box("Пол — левая боковая обвязочная балка", sd, depth - 2.0 * sd, sd,
+        [0.0, sd, z])?;
+    make_box("Пол — правая боковая обвязочная балка", sd, depth - 2.0 * sd, sd,
+        [width - sd, sd, z])?;
+    *count += 4;
+    *plates += 4;
+
+    let clear_width = width - 2.0 * sd;
+    let clear_depth = depth - 2.0 * sd;
+    for (index, center) in stud_positions(clear_depth, sw, spacing).iter().enumerate() {
+        make_box(&format!("Пол — балка перекрытия {}", index + 1),
+            clear_width, sw, sd, [sd, sd + center - sw / 2.0, z])?;
+        *count += 1;
+        *plates += 1;
+    }
+    Ok(())
 }
 
 fn build_front_wall(
