@@ -108,8 +108,10 @@ fn node_type_for_roles(a: &str, b: &str) -> Option<(&'static str, &'static str)>
         Some(("N-OPEN-HEADER", "Короткая стойка — перемычка"))
     } else if pair("sill", "cripple_stud") || pair("sill", "jack_stud") {
         Some(("N-OPEN-SILL", "Подоконная доска — боковая стойка"))
-    } else if pair("rafter", "top_plate") || pair("rafter", "floor_rim") {
-        Some(("N-ROOF-BEARING", "Опирание стропила на стену"))
+    } else if pair("rafter", "top_plate") {
+        Some(("N-ROOF-BEARING", "Опирание стропила на верхнюю обвязку"))
+    } else if pair("gable_stud", "rafter") {
+        Some(("N-GABLE", "Фронтонная стойка — стропильный скат"))
     } else if pair("rafter", "ridge") {
         Some(("N-ROOF-RIDGE", "Стропило — коньковая доска"))
     } else if pair("collar_tie", "rafter") {
