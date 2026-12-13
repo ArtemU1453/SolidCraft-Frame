@@ -85,7 +85,7 @@ impl Guest for Plugin {
 
 fn export_material_schedule(schedule: &Value) -> String {
     let mut csv = String::from(
-        "\u{FEFF}№;Марка;ID детали;Наименование детали;Имя тела SolidCraft;Семантическая роль;Длина, мм;Ширина сечения, мм;Высота сечения, мм;Количество\r\n"
+        "\u{FEFF}№;ID сборки;Сборка;ID подсборки;Подсборка;Марка;ID детали;Наименование детали;Имя тела SolidCraft;Семантическая роль;Длина, мм;Ширина сечения, мм;Высота сечения, мм;Количество\r\n"
     );
     let mut index = 1usize;
     if let Some(parts) = schedule["поштучная_ведомость"].as_array() {
@@ -95,15 +95,39 @@ fn export_material_schedule(schedule: &Value) -> String {
             let name = part["наименование"].as_str().unwrap_or("Без названия");
             let body_name = part["имя_тела"].as_str().unwrap_or("");
             let role = part["роль"].as_str().unwrap_or("unclassified");
+            let assembly_id = part["сборка_id"].as_str().unwrap_or("");
+            let assembly_name = part["сборка"].as_str().unwrap_or("");
+            let subassembly_id = part["подсборка_id"].as_str().unwrap_or("");
+            let subassembly_name = part["подсборка"].as_str().unwrap_or("");
             let length = part["длина_мм"].as_f64().map(format_mm).unwrap_or_default();
             let width = part["ширина_сечения_мм"].as_f64().map(format_mm).unwrap_or_default();
             let height = part["высота_сечения_мм"].as_f64().map(format_mm).unwrap_or_default();
             csv.push_str(&format!(
-                "{};{};{};{};{};{};{};{};{};1\r\n",
-                index, csv_escape(mark), csv_escape(part_id), csv_escape(name), csv_escape(body_name),
-                csv_escape(role), length, width, height
+                "{};{};{};{};{};{};{};{};{};{};{};{};{};1\r\n",
+                index, csv_escape(assembly_id), csv_escape(assembly_name), csv_escape(subassembly_id),
+                csv_escape(subassembly_name), csv_escape(mark), csv_escape(part_id), csv_escape(name),
+                csv_escape(body_name), csv_escape(role), length, width, height
             ));
             index += 1;
+        }
+    }
+
+    if let Some(assemblies) = schedule["реестр_сборок"].as_array() {
+        csv.push_str("\r\nРЕЕСТР СБОРОК И ПОДСБОРОК\r\nID сборки;Сборка;ID подсборки;Подсборка;Количество деталей\r\n");
+        for assembly in assemblies {
+            let assembly_id = assembly["id"].as_str().unwrap_or("");
+            let assembly_name = assembly["наименование"].as_str().unwrap_or("");
+            if let Some(subassemblies) = assembly["подсборки"].as_array() {
+                for sub in subassemblies {
+                    csv.push_str(&format!(
+                        "{};{};{};{};{}\\r\\n",
+                        csv_escape(assembly_id), csv_escape(assembly_name),
+                        csv_escape(sub["id"].as_str().unwrap_or("")),
+                        csv_escape(sub["наименование"].as_str().unwrap_or("")),
+                        sub["количество_деталей"].as_u64().unwrap_or(0)
+                    ));
+                }
+            }
         }
     }
 
