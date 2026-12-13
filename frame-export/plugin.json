@@ -1,7 +1,7 @@
 {
   "id": "solidcraft-frame-export",
   "name": "Экспорт ведомости каркаса",
-  "version": "1.11.0",
+  "version": "1.12.0",
   "description": "Экспорт ведомости каркаса с постоянными ID и марками деталей, картой раскроя, зонами контакта и точной Boolean-проверкой в CSV.",
   "capabilities": [
     "formats@0.2"
