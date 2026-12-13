@@ -413,13 +413,6 @@ fn extract_view_id(value: &Value) -> Option<String> {
         .or_else(|| value.get("id").and_then(Value::as_str).map(str::to_string))
 }
 
-fn extract_view_id(value: &Value) -> Option<String> {
-    value.get("view")
-        .and_then(|view| view.as_str().map(str::to_string)
-            .or_else(|| view.get("id").and_then(Value::as_str).map(str::to_string)))
-        .or_else(|| value.get("id").and_then(Value::as_str).map(str::to_string))
-}
-
 fn build_wall_drawings(
     width: f64, depth: f64, sw: f64, sd: f64, spacing: f64, corner_posts: bool,
     front: [Option<Opening>; 2], rear: [Option<Opening>; 2],
