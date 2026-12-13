@@ -1,0 +1,35 @@
+{
+  "id": "solidcraft-frame-export",
+  "name": "Экспорт ведомости каркаса",
+  "version": "1.0.0",
+  "description": "Экспортирует список тел открытой модели SolidCraft в CSV: названия, мировые габариты и измеренный объём.",
+  "capabilities": [
+    "formats@0.2"
+  ],
+  "runtime": {
+    "module": "solidcraft-frame-export.wasm",
+    "commands": [
+      "inspect.measure"
+    ],
+    "entries": [
+      {
+        "name": "csv",
+        "kind": "exporter",
+        "extensions": [
+          "csv"
+        ],
+        "label": "Ведомость геометрии каркаса (CSV)",
+        "input_schema": {
+          "type": "object",
+          "properties": {},
+          "additionalProperties": false
+        }
+      }
+    ],
+    "limits": {
+      "fuel": 1000000000,
+      "memory_mib": 32,
+      "deadline_ms": 30000
+    }
+  }
+}
