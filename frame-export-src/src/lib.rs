@@ -85,19 +85,20 @@ impl Guest for Plugin {
 
 fn export_material_schedule(schedule: &Value) -> String {
     let mut csv = String::from(
-        "\u{FEFF}№;Наименование детали;Семантическая роль;Длина, мм;Ширина сечения, мм;Высота сечения, мм;Количество\r\n"
+        "\u{FEFF}№;Наименование детали;Имя тела SolidCraft;Семантическая роль;Длина, мм;Ширина сечения, мм;Высота сечения, мм;Количество\r\n"
     );
     let mut index = 1usize;
     if let Some(parts) = schedule["поштучная_ведомость"].as_array() {
         for part in parts {
             let name = part["наименование"].as_str().unwrap_or("Без названия");
+            let body_name = part["имя_тела"].as_str().unwrap_or("");
             let role = part["роль"].as_str().unwrap_or("unclassified");
             let length = part["длина_мм"].as_f64().map(format_mm).unwrap_or_default();
             let width = part["ширина_сечения_мм"].as_f64().map(format_mm).unwrap_or_default();
             let height = part["высота_сечения_мм"].as_f64().map(format_mm).unwrap_or_default();
             csv.push_str(&format!(
-                "{};{};{};{};{};{};1\r\n",
-                index, csv_escape(name), csv_escape(role), length, width, height
+                "{};{};{};{};{};{};{};1\r\n",
+                index, csv_escape(name), csv_escape(body_name), csv_escape(role), length, width, height
             ));
             index += 1;
         }
@@ -263,6 +264,71 @@ fn export_material_schedule(schedule: &Value) -> String {
         total_intersections, shown_intersections, omitted_intersections));
     if let Some(warning) = geometry["предупреждение"].as_str() {
         csv.push_str(&format!("Ограничение реестра;{}\r\n", csv_escape(warning)));
+    }
+
+    let exact = &schedule["точная_проверка_контактов"];
+    csv.push_str("\r\nТОЧНАЯ ПРОВЕРКА КОНТАКТОВ И ПЕРЕСЕЧЕНИЙ\r\n");
+    csv.push_str(&format!("Статус проверки;{}\r\n", csv_escape(exact["статус"].as_str().unwrap_or("нет данных"))));
+    csv.push_str(&format!("Метод;{}\r\n", csv_escape(exact["метод"].as_str().unwrap_or(""))));
+    csv.push_str(&format!("Пар-кандидатов;{};Проверено;{};Не проверено;{};Пропущено по лимиту;{}\r\n",
+        exact["пар_кандидатов"].as_u64().unwrap_or(0),
+        exact["пар_проверено"].as_u64().unwrap_or(0),
+        exact["пар_не_проверено"].as_u64().unwrap_or(0),
+        exact["точных_пар_не_поместилось"].as_u64().unwrap_or(0)));
+    csv.push_str(&format!("Объёмных пересечений;{};Близких контактов;{};Время, мс;{}\r\n",
+        exact["пересечений_объёмов"].as_u64().unwrap_or(0),
+        exact["контактов_и_близких_пар"].as_u64().unwrap_or(0),
+        exact["время_мс"].as_f64().map(format_mm).unwrap_or_default()));
+    csv.push_str("\r\nТОЧНЫЕ ОБЪЁМНЫЕ ПЕРЕСЕЧЕНИЯ\r\nТело А;Деталь А;Роль А;Тело Б;Деталь Б;Роль Б;Объём, мм³;Площадь, мм²;Центр X;Центр Y;Центр Z;Намерение\r\n");
+    if let Some(items) = exact["пересечения"].as_array() {
+        for item in items {
+            let center = |i: usize| item["center"].as_array().and_then(|v| v.get(i))
+                .and_then(Value::as_f64).map(format_mm).unwrap_or_default();
+            csv.push_str(&format!("{};{};{};{};{};{};{};{};{};{};{};{}\r\n",
+                csv_escape(item["a"].as_str().unwrap_or("")),
+                csv_escape(item["деталь_а"].as_str().unwrap_or("")),
+                csv_escape(item["роль_детали_а"].as_str().unwrap_or("unclassified")),
+                csv_escape(item["b"].as_str().unwrap_or("")),
+                csv_escape(item["деталь_б"].as_str().unwrap_or("")),
+                csv_escape(item["роль_детали_б"].as_str().unwrap_or("unclassified")),
+                item["volume_mm3"].as_f64().map(format_mm).unwrap_or_default(),
+                item["area_mm2"].as_f64().map(format_mm).unwrap_or_default(),
+                center(0),center(1),center(2),
+                csv_escape(item["intent"].as_str().unwrap_or("")));
+        }
+    }
+    csv.push_str("\r\nТОЧНЫЕ БЛИЗКИЕ КОНТАКТЫ И РАССТОЯНИЯ\r\nТело А;Деталь А;Роль А;Тело Б;Деталь Б;Роль Б;Расстояние, мм;Точка А X;Точка А Y;Точка А Z;Точка Б X;Точка Б Y;Точка Б Z;Перекрытие, мм³;Точность\r\n");
+    if let Some(items) = exact["контакты_и_близкие_пары"].as_array() {
+        for item in items {
+            let point = |key: &str, i: usize| item[key].as_array().and_then(|v| v.get(i))
+                .and_then(Value::as_f64).map(format_mm).unwrap_or_default();
+            csv.push_str(&format!("{};{};{};{};{};{};{};{};{};{};{};{};{};{};{}\r\n",
+                csv_escape(item["a"].as_str().unwrap_or("")),
+                csv_escape(item["деталь_а"].as_str().unwrap_or("")),
+                csv_escape(item["роль_детали_а"].as_str().unwrap_or("unclassified")),
+                csv_escape(item["b"].as_str().unwrap_or("")),
+                csv_escape(item["деталь_б"].as_str().unwrap_or("")),
+                csv_escape(item["роль_детали_б"].as_str().unwrap_or("unclassified")),
+                item["distance_mm"].as_f64().map(format_mm).unwrap_or_default(),
+                point("from",0),point("from",1),point("from",2),
+                point("to",0),point("to",1),point("to",2),
+                item["overlap_mm3"].as_f64().map(format_mm).unwrap_or_default(),
+                item["exact"].as_bool().map(|v| if v {"точная"} else {"по сетке"}).unwrap_or("не указано"));
+        }
+    }
+    csv.push_str("\r\nНЕПРОВЕРЕННЫЕ ПАРЫ\r\nТело А;Тело Б;Причина;Расстояние, мм;Точность\r\n");
+    if let Some(items) = exact["не_проверено"].as_array() {
+        for item in items {
+            csv.push_str(&format!("{};{};{};{};{}\r\n",
+                csv_escape(item["a"].as_str().unwrap_or("")),
+                csv_escape(item["b"].as_str().unwrap_or("")),
+                csv_escape(item["reason"].as_str().unwrap_or("")),
+                item["distance_mm"].as_f64().map(format_mm).unwrap_or_default(),
+                item["exact"].as_bool().map(|v| if v {"точная"} else {"по сетке"}).unwrap_or("не указано")));
+        }
+    }
+    if let Some(warning) = exact["предупреждение"].as_str() {
+        csv.push_str(&format!("Ограничение точной проверки;{}\r\n", csv_escape(warning)));
     }
 
     csv.push_str("Примечание: длины и сечения взяты из параметров созданных деталей; карта раскроя учитывает заданную ширину пропила, но не учитывает припуски на торцовку и сортность древесины.\r\n");
