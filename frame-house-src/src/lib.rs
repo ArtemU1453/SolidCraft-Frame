@@ -840,21 +840,21 @@ fn material_assembly(name: &str, role: &str) -> (String, String, String, String)
         });
         (format!("P-{hash:08X}"), format!("Внутренняя перегородка: {partition_key}"))
     } else if name.starts_with("Пол первого этажа") {
-        ("F1", "Каркас пола первого этажа")
+        ("F1".to_string(), "Каркас пола первого этажа".to_string())
     } else if name.starts_with("Межэтажное перекрытие") {
-        ("IF1", "Межэтажное перекрытие")
+        ("IF1".to_string(), "Межэтажное перекрытие".to_string())
     } else if name.contains("Передняя стена") || name.starts_with("Передний фронтон") {
-        ("W1", "Передняя стена")
+        ("W1".to_string(), "Передняя стена".to_string())
     } else if name.contains("Задняя стена") || name.starts_with("Задний фронтон") {
-        ("W2", "Задняя стена")
+        ("W2".to_string(), "Задняя стена".to_string())
     } else if name.contains("Левая стена") {
-        ("W3", "Левая стена")
+        ("W3".to_string(), "Левая стена".to_string())
     } else if name.contains("Правая стена") {
-        ("W4", "Правая стена")
+        ("W4".to_string(), "Правая стена".to_string())
     } else if name.starts_with("Стропило") || name.starts_with("Коньковая доска") || name.starts_with("Затяжка") {
-        ("R1", "Стропильная система")
+        ("R1".to_string(), "Стропильная система".to_string())
     } else {
-        ("A0", "Прочие элементы")
+        ("A0".to_string(), "Прочие элементы".to_string())
     };
     let (suffix, subassembly_name) = match role {
         "king_stud" | "jack_stud" | "header" | "sill" | "cripple_stud" =>
@@ -1531,6 +1531,9 @@ impl Guest for Plugin {
         let interfloor_frame = p["include_interfloor_frame"].as_bool().unwrap_or(false);
         let interfloor_spacing = number(&p, "interfloor_joist_spacing", 600.0)?;
         let roof_enabled = p["include_gable_roof"].as_bool().unwrap_or(false);
+        let shed_roof_enabled = p["include_shed_roof"].as_bool().unwrap_or(false);
+        let shed_roof_rise = number(&p, "shed_roof_rise", 1200.0)?;
+        let shed_roof_direction = p["shed_roof_direction"].as_str().unwrap_or("по ширине X").to_string();
         let roof_overhang = number(&p, "roof_overhang", 300.0)?;
         let roof_rise = number(&p, "roof_rise", 1800.0)?;
         let rafter_spacing = number(&p, "rafter_spacing", 600.0)?;
@@ -1568,6 +1571,8 @@ impl Guest for Plugin {
             || !(300.0..=1000.0).contains(&interfloor_spacing)
             || !(0.0..=1000.0).contains(&roof_overhang)
             || !(300.0..=6000.0).contains(&roof_rise)
+            || !(300.0..=6000.0).contains(&shed_roof_rise)
+            || !["по ширине X", "по глубине Y"].contains(&shed_roof_direction.as_str())
             || !(300.0..=1000.0).contains(&rafter_spacing)
             || !(30.0..=100.0).contains(&rafter_width)
             || !(100.0..=300.0).contains(&rafter_height)
@@ -1580,6 +1585,9 @@ impl Guest for Plugin {
             || !(1.0..=8.0).contains(&saw_kerf)
         {
             return Err(invalid("dimensions", "Один или несколько параметров выходят за допустимые пределы."));
+        }
+        if roof_enabled && shed_roof_enabled {
+            return Err(invalid("roof_type", "Выберите только один вариант: двускатную или односкатную крышу."));
         }
         if width <= 2.0 * stud_depth || depth <= 2.0 * stud_depth || wall_height <= (top_plates as f64 + 1.0) * stud_width {
             return Err(invalid("dimensions", "Габариты дома слишком малы для выбранного сечения пиломатериала и количества обвязок."));
@@ -1658,6 +1666,10 @@ impl Guest for Plugin {
             if collar_ties_enabled { estimated_members += rafter_pairs; }
             estimated_members += 2.0 * ((width / spacing).ceil() + 1.0);
         }
+        if shed_roof_enabled {
+            let roof_length = if shed_roof_direction == "по ширине X" { depth } else { width };
+            estimated_members += (roof_length / rafter_spacing).ceil() + 1.0;
+        }
         if wall_bracing_enabled { estimated_members += 4.0; }
         for wall in &internal_walls {
             let length = (wall.end[0] - wall.start[0]).abs().max((wall.end[1] - wall.start[1]).abs());
@@ -1686,7 +1698,8 @@ impl Guest for Plugin {
             "верхняя_оценка_превышает_бюджет": budget_exceeded,
             "учтено": {
                 "каркас_пола": floor_frame, "межэтажное_перекрытие": interfloor_frame,
-                "двускатная_крыша": roof_enabled, "укосины": wall_bracing_enabled,
+                "двускатная_крыша": roof_enabled, "односкатная_крыша": shed_roof_enabled,
+                "укосины": wall_bracing_enabled,
                 "внутренние_перегородки": internal_walls.len(),
                 "точные_геометрические_проверки": exact_enabled,
                 "компоненты_solidcraft": component_enabled, "чертежи": drawings_enabled
@@ -1721,6 +1734,10 @@ impl Guest for Plugin {
             count += roof_members;
             gable_studs = build_gable_end_studs(width, depth, wall_height, roof_rise,
                 stud_width, stud_depth, spacing, rafter_height, &mut count, &mut studs)?;
+        } else if shed_roof_enabled {
+            roof_members = build_shed_roof(width, depth, wall_height, roof_overhang, shed_roof_rise,
+                rafter_spacing, rafter_width, rafter_height, &shed_roof_direction)?;
+            count += roof_members;
         }
 
         build_front_wall("Передняя стена", width, wall_height, stud_width, stud_depth, spacing, top_plates,
@@ -1965,7 +1982,7 @@ impl Guest for Plugin {
                 let mut sheets = build_assembly_detail_drawings(
                     [door, window], [rear_door, rear_window],
                     [left_door, left_window], [right_door, right_window],
-                    floor_frame, roof_enabled, wall_bracing_enabled
+                    floor_frame, roof_enabled || shed_roof_enabled, wall_bracing_enabled
                 )?;
                 sheets.extend(build_wide_door_detail_drawings([
                     ("Передняя стена", "front", door),
@@ -2014,6 +2031,9 @@ impl Guest for Plugin {
             "межэтажное_перекрытие": interfloor_frame,
             "шаг_межэтажных_балок_мм": if interfloor_frame { interfloor_spacing } else { 0.0 },
             "двускатная_крыша": roof_enabled,
+            "односкатная_крыша": shed_roof_enabled,
+            "направление_ската": if shed_roof_enabled { shed_roof_direction.as_str() } else { "не применяется" },
+            "подъём_высокой_стороны_мм": if shed_roof_enabled { shed_roof_rise } else { 0.0 },
             "элементов_крыши": roof_members,
             "затяжек": collar_ties,
             "фронтонных_стоек": gable_studs,
@@ -3918,6 +3938,58 @@ fn build_gable_end_studs(
     Ok(created)
 }
 
+
+fn build_shed_roof(
+    width: f64, depth: f64, wall_height: f64, overhang: f64, rise: f64,
+    spacing: f64, rafter_width: f64, rafter_height: f64, direction: &str
+) -> Result<u32, PluginError> {
+    let half_section = rafter_height / 2.0;
+    let (positions, rafter_length) = if direction == "по ширине X" {
+        (stud_positions(depth + 2.0 * overhang, rafter_width, spacing),
+         ((width + 2.0 * overhang).powi(2) + rise.powi(2)).sqrt())
+    } else {
+        (stud_positions(width + 2.0 * overhang, rafter_width, spacing),
+         ((depth + 2.0 * overhang).powi(2) + rise.powi(2)).sqrt())
+    };
+    let sketch = "Траектории стропил односкатной крыши";
+    commands::run("sketch.create", &json!({"plane":"XY","name":sketch}).to_string())?;
+    commands::run("sketch.options", &json!({"sketch_3d":true}).to_string())?;
+    let mut members: Vec<FrameMemberPath> = Vec::with_capacity(positions.len());
+    for (index, position) in positions.iter().enumerate() {
+        let (start, end) = if direction == "по ширине X" {
+            let y = position - overhang;
+            ([-overhang, y, wall_height + half_section],
+             [width + overhang, y, wall_height + rise + half_section])
+        } else {
+            let x = position - overhang;
+            ([x, -overhang, wall_height + half_section],
+             [x, depth + overhang, wall_height + rise + half_section])
+        };
+        let curve_id = add_frame_line(sketch, start, end)?;
+        let name = format!("Стропило односкатной крыши {}", index + 1);
+        members.push(FrameMemberPath {
+            curve_id,
+            body_name: name.clone(),
+            display_name: name,
+            length: rafter_length,
+            start,
+            end
+        });
+    }
+    commands::run("sketch.finish", "{}")?;
+    build_named_frame_members(
+        sketch,
+        "Стропило односкатной крыши",
+        json!({"kind":"bar","width":rafter_width,"height":rafter_height}),
+        &members
+    )?;
+    for member in &members {
+        record_material_member(&member.display_name, &member.body_name, "rafter", member.length,
+            rafter_width, rafter_height, member.start, member.end);
+    }
+    Ok(members.len() as u32)
+}
+
 fn build_gable_roof(
     width: f64, depth: f64, wall_height: f64, overhang: f64, rise: f64,
     spacing: f64, rafter_width: f64, rafter_height: f64,
@@ -4337,7 +4409,7 @@ fn build_side_wall_openings(
                     *count += 1; *studs += 1;
                 }
             }
-            let effective_header_depth = if o.is_door { header_depth } else { sd };
+            let effective_header_depth = if o.is_door { door_header_depth } else { sd };
             let ply_depth = effective_header_depth / header_layers as f64;
             let header_x = origin[0] + (sd - effective_header_depth) / 2.0;
             for layer in 0..header_layers {
