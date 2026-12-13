@@ -26,39 +26,6 @@ fn record_material_member(name: &str, role: &'static str, length: f64, width: f6
         name: name.to_string(), role, length, width, height, corner: None, axis: Some([start, end])
     }));
 }
-fn classify_by_names(a: &str, b: &str) -> (&'static str, &'static str, &'static str) {
-    let (left, right) = if a <= b { (a, b) } else { (b, a) };
-    let has = |name: &str, token: &str| name.contains(token);
-    let result = if (has(left, "перемычка") && has(right, "опорная стойка"))
-        || (has(right, "перемычка") && has(left, "опорная стойка")) {
-        ("W-HEADER-JACK", "Перемычка — опорная стойка", "По именам деталей")
-    } else if (has(left, "подоконная доска") && (has(right, "стойка") || has(right, "короткие стойки")))
-        || (has(right, "подоконная доска") && (has(left, "стойка") || has(left, "короткие стойки"))) {
-        ("W-SILL-FRAME", "Подоконная доска — каркас проёма", "По именам деталей")
-    } else if (has(left, "Стропило") && has(right, "Коньковая доска"))
-        || (has(right, "Стропило") && has(left, "Коньковая доска")) {
-        ("R-RAFTER-RIDGE", "Стропило — коньковая доска", "По именам деталей; оболочка балки")
-    } else if (has(left, "Стропило") && has(right, "Затяжка"))
-        || (has(right, "Стропило") && has(left, "Затяжка")) {
-        ("R-RAFTER-TIE", "Стропило — затяжка", "По именам деталей; оболочка балки")
-    } else if (has(left, "Укосина стены") || has(right, "Укосина стены")) {
-        ("W-BRACE-FRAME", "Укосина — каркас стены", "По именам деталей; оболочка балки")
-    } else if (has(left, "распорка") && has(right, "балка"))
-        || (has(right, "распорка") && has(left, "балка")) {
-        ("F-BLOCK-JOIST", "Распорка — балка пола или перекрытия", "По именам деталей")
-    } else if (has(left, "Стропило") && (has(right, "обвязочная балка") || has(right, "верхняя обвязка")))
-        || (has(right, "Стропило") && (has(left, "обвязочная балка") || has(left, "верхняя обвязка"))) {
-        ("R-RAFTER-WALL", "Стропило — верхняя обвязка стены", "По именам деталей; оболочка балки")
-    } else if has(left, "стойка") && (has(right, "обвязочная балка") || has(right, "обвязка"))
-        || has(right, "стойка") && (has(left, "обвязочная балка") || has(left, "обвязка")) {
-        ("W-STUD-PLATE", "Стойка — обвязка стены", "По именам деталей")
-    } else if has(left, "стойка") && has(right, "стойка") {
-        ("W-STUD-PAIR", "Стойка — стойка", "По именам деталей")
-    } else {
-        ("UNCLASSIFIED", "Не классифицировано", "Недостаточно данных в именах деталей")
-    };
-    result
-}
 fn classify_geometric_contact(a: &MaterialPart, b: &MaterialPart, approximate: bool)
     -> (&'static str, &'static str, &'static str, &'static str) {
     let (left, right) = if a.role <= b.role { (a.role, b.role) } else { (b.role, a.role) };
@@ -81,14 +48,9 @@ fn classify_geometric_contact(a: &MaterialPart, b: &MaterialPart, approximate: b
         _ => ("UNCLASSIFIED", "Не классифицировано"),
     };
     let (code, title, basis, confidence) = if role_result.0 != "UNCLASSIFIED" {
-        (role_result.0, role_result.1, "По семантическим ролям деталей", "средняя")
+        (role_result.0, role_result.1, "По явно назначенным семантическим ролям", "средняя")
     } else {
-        let legacy = classify_by_names(&a.name, &b.name);
-        if legacy.0 == "UNCLASSIFIED" {
-            (legacy.0, legacy.1, legacy.2, "нет")
-        } else {
-            (legacy.0, legacy.1, "Резервная классификация по именам деталей", "низкая")
-        }
+        ("UNCLASSIFIED", "Не классифицировано", "Для пары ролей нет правила классификации", "нет")
     };
     if approximate && code != "UNCLASSIFIED" {
         (code, title, "Приближённая оболочка; требуется визуальная проверка", "низкая")
@@ -122,12 +84,21 @@ fn geometry_contact_register_json(parts: &[MaterialPart]) -> Value {
         if overlap.iter().all(|v|*v>TOLERANCE_MM) {
             let (node_code, node_type, classification_basis, confidence) =
                 classify_geometric_contact(a, b, approximate);
+            let zone_center = [
+                (amin[0].max(bmin[0]) + amax[0].min(bmax[0])) / 2.0,
+                (amin[1].max(bmin[1]) + amax[1].min(bmax[1])) / 2.0,
+                (amin[2].max(bmin[2]) + amax[2].min(bmax[2])) / 2.0
+            ];
             intersections.push(json!({"деталь_а":a.name,"деталь_б":b.name,
                 "код_узла":node_code,"тип_узла":node_type,
                 "роль_детали_а":a.role,"роль_детали_б":b.role,
                 "уверенность_классификации":confidence,"основание_классификации":classification_basis,
+                "тип_геометрической_зоны":"перекрытие_оболочек_AABB",
+                "центр_зоны_мм":zone_center,"размер_зоны_мм":overlap,
+                "нормаль_зоны":null,
                 "перекрытие_по_XYZ_мм":overlap,
                 "объём_пересечения_оболочек_мм3":overlap[0]*overlap[1]*overlap[2],
+                "крепёжные_точки_рассчитаны":false,
                 "приближённая_геометрия":approximate}));
             continue;
         }
@@ -143,13 +114,21 @@ fn geometry_contact_register_json(parts: &[MaterialPart]) -> Value {
                 point[axis]=if ab {(amax[axis]+bmin[axis])/2.0}else{(bmax[axis]+amin[axis])/2.0};
                 point[other[0]]=(lo0+hi0)/2.0; point[other[1]]=(lo1+hi1)/2.0;
                 let plane = ["X", "Y", "Z"][axis];
+                let mut zone_size = [0.0; 3];
+                zone_size[other[0]] = hi0 - lo0;
+                zone_size[other[1]] = hi1 - lo1;
+                let mut normal = [0.0; 3];
+                normal[axis] = if ab { 1.0 } else { -1.0 };
                 let (node_code, node_type, classification_basis, confidence) =
                     classify_geometric_contact(a, b, approximate);
                 contacts.push(json!({"деталь_а":a.name,"деталь_б":b.name,"код_узла":node_code,
                     "тип_узла":node_type,"роль_детали_а":a.role,"роль_детали_б":b.role,
                     "уверенность_классификации":confidence,"основание_классификации":classification_basis,
-                    "плоскость":plane,"координаты_мм":point,
+                    "тип_геометрической_зоны":"площадка_касания_AABB",
+                    "плоскость":plane,"координаты_мм":point,"центр_зоны_мм":point,
+                    "размер_зоны_мм":zone_size,"нормаль_зоны":normal,
                     "площадь_контакта_оболочек_мм2":(hi0-lo0)*(hi1-lo1),
+                    "крепёжные_точки_рассчитаны":false,
                     "приближённая_геометрия":approximate}));
                 break;
             }
@@ -180,54 +159,33 @@ fn geometry_contact_register_json(parts: &[MaterialPart]) -> Value {
     let ct=contacts.len(); let it=intersections.len();
     let shown_contacts:Vec<Value>=contacts.into_iter().take(MAX_DETAILS).collect();
     let shown_intersections:Vec<Value>=intersections.into_iter().take(MAX_DETAILS).collect();
-    json!({"метод":"Семантические роли деталей; точный AABB для solid.box и консервативная оболочка для frame.member",
-        "схема_ролей":1,
+    json!({"метод":"Явные семантические роли деталей; зоны контакта и перекрытия ограничивающих оболочек",
+        "схема_ролей":2,
         "допуск_мм":TOLERANCE_MM,"всего_контактов_по_грани":ct,"всего_пересечений_оболочек":it,
         "контактов_показано":shown_contacts.len(),"пересечений_показано":shown_intersections.len(),
         "записей_контактов_не_поместилось":ct.saturating_sub(shown_contacts.len()),
         "записей_пересечений_не_поместилось":it.saturating_sub(shown_intersections.len()),
         "контакты":shown_contacts,"пересечения":shown_intersections,
         "сводка_классификации":classification_summary,"не_классифицировано":unclassified_count,
-        "предупреждение":"Роли назначаются при регистрации деталей по типизированным шаблонам имён; резервная классификация может опираться на имена. Для solid.box используются ограничивающие параллелепипеды. Для frame.member используется консервативная оболочка по оси и максимальному радиусу профиля: возможны ложные кандидаты. Пересечение оболочек требует визуальной проверки. Крепёж, пригодность узла и несущая способность не рассчитываются."
+        "предупреждение":"Роли задаются явно в функциях построения деталей, а не выводятся из их названий. Контактные зоны рассчитаны по ограничивающим оболочкам: для solid.box — AABB, для frame.member — консервативная оболочка по оси и максимальному радиусу профиля. Возможны ложные кандидаты; зоны требуют визуальной проверки. Координаты зон не являются точками установки крепежа. Крепёж, пригодность узла и несущая способность не рассчитываются."
     })
 }
 fn connection_register_json(parts: &[MaterialPart]) -> Value {
-    let categories = [
-        ("Стойки стен — соединение с нижней и верхней обвязкой",
-            "стойка", "Тип крепежа и схема соединения назначаются проектом; проверить оба конца стойки."),
-        ("Обвязки стен — углы и стыки",
-            "обвязка", "Угловые соединения и стыки досок требуют отдельного узла; крепёж не назначен."),
-        ("Дверные и оконные узлы — коренные и опорные стойки",
-            "коренная стойка", "Проверить соединение стоек с перемычкой и обвязками."),
-        ("Дверные и оконные узлы — перемычки",
-            "перемычка", "Проверить опирание перемычки на опорные стойки и способ крепления."),
-        ("Оконные узлы — подоконные доски",
-            "подоконная доска", "Проверить крепление подоконной доски к стойкам и коротышам."),
-        ("Пол и перекрытия — балки, лаги и распорки",
-            "Пол", "Проверить опирание лаг на периметральные балки и крепление распорок."),
-        ("Крыша — стропила",
-            "Стропило", "Проверить опирание стропил и крепление к стенам."),
-        ("Крыша — коньковая доска",
-            "Коньковая доска", "Проверить стыки коньковой доски и соединение со стропилами."),
-        ("Крыша — затяжки",
-            "Затяжка", "Проверить узлы соединения затяжек со стропильными ногами."),
-        ("Стены — диагональные укосины",
-            "Укосина стены", "Проверить концевые соединения укосин со стойками и обвязками."),
+    let categories: [(&str, &[&str], &str); 10] = [
+        ("Стойки стен — соединение с обвязками", &["wall_stud"], "Тип крепежа и схема соединения назначаются проектом; проверить оба конца стойки."),
+        ("Обвязки стен — углы и стыки", &["bottom_plate", "top_plate"], "Угловые соединения и стыки досок требуют отдельного узла; крепёж не назначен."),
+        ("Дверные и оконные узлы — коренные стойки", &["king_stud"], "Проверить соединение коренных стоек с обвязками и перемычками."),
+        ("Дверные и оконные узлы — опорные стойки", &["jack_stud"], "Проверить опирание перемычки на опорные стойки."),
+        ("Дверные и оконные узлы — перемычки", &["header"], "Проверить опирание перемычки и способ крепления."),
+        ("Оконные узлы — подоконные доски", &["sill"], "Проверить крепление подоконной доски к стойкам и коротким стойкам."),
+        ("Пол и перекрытия — балки, лаги и распорки", &["floor_rim", "floor_joist", "blocking"], "Проверить опирание лаг на периметральные балки и крепление распорок."),
+        ("Крыша — стропила и коньковая доска", &["rafter", "ridge"], "Проверить опирание стропил и соединение с коньковой доской."),
+        ("Крыша — затяжки", &["collar_tie"], "Проверить узлы соединения затяжек со стропильными ногами."),
+        ("Стены — диагональные укосины", &["brace"], "Проверить концевые соединения укосин со стойками и обвязками."),
     ];
     let mut rows = Vec::new();
-    for (node, token, note) in categories {
-        let matching: Vec<&MaterialPart> = parts.iter().filter(|part| {
-            if token == "Пол" {
-                part.name.starts_with("Пол первого этажа")
-                    || part.name.starts_with("Межэтажное перекрытие")
-            } else if token == "стойка" {
-                part.name.contains("— стойка ")
-            } else if token == "коренная стойка" {
-                part.name.ends_with("коренная стойка")
-            } else {
-                part.name.contains(token)
-            }
-        }).collect();
+    for (node, roles, note) in categories {
+        let matching: Vec<&MaterialPart> = parts.iter().filter(|part| roles.contains(&part.role)).collect();
         if matching.is_empty() { continue; }
         let examples: Vec<String> = matching.iter().take(4).map(|part| part.name.clone()).collect();
         rows.push(json!({
@@ -661,7 +619,7 @@ impl Guest for Plugin {
         let fastener_family = p["fastener_catalog_family"].as_str().unwrap_or("socket_head_cap_screw");
         let fastener_catalog = inspect_fastener_catalog(inspect_catalog, fastener_family);
         let material_metadata = json!({
-            "schema": 6,
+            "schema": 7,
             "поштучная_ведомость": material_schedule["поштучная_ведомость"].clone(),
             "карта_раскроя": material_schedule["карта_раскроя"].clone(),
             "деталей_в_ведомости": material_schedule["деталей_в_ведомости"].clone(),
