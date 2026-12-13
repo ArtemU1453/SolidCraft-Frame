@@ -151,12 +151,12 @@ fn build_front_wall(
 ) -> Result<(), PluginError> {
     let stud_height = height - (top_count as f64 + 1.0) * sw;
     if let Some(d) = door {
-        make_box("{wall_label} — нижняя обвязка слева от двери", d.left, sd, sw, origin)?;
-        make_box("{wall_label} — нижняя обвязка справа от двери", length - d.right(), sd, sw,
+        make_box(&format!("{wall_label} — нижняя обвязка слева от двери"), d.left, sd, sw, origin)?;
+        make_box(&format!("{wall_label} — нижняя обвязка справа от двери"), length - d.right(), sd, sw,
             [d.right(), origin[1], origin[2]])?;
         *count += 2; *plates += 2;
     } else {
-        make_box("{wall_label} — нижняя обвязка", length, sd, sw, origin)?;
+        make_box(&format!("{wall_label} — нижняя обвязка"), length, sd, sw, origin)?;
         *count += 1; *plates += 1;
     }
 
