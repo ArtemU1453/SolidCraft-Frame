@@ -1013,7 +1013,7 @@ impl Guest for Plugin {
             false
         };
 
-        let (drawing_created, wall_drawings, detail_drawings) = if create_general_drawing {
+        let (drawing_created, wall_drawings, detail_drawings, schedule_drawings) = if create_general_drawing {
             let general = commands::run("drawing.create", &json!({
                 "name": "Каркасный дом — комплект чертежей",
                 "first_sheet_name": "Общий вид",
@@ -1037,9 +1037,10 @@ impl Guest for Plugin {
             } else {
                 Vec::new()
             };
-            (Some(general), walls, details)
+            let schedules = build_material_schedule_drawings();
+            (Some(general), walls, details, schedules)
         } else {
-            (None, Vec::new(), Vec::new())
+            (None, Vec::new(), Vec::new(), Vec::new())
         };
 
         Ok(json!({
@@ -1071,6 +1072,7 @@ impl Guest for Plugin {
             "чертёж_общего_вида": drawing_created,
             "чертежи_отдельных_стен": wall_drawings,
             "монтажные_чертежи_узлов": detail_drawings,
+            "чертежи_спецификаций_деталей": schedule_drawings,
             "вертикальных_стоек_и_коротышей": studs,
             "элементов_обвязки_и_подоконников": plates,
             "перемычек": headers,
@@ -1097,6 +1099,96 @@ fn extract_view_id(value: &Value) -> Option<String> {
         .and_then(|view| view.as_str().map(str::to_string)
             .or_else(|| view.get("id").and_then(Value::as_str).map(str::to_string)))
         .or_else(|| value.get("id").and_then(Value::as_str).map(str::to_string))
+}
+
+fn schedule_mm(value: f64) -> String {
+    if (value - value.round()).abs() < 0.05 {
+        format!("{:.0}", value)
+    } else {
+        format!("{:.1}", value)
+    }
+}
+
+// Отдельные листы спецификаций: они используют штатные заметки SolidCraft,
+// а не имитируют несуществующую поддержку произвольных таблиц.
+fn build_material_schedule_drawings() -> Vec<Value> {
+    let parts = MATERIAL_PARTS.with(|items| items.borrow().clone());
+    let mut groups: BTreeMap<(String, String), (String, String, Vec<MaterialPart>)> = BTreeMap::new();
+    for part in parts {
+        let entry = groups.entry((part.assembly_id.clone(), part.subassembly_id.clone()))
+            .or_insert_with(|| (part.assembly_name.clone(), part.subassembly_name.clone(), Vec::new()));
+        entry.2.push(part);
+    }
+
+    let mut created = Vec::new();
+    for ((assembly_id, subassembly_id), (assembly_name, subassembly_name, mut items)) in groups {
+        items.sort_by(|a, b| a.mark.cmp(&b.mark).then_with(|| a.name.cmp(&b.name)));
+        let total = items.len();
+        for (page_index, chunk) in items.chunks(20).enumerate() {
+            let page = page_index + 1;
+            let sheet_name = format!("Спецификация — {assembly_id}-{subassembly_id} — {page}");
+            let mut lines = vec![
+                format!("ВЕДОМОСТЬ ДЕТАЛЕЙ — {assembly_name}"),
+                format!("Подсборка: {subassembly_name} ({subassembly_id})"),
+                "Поз. | Марка | Наименование | Сечение, мм | Длина, мм".to_string(),
+                "--------------------------------------------------------------------------".to_string()
+            ];
+            for (index, part) in chunk.iter().enumerate() {
+                let mut section = [part.width, part.height];
+                section.sort_by(|a, b| a.total_cmp(b));
+                let length = part.length;
+                lines.push(format!(
+                    "{:02} | {} | {} | {}×{} | {}",
+                    page_index * 20 + index + 1,
+                    part.mark,
+                    part.name.replace('|', "/"),
+                    schedule_mm(section[0]),
+                    schedule_mm(section[1]),
+                    schedule_mm(length)
+                ));
+            }
+            lines.push("".to_string());
+            lines.push(format!("Деталей в подсборке: {total}. Лист {page}."));
+            lines.push("Длины и сечения приведены по геометрической модели; крепёж и несущая способность требуют отдельного расчёта.".to_string());
+            let content = lines.join("\n");
+
+            let result = (|| -> Result<Value, PluginError> {
+                commands::run("drawing.sheet.add", &json!({
+                    "name": sheet_name,
+                    "orientation": "landscape"
+                }).to_string())?;
+                let note = commands::run("drawing.note.add", &json!({
+                    "anchor": {"sheet": sheet_name},
+                    "at": [15.0, 270.0],
+                    "content": content,
+                    "cap_mm": 2.4,
+                    "align": "left"
+                }).to_string())?;
+                let parsed: Value = serde_json::from_str(&note)
+                    .unwrap_or_else(|_| json!({"ответ": note}));
+                Ok(json!({
+                    "лист": sheet_name,
+                    "сборка_id": assembly_id,
+                    "подсборка_id": subassembly_id,
+                    "деталей_на_листе": chunk.len(),
+                    "всего_деталей_подсборки": total,
+                    "страница": page,
+                    "заметка": parsed
+                }))
+            })();
+            match result {
+                Ok(value) => created.push(value),
+                Err(error) => created.push(json!({
+                    "лист": sheet_name,
+                    "сборка_id": assembly_id,
+                    "подсборка_id": subassembly_id,
+                    "статус": "не удалось создать лист спецификации",
+                    "причина": error.to_string()
+                }))
+            }
+        }
+    }
+    created
 }
 
 fn build_wall_drawings(
