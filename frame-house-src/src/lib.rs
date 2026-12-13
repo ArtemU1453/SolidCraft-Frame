@@ -145,7 +145,7 @@ fn assembly_node_registry_json(parts: &[MaterialPart]) -> Value {
             marks.sort();
             nodes.push(AssemblyNode {
                 id: format!("scf:node:{hash:016x}"),
-                mark: format!("УЗ-{:08X}", hash as u32),
+                mark: format!("УЗ-{hash:016X}"),
                 node_type: node_type.to_string(),
                 title: title.to_string(),
                 assembly_id: assembly.assembly_id.clone(),
