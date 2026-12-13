@@ -44,9 +44,10 @@ struct AssemblyNode {
 
 fn part_bounds(part: &MaterialPart) -> ([f64; 3], [f64; 3]) {
     if let Some(corner) = part.corner {
+        // solid.box принимает length по X, width по Y и height по Z.
         return (corner, [
-            corner[0] + part.width,
-            corner[1] + part.length,
+            corner[0] + part.length,
+            corner[1] + part.width,
             corner[2] + part.height
         ]);
     }
@@ -84,7 +85,11 @@ fn bounds_contact(a: &MaterialPart, b: &MaterialPart) -> Option<[f64; 3]> {
     let mut point = [0.0; 3];
     for i in 0..3 {
         point[i] = if i == axis {
-            (amax[i] + bmin[i]).abs().min((bmax[i] + amin[i]).abs()) / 2.0
+            if (amax[i] - bmin[i]).abs() <= (bmax[i] - amin[i]).abs() {
+                (amax[i] + bmin[i]) / 2.0
+            } else {
+                (bmax[i] + amin[i]) / 2.0
+            }
         } else {
             (amin[i].max(bmin[i]) + amax[i].min(bmax[i])) / 2.0
         };
@@ -95,10 +100,12 @@ fn bounds_contact(a: &MaterialPart, b: &MaterialPart) -> Option<[f64; 3]> {
 fn node_type_for_roles(a: &str, b: &str) -> Option<(&'static str, &'static str)> {
     let pair = |x: &str, y: &str| (a == x && b == y) || (a == y && b == x);
     if pair("wall_stud", "bottom_plate") || pair("wall_stud", "top_plate")
-        || pair("gable_stud", "top_plate") || pair("cripple_stud", "header") {
+        || pair("gable_stud", "top_plate") {
         Some(("N-WALL-PLATE", "Стойка — обвязка или ригель"))
     } else if pair("king_stud", "header") || pair("jack_stud", "header") {
         Some(("N-OPEN-HEADER", "Перемычка — опорная стойка"))
+    } else if pair("cripple_stud", "header") {
+        Some(("N-OPEN-HEADER", "Короткая стойка — перемычка"))
     } else if pair("sill", "cripple_stud") || pair("sill", "jack_stud") {
         Some(("N-OPEN-SILL", "Подоконная доска — боковая стойка"))
     } else if pair("rafter", "top_plate") || pair("rafter", "floor_rim") {
@@ -1129,11 +1136,13 @@ impl Guest for Plugin {
                 Vec::new()
             };
             let details = if p["create_detail_drawings"].as_bool().unwrap_or(true) {
-                build_assembly_detail_drawings(
+                let mut sheets = build_assembly_detail_drawings(
                     [door, window], [rear_door, rear_window],
                     [left_door, left_window], [right_door, right_window],
                     floor_frame, roof_enabled, wall_bracing_enabled
-                )?
+                )?;
+                sheets.extend(build_node_type_detail_drawings(&material_parts));
+                sheets
             } else {
                 Vec::new()
             };
@@ -2111,6 +2120,95 @@ fn build_detail_sheet(
         "размеры_деталей": dimension_results,
         "показано_групп_деталей": visible_prefixes.len() + visible_bodies.len()
     }))
+}
+
+fn build_node_type_detail_drawings(parts: &[MaterialPart]) -> Vec<Value> {
+    let registry = assembly_node_registry_json(parts);
+    let Some(nodes) = registry["узлы"].as_array() else { return Vec::new(); };
+    let mut created = Vec::new();
+    let mut represented_types = BTreeSet::<String>::new();
+
+    // Первый выпуск: по одному реальному представителю каждого найденного типа.
+    // Это ограничивает время выполнения команды; выпуск всех экземпляров — следующий этап.
+    for node in nodes {
+        let node_type = node["код_типа"].as_str().unwrap_or("UNKNOWN").to_string();
+        if !represented_types.insert(node_type.clone()) { continue; }
+        let Some(ids) = node["participant_part_ids"].as_array() else { continue; };
+        let participants: Vec<&MaterialPart> = ids.iter()
+            .filter_map(Value::as_str)
+            .filter_map(|id| parts.iter().find(|part| part.id == id))
+            .collect();
+        if participants.len() < 2 { continue; }
+
+        let bodies: Vec<String> = participants.iter().map(|part| part.body_name.clone()).collect();
+        let marks: Vec<String> = participants.iter().map(|part| part.mark.clone()).collect();
+        let node_mark = node["марка_узла"].as_str().unwrap_or("УЗ-БЕЗ-МАРКИ");
+        let title = node["наименование"].as_str().unwrap_or("Монтажный узел");
+        let sheet_name = format!("{} — {}", node_mark, title);
+        let mut result = match build_detail_sheet(&sheet_name, "iso", &[], &bodies, parts, false) {
+            Ok(value) => value,
+            Err(error) => {
+                created.push(json!({
+                    "лист": sheet_name,
+                    "марка_узла": node_mark,
+                    "код_типа": node_type,
+                    "статус": "ошибка создания листа",
+                    "причина": error.to_string()
+                }));
+                continue;
+            }
+        };
+
+        let view_id = result.get("вид").and_then(extract_view_id);
+        let mut dimensions = Vec::new();
+        if let Some(view_id) = view_id {
+            for body in &bodies {
+                match commands::run("drawing.dimension.from_model", &json!({
+                    "view": view_id,
+                    "body": body
+                }).to_string()) {
+                    Ok(raw) => dimensions.push(json!({
+                        "деталь": body,
+                        "статус": "команда размеров выполнена",
+                        "ответ": serde_json::from_str::<Value>(&raw).unwrap_or_else(|_| json!({"ответ": raw}))
+                    })),
+                    Err(error) => dimensions.push(json!({
+                        "деталь": body,
+                        "статус": "размеры не добавлены",
+                        "причина": error.to_string()
+                    }))
+                }
+            }
+        }
+
+        let assembly = node["сборка"].as_str().unwrap_or("Не определена");
+        let subassembly = node["подсборка"].as_str().unwrap_or("Не определена");
+        let note_content = format!(
+            "МОНТАЖНЫЙ УЗЕЛ: {}\\n{}\\nСборка: {}\\nПодсборка: {}\\nУчастники: {}\\nГеометрия: предварительный кандидат\\nКрепёж: не назначен\\nТребуется проверка проектировщиком.",
+            node_mark, title, assembly, subassembly, marks.join(", ")
+        );
+        let note_status = match commands::run("drawing.note.add", &json!({
+            "anchor": {"sheet": sheet_name},
+            "at": [15.0, 270.0],
+            "content": note_content,
+            "cap_mm": 2.4,
+            "align": "left"
+        }).to_string()) {
+            Ok(raw) => json!({"статус":"примечание добавлено","ответ":serde_json::from_str::<Value>(&raw).unwrap_or_else(|_| json!({"ответ":raw}))}),
+            Err(error) => json!({"статус":"примечание не добавлено","причина":error.to_string()})
+        };
+
+        if let Some(object) = result.as_object_mut() {
+            object.insert("марка_узла".into(), json!(node_mark));
+            object.insert("код_типа".into(), json!(node_type));
+            object.insert("участники".into(), json!(marks));
+            object.insert("размеры_участников".into(), json!(dimensions));
+            object.insert("примечание".into(), note_status);
+            object.insert("статус_узла".into(), json!("предварительный; требует проверки"));
+        }
+        created.push(result);
+    }
+    created
 }
 
 fn build_assembly_detail_drawings(
