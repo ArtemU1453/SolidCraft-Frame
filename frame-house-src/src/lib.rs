@@ -9,89 +9,83 @@ use std::collections::BTreeMap;
 
 #[derive(Clone)]
 struct MaterialPart {
-    name: String,
-    length: f64,
-    width: f64,
-    height: f64,
-    corner: Option<[f64; 3]>,
+    name: String, length: f64, width: f64, height: f64,
+    corner: Option<[f64; 3]>, axis: Option<[[f64; 3]; 2]>,
 }
-
 thread_local! {
     static MATERIAL_PARTS: RefCell<Vec<MaterialPart>> = const { RefCell::new(Vec::new()) };
 }
 fn reset_material_parts() { MATERIAL_PARTS.with(|parts| parts.borrow_mut().clear()); }
 fn record_material_part(name: &str, length: f64, width: f64, height: f64) {
     MATERIAL_PARTS.with(|parts| parts.borrow_mut().push(MaterialPart {
-        name: name.to_string(), length, width, height, corner: None
+        name: name.to_string(), length, width, height, corner: None, axis: None
     }));
 }
 fn record_material_box(name: &str, length: f64, width: f64, height: f64, corner: [f64; 3]) {
     MATERIAL_PARTS.with(|parts| parts.borrow_mut().push(MaterialPart {
-        name: name.to_string(), length, width, height, corner: Some(corner)
+        name: name.to_string(), length, width, height, corner: Some(corner), axis: None
     }));
 }
-
+fn record_material_member(name: &str, length: f64, width: f64, height: f64, start: [f64; 3], end: [f64; 3]) {
+    MATERIAL_PARTS.with(|parts| parts.borrow_mut().push(MaterialPart {
+        name: name.to_string(), length, width, height, corner: None, axis: Some([start, end])
+    }));
+}
 fn geometry_contact_register_json(parts: &[MaterialPart]) -> Value {
     const TOLERANCE_MM: f64 = 0.1;
-    const MAX_DETAILS: usize = 180;
-    let boxes: Vec<(&MaterialPart, [f64; 3], [f64; 3])> = parts.iter()
-        .filter_map(|part| part.corner.map(|min| {
-            (part, min, [min[0] + part.length, min[1] + part.width, min[2] + part.height])
-        }))
-        .collect();
-    let mut contacts = Vec::new();
-
-    for i in 0..boxes.len() {
-        for j in (i + 1)..boxes.len() {
-            let (a, amin, amax) = boxes[i];
-            let (b, bmin, bmax) = boxes[j];
-            let mut found = None;
-            for axis in 0..3 {
-                let (gap, plane) = if (amax[axis] - bmin[axis]).abs() <= TOLERANCE_MM {
-                    (amax[axis] - bmin[axis], amax[axis])
-                } else if (bmax[axis] - amin[axis]).abs() <= TOLERANCE_MM {
-                    (bmax[axis] - amin[axis], bmax[axis])
-                } else {
-                    continue;
-                };
-                let _ = gap;
-                let other: Vec<usize> = (0..3).filter(|v| *v != axis).collect();
-                let lo0 = amin[other[0]].max(bmin[other[0]]);
-                let hi0 = amax[other[0]].min(bmax[other[0]]);
-                let lo1 = amin[other[1]].max(bmin[other[1]]);
-                let hi1 = amax[other[1]].min(bmax[other[1]]);
-                if hi0 - lo0 > TOLERANCE_MM && hi1 - lo1 > TOLERANCE_MM {
-                    let mut point = [0.0; 3];
-                    point[axis] = plane;
-                    point[other[0]] = (lo0 + hi0) / 2.0;
-                    point[other[1]] = (lo1 + hi1) / 2.0;
-                    let plane = ["X", "Y", "Z"][axis];
-                    found = Some(json!({
-                        "деталь_а": a.name,
-                        "деталь_б": b.name,
-                        "плоскость": plane,
-                        "координаты_мм": point,
-                        "площадь_контакта_мм2": (hi0 - lo0) * (hi1 - lo1)
-                    }));
-                    break;
-                }
-            }
-            if let Some(contact) = found {
-                contacts.push(contact);
+    const MAX_DETAILS: usize = 240;
+    let boxes: Vec<(&MaterialPart, [f64; 3], [f64; 3], bool)> = parts.iter().filter_map(|part| {
+        if let Some(min) = part.corner {
+            Some((part, min, [min[0]+part.length, min[1]+part.width, min[2]+part.height], false))
+        } else if let Some([start, end]) = part.axis {
+            let radius = (part.width*part.width + part.height*part.height).sqrt()/2.0;
+            Some((part,
+                [start[0].min(end[0])-radius,start[1].min(end[1])-radius,start[2].min(end[2])-radius],
+                [start[0].max(end[0])+radius,start[1].max(end[1])+radius,start[2].max(end[2])+radius],true))
+        } else { None }
+    }).collect();
+    let mut contacts=Vec::new(); let mut intersections=Vec::new();
+    for i in 0..boxes.len() { for j in (i+1)..boxes.len() {
+        let (a,amin,amax,aa)=boxes[i]; let (b,bmin,bmax,ba)=boxes[j];
+        let overlap=[
+            amax[0].min(bmax[0])-amin[0].max(bmin[0]),
+            amax[1].min(bmax[1])-amin[1].max(bmin[1]),
+            amax[2].min(bmax[2])-amin[2].max(bmin[2])
+        ];
+        let approximate=aa||ba;
+        if overlap.iter().all(|v|*v>TOLERANCE_MM) {
+            intersections.push(json!({"деталь_а":a.name,"деталь_б":b.name,"перекрытие_по_XYZ_мм":overlap,
+                "объём_пересечения_оболочек_мм3":overlap[0]*overlap[1]*overlap[2],"приближённая_геометрия":approximate}));
+            continue;
+        }
+        for axis in 0..3 {
+            let ab=(amax[axis]-bmin[axis]).abs()<=TOLERANCE_MM;
+            let ba_touch=(bmax[axis]-amin[axis]).abs()<=TOLERANCE_MM;
+            if !ab&&!ba_touch {continue;}
+            let other:Vec<usize>=(0..3).filter(|v|*v!=axis).collect();
+            let lo0=amin[other[0]].max(bmin[other[0]]); let hi0=amax[other[0]].min(bmax[other[0]]);
+            let lo1=amin[other[1]].max(bmin[other[1]]); let hi1=amax[other[1]].min(bmax[other[1]]);
+            if hi0-lo0>TOLERANCE_MM&&hi1-lo1>TOLERANCE_MM {
+                let mut point=[0.0;3];
+                point[axis]=if ab {(amax[axis]+bmin[axis])/2.0}else{(bmax[axis]+amin[axis])/2.0};
+                point[other[0]]=(lo0+hi0)/2.0; point[other[1]]=(lo1+hi1)/2.0;
+                contacts.push(json!({"деталь_а":a.name,"деталь_б":b.name,"плоскость":["X","Y","Z"][axis],
+                    "координаты_мм":point,"площадь_контакта_оболочек_мм2":(hi0-lo0)*(hi1-lo1),
+                    "приближённая_геометрия":approximate}));
+                break;
             }
         }
-    }
-
-    let total = contacts.len();
-    let shown: Vec<Value> = contacts.into_iter().take(MAX_DETAILS).collect();
-    json!({
-        "метод": "Поиск касания ограничивающих параллелепипедов отдельных тел solid.box",
-        "допуск_мм": TOLERANCE_MM,
-        "всего_геометрических_контактов": total,
-        "записей_показано": shown.len(),
-        "записей_не_поместилось": total.saturating_sub(shown.len()),
-        "контакты": shown,
-        "предупреждение": "Это геометрические кандидаты на соединения, а не подтверждённые конструктивные узлы. Не определяют крепёж, его количество, несущую способность или пригодность контакта."
+    }}
+    let ct=contacts.len(); let it=intersections.len();
+    let shown_contacts:Vec<Value>=contacts.into_iter().take(MAX_DETAILS).collect();
+    let shown_intersections:Vec<Value>=intersections.into_iter().take(MAX_DETAILS).collect();
+    json!({"метод":"Точный AABB для solid.box; консервативная оболочка для frame.member",
+        "допуск_мм":TOLERANCE_MM,"всего_контактов_по_грани":ct,"всего_пересечений_оболочек":it,
+        "контактов_показано":shown_contacts.len(),"пересечений_показано":shown_intersections.len(),
+        "записей_контактов_не_поместилось":ct.saturating_sub(shown_contacts.len()),
+        "записей_пересечений_не_поместилось":it.saturating_sub(shown_intersections.len()),
+        "контакты":shown_contacts,"пересечения":shown_intersections,
+        "предупреждение":"Для solid.box используются ограничивающие параллелепипеды. Для frame.member используется консервативная оболочка по оси и максимальному радиусу профиля: возможны ложные кандидаты. Пересечение оболочек требует визуальной проверки. Крепёж, пригодность узла и несущая способность не рассчитываются."
     })
 }
 fn connection_register_json(parts: &[MaterialPart]) -> Value {
@@ -564,7 +558,7 @@ impl Guest for Plugin {
         let fastener_family = p["fastener_catalog_family"].as_str().unwrap_or("socket_head_cap_screw");
         let fastener_catalog = inspect_fastener_catalog(inspect_catalog, fastener_family);
         let material_metadata = json!({
-            "schema": 3,
+            "schema": 4,
             "поштучная_ведомость": material_schedule["поштучная_ведомость"].clone(),
             "карта_раскроя": material_schedule["карта_раскроя"].clone(),
             "деталей_в_ведомости": material_schedule["деталей_в_ведомости"].clone(),
@@ -1075,7 +1069,7 @@ fn build_wall_bracing(
     commands::run("sketch.options", &json!({"sketch_3d":true}).to_string())?;
 
     let mut created = 0u32;
-    let mut brace_lengths = Vec::new();
+    let mut brace_members: Vec<(f64, [f64; 3], [f64; 3])> = Vec::new();
     let wall_top = wall_height - sw / 2.0;
     let wall_bottom = sw / 2.0;
 
@@ -1110,7 +1104,7 @@ fn build_wall_bracing(
                 let dx = p2[0] - p1[0];
                 let dy = p2[1] - p1[1];
                 let dz = p2[2] - p1[2];
-                brace_lengths.push((dx*dx + dy*dy + dz*dz).sqrt());
+                brace_members.push(((dx*dx + dy*dy + dz*dz).sqrt(), p1, p2));
                 created += 1;
                 break;
             }
@@ -1126,8 +1120,8 @@ fn build_wall_bracing(
             "body_name": "Укосина стены",
             "profile": {"kind":"bar","width":brace_width,"height":brace_height}
         }).to_string())?;
-        for (index, length) in brace_lengths.iter().enumerate() {
-            record_material_part(&format!("Укосина стены {}", index + 1), *length, brace_width, brace_height);
+        for (index, (length, start, end)) in brace_members.iter().enumerate() {
+            record_material_member(&format!("Укосина стены {}", index + 1), *length, brace_width, brace_height, *start, *end);
         }
     } else {
         commands::run("sketch.finish", "{}")?;
@@ -1191,9 +1185,12 @@ fn build_gable_roof(
         "profile": {"kind":"bar","width":rafter_width,"height":rafter_height}
     }).to_string())?;
     let rafter_length = ((ridge_x + overhang).powi(2) + rise.powi(2)).sqrt();
-    for index in 0..positions.len() {
-        record_material_part(&format!("Стропило левого ската {}", index + 1), rafter_length, rafter_width, rafter_height);
-        record_material_part(&format!("Стропило правого ската {}", index + 1), rafter_length, rafter_width, rafter_height);
+    for (index, position) in positions.iter().enumerate() {
+        let y = position - overhang;
+        record_material_member(&format!("Стропило левого ската {}", index + 1), rafter_length, rafter_width, rafter_height,
+            [-overhang, y, wall_height + half_section], [ridge_x, y, ridge_z + half_section]);
+        record_material_member(&format!("Стропило правого ската {}", index + 1), rafter_length, rafter_width, rafter_height,
+            [ridge_x, y, ridge_z + half_section], [width + overhang, y, wall_height + half_section]);
     }
 
     // Коньковая доска идёт вдоль всей длины дома, включая торцевые свесы.
@@ -1210,7 +1207,8 @@ fn build_gable_roof(
         "body_name": "Коньковая доска",
         "profile": {"kind":"bar","width":rafter_width,"height":rafter_height}
     }).to_string())?;
-    record_material_part("Коньковая доска", depth + 2.0 * overhang, rafter_width, rafter_height);
+    record_material_member("Коньковая доска", depth + 2.0 * overhang, rafter_width, rafter_height,
+        [ridge_x, -overhang, ridge_z + half_section], [ridge_x, depth + overhang, ridge_z + half_section]);
 
     let mut tie_count = 0u32;
     if collar_ties_enabled {
@@ -1236,8 +1234,10 @@ fn build_gable_roof(
         }).to_string())?;
         tie_count = positions.len() as u32;
         let tie_length = width * (1.0 - 0.65);
-        for index in 0..tie_count {
-            record_material_part(&format!("Затяжка {}", index + 1), tie_length, tie_width, tie_height);
+        for (index, position) in positions.iter().enumerate() {
+            let y = position - overhang;
+            record_material_member(&format!("Затяжка {}", index + 1), tie_length, tie_width, tie_height,
+                [left_x, y, tie_z], [right_x, y, tie_z]);
         }
     }
 
