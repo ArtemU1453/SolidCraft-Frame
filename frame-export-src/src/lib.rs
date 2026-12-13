@@ -288,7 +288,7 @@ fn export_material_schedule(schedule: &Value) -> String {
                 .and_then(Value::as_f64).map(format_mm).unwrap_or_default();
             let bound = |side: &str, i: usize| item["bbox"][side].as_array().and_then(|v| v.get(i))
                 .and_then(Value::as_f64).map(format_mm).unwrap_or_default();
-            csv.push_str(&format!("{};{};{};{};{};{};{};{};{};{};{};{};{};{};{};{};{}\r\n",
+            let fields = vec![
                 csv_escape(item["a"].as_str().unwrap_or("")),
                 csv_escape(item["деталь_а"].as_str().unwrap_or("")),
                 csv_escape(item["роль_детали_а"].as_str().unwrap_or("unclassified")),
@@ -297,19 +297,23 @@ fn export_material_schedule(schedule: &Value) -> String {
                 csv_escape(item["роль_детали_б"].as_str().unwrap_or("unclassified")),
                 item["volume_mm3"].as_f64().map(format_mm).unwrap_or_default(),
                 item["area_mm2"].as_f64().map(format_mm).unwrap_or_default(),
-                center(0),center(1),center(2),
-                bound("min",0),bound("min",1),bound("min",2),
-                bound("max",0),bound("max",1),bound("max",2)));
+                center(0), center(1), center(2),
+                bound("min", 0), bound("min", 1), bound("min", 2),
+                bound("max", 0), bound("max", 1), bound("max", 2)
+            ];
+            csv.push_str(&format!("{}\r\n", fields.join(";")));
         }
     }
     csv.push_str("\r\nНЕПРОВЕРЕННЫЕ ПАРЫ\r\nТело А;Тело Б;Причина;Расстояние, мм\r\n");
     if let Some(items) = exact["не_проверено"].as_array() {
         for item in items {
-            csv.push_str(&format!("{};{};{};{}\r\n",
+            let fields = vec![
                 csv_escape(item["a"].as_str().unwrap_or("")),
                 csv_escape(item["b"].as_str().unwrap_or("")),
                 csv_escape(item["reason"].as_str().unwrap_or("")),
-                item["distance_mm"].as_f64().map(format_mm).unwrap_or_default()));
+                item["distance_mm"].as_f64().map(format_mm).unwrap_or_default()
+            ];
+            csv.push_str(&format!("{}\r\n", fields.join(";")));
         }
     }
     if let Some(warning) = exact["предупреждение"].as_str() {
