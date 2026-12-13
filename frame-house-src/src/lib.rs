@@ -1412,14 +1412,25 @@ impl Guest for Plugin {
         }
 
         let material_parts = MATERIAL_PARTS.with(|items| items.borrow().clone());
+        let run_exact_checks = p["run_exact_geometry_checks"].as_bool().unwrap_or(false);
         let mut geometric_register = geometry_contact_register_json(&material_parts);
-        let exact_interference = exact_interference_json(&initial_body_names, &material_parts);
-        annotate_boolean_status(&mut geometric_register, &exact_interference);
-        let exact_clearance_raw = if let Some(pairs) = geometric_register["точные_пары_тел"].as_array() {
-            commands::run("inspect.clearance", &json!({"pairs":pairs,"clearance":0.1,"tolerance":0.1,"min_volume":0.01}).to_string())
+        let exact_interference = if run_exact_checks {
+            exact_interference_json(&initial_body_names, &material_parts)
+        } else {
+            json!({"статус":"отключено_пользователем","предупреждение":"Точная проверка Boolean-пересечений отключена для снижения числа обращений к API. Геометрический реестр остаётся предварительным."})
+        };
+        if run_exact_checks { annotate_boolean_status(&mut geometric_register, &exact_interference); }
+        let exact_clearance_raw = if run_exact_checks {
+            if let Some(pairs) = geometric_register["точные_пары_тел"].as_array() {
+                commands::run("inspect.clearance", &json!({"pairs":pairs,"clearance":0.1,"tolerance":0.1,"min_volume":0.01}).to_string())
+            } else { Ok("{}".to_string()) }
         } else { Ok("{}".to_string()) };
         let exact_clearance_error = exact_clearance_raw.as_ref().err().map(|error| error.to_string());
-        let exact_clearance: Value = exact_clearance_raw.ok().and_then(|raw| serde_json::from_str(&raw).ok()).unwrap_or_else(|| json!({"ошибка":"Точная проверка контакта недоступна."}));
+        let exact_clearance: Value = if run_exact_checks {
+            exact_clearance_raw.ok().and_then(|raw| serde_json::from_str(&raw).ok()).unwrap_or_else(|| json!({"ошибка":"Точная проверка контакта недоступна."}))
+        } else {
+            json!({"status":"disabled","near":[],"overlaps":[],"unchecked":[],"unchecked_count":0,"truncated":false})
+        };
         let clearance_near = exact_clearance["near"].as_array().cloned().unwrap_or_default();
         let clearance_overlaps = exact_clearance["overlaps"].as_array().cloned().unwrap_or_default();
         let clearance_unchecked = exact_clearance["unchecked"].as_array().cloned().unwrap_or_default();
@@ -1527,7 +1538,12 @@ impl Guest for Plugin {
         };
 
         let material_parts = MATERIAL_PARTS.with(|items| items.borrow().clone());
-        let component_assembly = build_solidcraft_components(&material_parts);
+        let create_component_assembly = p["create_component_assembly"].as_bool().unwrap_or(false);
+        let component_assembly = if create_component_assembly {
+            build_solidcraft_components(&material_parts)
+        } else {
+            json!({"готово":false,"статус":"Создание компонентов отключено пользователем для экономии обращений к API.","деталей":material_parts.len()})
+        };
         let (drawing_created, wall_drawings, detail_drawings, schedule_drawings) = if create_general_drawing {
             let general = commands::run("drawing.create", &json!({
                 "name": "Каркасный дом — комплект чертежей",
