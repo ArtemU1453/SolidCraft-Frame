@@ -210,7 +210,7 @@ fn wall_axis_graph_json(walls: &[WallAxisDefinition]) -> Value {
             let endpoints_a = [(true, a.start), (false, a.end)];
             let endpoints_b = [(true, b.start), (false, b.end)];
             let mut pair_nodes = Vec::<Value>::new();
-            for (a_start, pa) in endpoints_a {
+            let non_parallel = (av[0] * bv[1] - av[1] * bv[0]).abs() > tolerance * al.max(bl);\n            if non_parallel {\n            for (a_start, pa) in endpoints_a {
                 if point_on_wall_segment(pa, b, tolerance) {
                     let at_b_start = ((pa[0]-b.start[0]).powi(2)+(pa[1]-b.start[1]).powi(2)).sqrt() <= tolerance;
                     let at_b_end = ((pa[0]-b.end[0]).powi(2)+(pa[1]-b.end[1]).powi(2)).sqrt() <= tolerance;
@@ -237,7 +237,7 @@ fn wall_axis_graph_json(walls: &[WallAxisDefinition]) -> Value {
                 }
             }
 
-            // Совпадающие концы сегментов образуют угловой или торцевой узел.
+            }\n\n            // Совпадающие концы сегментов образуют угловой или торцевой узел.
             for (a_start, pa) in endpoints_a {
                 for (b_start, pb) in endpoints_b {
                     let distance = ((pa[0]-pb[0]).powi(2)+(pa[1]-pb[1]).powi(2)+(pa[2]-pb[2]).powi(2)).sqrt();
