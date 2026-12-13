@@ -87,8 +87,14 @@ fn geometry_contact_register_json(parts: &[MaterialPart]) -> Value {
         ];
         let approximate=aa||ba;
         if overlap.iter().all(|v|*v>TOLERANCE_MM) {
-            intersections.push(json!({"деталь_а":a.name,"деталь_б":b.name,"перекрытие_по_XYZ_мм":overlap,
-                "объём_пересечения_оболочек_мм3":overlap[0]*overlap[1]*overlap[2],"приближённая_геометрия":approximate}));
+            let (node_code, node_type, classification_basis) =
+                classify_geometric_contact(&a.name, &b.name, approximate);
+            intersections.push(json!({"деталь_а":a.name,"деталь_б":b.name,
+                "код_узла":node_code,"тип_узла":node_type,
+                "основание_классификации":classification_basis,
+                "перекрытие_по_XYZ_мм":overlap,
+                "объём_пересечения_оболочек_мм3":overlap[0]*overlap[1]*overlap[2],
+                "приближённая_геометрия":approximate}));
             continue;
         }
         for axis in 0..3 {
@@ -114,6 +120,22 @@ fn geometry_contact_register_json(parts: &[MaterialPart]) -> Value {
             }
         }
     }}
+    let mut classified_counts: BTreeMap<String, u32> = BTreeMap::new();
+    let mut unclassified_count = 0u32;
+    for item in contacts.iter().chain(intersections.iter()) {
+        let code = item["код_узла"].as_str().unwrap_or("UNCLASSIFIED");
+        if code == "UNCLASSIFIED" {
+            unclassified_count += 1;
+        } else {
+            *classified_counts.entry(code.to_string()).or_insert(0) += 1;
+        }
+    }
+    let classification_summary: Vec<Value> = classified_counts.iter().map(|(code, count)| {
+        let title = contacts.iter().chain(intersections.iter())
+            .find(|item| item["код_узла"].as_str() == Some(code.as_str()))
+            .and_then(|item| item["тип_узла"].as_str()).unwrap_or("Неизвестный узел");
+        json!({"код_узла":code,"тип_узла":title,"количество_кандидатов":count})
+    }).collect();
     let ct=contacts.len(); let it=intersections.len();
     let shown_contacts:Vec<Value>=contacts.into_iter().take(MAX_DETAILS).collect();
     let shown_intersections:Vec<Value>=intersections.into_iter().take(MAX_DETAILS).collect();
@@ -122,7 +144,7 @@ fn geometry_contact_register_json(parts: &[MaterialPart]) -> Value {
         "контактов_показано":shown_contacts.len(),"пересечений_показано":shown_intersections.len(),
         "записей_контактов_не_поместилось":ct.saturating_sub(shown_contacts.len()),
         "записей_пересечений_не_поместилось":it.saturating_sub(shown_intersections.len()),
-        "контакты":shown_contacts,"пересечения":shown_intersections,
+        "контакты":shown_contacts,"пересечения":shown_intersections,\n        "сводка_классификации":classification_summary,"не_классифицировано":unclassified_count,
         "предупреждение":"Для solid.box используются ограничивающие параллелепипеды. Для frame.member используется консервативная оболочка по оси и максимальному радиусу профиля: возможны ложные кандидаты. Пересечение оболочек требует визуальной проверки. Крепёж, пригодность узла и несущая способность не рассчитываются."
     })
 }
