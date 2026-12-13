@@ -3831,7 +3831,7 @@ fn build_front_wall(
             count, studs, plates, headers)?;
     }
     if let Some(o) = window {
-        add_opening_frame(&format!("{wall_label} — окно"), o, sw, sd, stud_height, spacing, origin, sw,
+        add_opening_frame(&format!("{wall_label} — окно"), o, sw, sd, stud_height, spacing, origin, sw, sd, 1, 1,
             count, studs, plates, headers)?;
     }
     Ok(())
@@ -3987,8 +3987,9 @@ fn build_side_wall_openings(
                     *count += 1; *studs += 1;
                 }
             }
-            let ply_depth = header_depth / header_layers as f64;
-            let header_x = origin[0] + (sd - header_depth) / 2.0;
+            let effective_header_depth = if o.is_door { header_depth } else { sd };
+            let ply_depth = effective_header_depth / header_layers as f64;
+            let header_x = origin[0] + (sd - effective_header_depth) / 2.0;
             for layer in 0..header_layers {
                 make_box_role(&format!("{tag} — перемычка — слой {}", layer + 1), "header", ply_depth, o.width + 2.0 * sw, header_height,
                     [header_x + layer as f64 * ply_depth, origin[1] + left_king, origin[2] + o.top()])?;
