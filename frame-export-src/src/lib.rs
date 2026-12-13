@@ -169,17 +169,28 @@ fn export_material_schedule(schedule: &Value) -> String {
     }
 
     if let Some(joints) = schedule["ведомость_монтажных_узлов"]["узлы"].as_array() {
-        csv.push_str("\r\nВЕДОМОСТЬ МОНТАЖНЫХ УЗЛОВ\r\nКод;Соединение;Количество соединений;Крепёж;Примечание\r\n");
+        csv.push_str("\r\nВЕДОМОСТЬ МОНТАЖНЫХ УЗЛОВ\r\nКод;Соединение;Количество соединений;Примеры марок деталей;Связанные сборки и подсборки;Крепёж;Примечание\r\n");
         for joint in joints {
             let code = joint["код_узла"].as_str().unwrap_or("");
             let title = joint["соединение"].as_str().unwrap_or("");
             let quantity = joint["количество_соединений"].as_u64().unwrap_or(0);
             let fastener = joint["крепёж"].as_str().unwrap_or("Не назначен");
             let note = joint["примечание"].as_str().unwrap_or("");
+            let marks = joint["примеры_марок_деталей"].as_array().map(|items| items.iter()
+                .filter_map(Value::as_str).collect::<Vec<_>>().join(", ")).unwrap_or_default();
+            let assemblies = joint["связанные_сборки_и_подсборки"].as_array().map(|items| items.iter()
+                .map(|assembly| {
+                    let aid = assembly["сборка_id"].as_str().unwrap_or("");
+                    let aname = assembly["сборка"].as_str().unwrap_or("");
+                    let subs = assembly["подсборки"].as_array().map(|rows| rows.iter()
+                        .map(|sub| format!("{} {}", sub["id"].as_str().unwrap_or(""), sub["наименование"].as_str().unwrap_or("")))
+                        .collect::<Vec<_>>().join(", ")).unwrap_or_default();
+                    format!("{} {} [{}]", aid, aname, subs)
+                }).collect::<Vec<_>>().join(" | ")).unwrap_or_default();
             csv.push_str(&format!(
-                "{};{};{};{};{}\r\n",
-                csv_escape(code), csv_escape(title), quantity,
-                csv_escape(fastener), csv_escape(note)
+                "{};{};{};{};{};{};{}\r\n",
+                csv_escape(code), csv_escape(title), quantity, csv_escape(&marks),
+                csv_escape(&assemblies), csv_escape(fastener), csv_escape(note)
             ));
         }
         let total = schedule["ведомость_монтажных_узлов"]["всего_соединений"].as_u64().unwrap_or(0);
@@ -193,15 +204,27 @@ fn export_material_schedule(schedule: &Value) -> String {
         schedule["суммарная_длина_пиломатериала_м"].as_f64().map(format_mm).unwrap_or_default(),
         schedule["ориентировочный_объём_м3"].as_f64().map(format_mm).unwrap_or_default()
     ));
-    csv.push_str("\r\nРЕЕСТР УЗЛОВ, ТРЕБУЮЩИХ НАЗНАЧЕНИЯ КРЕПЕЖА\r\nТип узла;Количество деталей;Статус крепежа;Примечание\r\n");
+    csv.push_str("\r\nРЕЕСТР УЗЛОВ, ТРЕБУЮЩИХ НАЗНАЧЕНИЯ КРЕПЕЖА\r\nТип узла;Количество деталей;Примеры марок;Связанные сборки и подсборки;Статус крепежа;Примечание\r\n");
     if let Some(nodes) = schedule["реестр_крепёжных_узлов"]["узлы"].as_array() {
         for node in nodes {
             let name = node["тип_узла"].as_str().unwrap_or("");
             let count = node["количество_деталей"].as_u64().unwrap_or(0);
             let status = node["статус_крепежа"].as_str().unwrap_or("Не назначен");
             let note = node["примечание"].as_str().unwrap_or("");
-            csv.push_str(&format!("{};{};{};{}\r\n",
-                csv_escape(name), count, csv_escape(status), csv_escape(note)));
+            let marks = node["примеры_марок"].as_array().map(|items| items.iter()
+                .filter_map(Value::as_str).collect::<Vec<_>>().join(", ")).unwrap_or_default();
+            let assemblies = node["связанные_сборки_и_подсборки"].as_array().map(|items| items.iter()
+                .map(|assembly| {
+                    let aid = assembly["сборка_id"].as_str().unwrap_or("");
+                    let aname = assembly["сборка"].as_str().unwrap_or("");
+                    let subs = assembly["подсборки"].as_array().map(|rows| rows.iter()
+                        .map(|sub| format!("{} {}", sub["id"].as_str().unwrap_or(""), sub["наименование"].as_str().unwrap_or("")))
+                        .collect::<Vec<_>>().join(", ")).unwrap_or_default();
+                    format!("{} {} [{}]", aid, aname, subs)
+                }).collect::<Vec<_>>().join(" | ")).unwrap_or_default();
+            csv.push_str(&format!("{};{};{};{};{};{}\r\n",
+                csv_escape(name), count, csv_escape(&marks), csv_escape(&assemblies),
+                csv_escape(status), csv_escape(note)));
         }
     }
     let register_note = schedule["реестр_крепёжных_узлов"]["предупреждение"]
