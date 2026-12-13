@@ -211,7 +211,8 @@ fn wall_axis_graph_json(walls: &[WallAxisDefinition]) -> Value {
             let endpoints_b = [(true, b.start), (false, b.end)];
             let mut pair_nodes = Vec::<Value>::new();
             let non_parallel = (av[0] * bv[1] - av[1] * bv[0]).abs() > tolerance * al.max(bl);
-            if non_parallel {\n            for (a_start, pa) in endpoints_a {
+            if non_parallel {
+            for (a_start, pa) in endpoints_a {
                 if point_on_wall_segment(pa, b, tolerance) {
                     let at_b_start = ((pa[0]-b.start[0]).powi(2)+(pa[1]-b.start[1]).powi(2)).sqrt() <= tolerance;
                     let at_b_end = ((pa[0]-b.end[0]).powi(2)+(pa[1]-b.end[1]).powi(2)).sqrt() <= tolerance;
