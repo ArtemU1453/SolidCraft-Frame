@@ -39,6 +39,8 @@ impl Guest for Plugin {
         let corner_posts = p["include_corner_posts"].as_bool().unwrap_or(true);
         let floor_frame = p["include_floor_frame"].as_bool().unwrap_or(true);
         let floor_spacing = number(&p, "floor_joist_spacing", 600.0)?;
+        let interfloor_frame = p["include_interfloor_frame"].as_bool().unwrap_or(false);
+        let interfloor_spacing = number(&p, "interfloor_joist_spacing", 600.0)?;
 
         if !(2000.0..=30000.0).contains(&width)
             || !(2000.0..=30000.0).contains(&depth)
@@ -48,6 +50,7 @@ impl Guest for Plugin {
             || !(300.0..=1000.0).contains(&spacing)
             || !(1..=3).contains(&top_plates)
             || !(300.0..=1000.0).contains(&floor_spacing)
+            || !(300.0..=1000.0).contains(&interfloor_spacing)
         {
             return Err(invalid("dimensions", "Один или несколько параметров выходят за допустимые пределы."));
         }
@@ -113,7 +116,11 @@ impl Guest for Plugin {
         let mut headers = 0u32;
 
         if floor_frame {
-            build_floor_frame(width, depth, stud_width, stud_depth, floor_spacing,
+            build_floor_frame("Пол первого этажа", width, depth, stud_width, stud_depth, floor_spacing, -stud_depth,
+                &mut count, &mut plates)?;
+        }
+        if interfloor_frame {
+            build_floor_frame("Межэтажное перекрытие", width, depth, stud_width, stud_depth, interfloor_spacing, wall_height,
                 &mut count, &mut plates)?;
         }
 
@@ -163,6 +170,8 @@ impl Guest for Plugin {
             "шаг_стоек_мм": spacing,
             "каркас_пола": floor_frame,
             "шаг_балок_пола_мм": if floor_frame { floor_spacing } else { 0.0 },
+            "межэтажное_перекрытие": interfloor_frame,
+            "шаг_межэтажных_балок_мм": if interfloor_frame { interfloor_spacing } else { 0.0 },
             "создано_тел": count,
             "вертикальных_стоек_и_коротышей": studs,
             "элементов_обвязки_и_подоконников": plates,
@@ -183,26 +192,40 @@ impl Guest for Plugin {
 
 
 fn build_floor_frame(
-    width: f64, depth: f64, sw: f64, sd: f64, spacing: f64,
+    label: &str, width: f64, depth: f64, sw: f64, sd: f64, spacing: f64, z: f64,
     count: &mut u32, plates: &mut u32
 ) -> Result<(), PluginError> {
-    let z = -sd;
-    make_box("Пол — передняя обвязочная балка", width, sd, sd, [0.0, 0.0, z])?;
-    make_box("Пол — задняя обвязочная балка", width, sd, sd, [0.0, depth - sd, z])?;
-    make_box("Пол — левая боковая обвязочная балка", sd, depth - 2.0 * sd, sd,
+    // Периметр платформы: передняя/задняя балки и две боковые балки.
+    make_box(&format!("{label} — передняя обвязочная балка"), width, sd, sd, [0.0, 0.0, z])?;
+    make_box(&format!("{label} — задняя обвязочная балка"), width, sd, sd, [0.0, depth - sd, z])?;
+    make_box(&format!("{label} — левая боковая обвязочная балка"), sd, depth - 2.0 * sd, sd,
         [0.0, sd, z])?;
-    make_box("Пол — правая боковая обвязочная балка", sd, depth - 2.0 * sd, sd,
+    make_box(&format!("{label} — правая боковая обвязочная балка"), sd, depth - 2.0 * sd, sd,
         [width - sd, sd, z])?;
     *count += 4;
     *plates += 4;
 
+    // Лаги пролетают по короткому размеру (Y), а шаг распределяется по ширине (X).
     let clear_width = width - 2.0 * sd;
     let clear_depth = depth - 2.0 * sd;
-    for (index, center) in stud_positions(clear_depth, sw, spacing).iter().enumerate() {
-        make_box(&format!("Пол — балка перекрытия {}", index + 1),
-            clear_width, sw, sd, [sd, sd + center - sw / 2.0, z])?;
+    let positions = stud_positions(clear_width, sw, spacing);
+    for (index, center) in positions.iter().enumerate() {
+        make_box(&format!("{label} — балка {}", index + 1),
+            sw, clear_depth, sd, [sd + center - sw / 2.0, sd, z])?;
         *count += 1;
         *plates += 1;
+    }
+
+    // Один ряд распорок в середине пролёта удерживает лаги от бокового скручивания.
+    for (index, pair) in positions.windows(2).enumerate() {
+        let gap = pair[1] - pair[0] - sw;
+        if gap > 0.0 {
+            make_box(&format!("{label} — распорка {}", index + 1),
+                gap, sw, sd,
+                [sd + pair[0] + sw / 2.0, sd + clear_depth / 2.0 - sw / 2.0, z])?;
+            *count += 1;
+            *plates += 1;
+        }
     }
     Ok(())
 }
