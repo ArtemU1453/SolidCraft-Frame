@@ -34,7 +34,7 @@ jobs:
           cd frame-house
           zip -j ../dist/solidcraft-frame.zip plugin.json solidcraft-frame.wasm
           cd ..
-          sha256sum dist/solidcraft-frame.zip > dist/ША256.txt
+          sha256sum dist/solidcraft-frame.zip > dist/SHA256SUMS.txt
       - name: Опубликовать готовый установочный пакет
         uses: actions/upload-artifact@v4
         with:
