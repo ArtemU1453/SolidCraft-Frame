@@ -1241,7 +1241,32 @@ fn build_solidcraft_components(parts: &[MaterialPart]) -> Value {
 
 // Отдельные листы спецификаций: они используют штатные заметки SolidCraft,
 // а не имитируют несуществующую поддержку произвольных таблиц.
-fn build_material_schedule_drawings(schedule: &Value) -> Vec<Value> {
+
+fn schedule_table_column(name: &str, heading: &str, key: &str, width: f64, align: &str) -> Value {
+    json!({
+        "name": name,
+        "heading": heading,
+        "content": [{"field": {"source": "row", "key": key}}],
+        "width_mm": width,
+        "align": align,
+        "printed": true
+    })
+}
+
+fn native_schedule_columns() -> Value {
+    json!([
+        schedule_table_column("item", "Поз.", "item", 12.0, "centre"),
+        schedule_table_column("part_number", "Марка", "part_number", 34.0, "centre"),
+        schedule_table_column("name", "Имя компонента", "name", 70.0, "left"),
+        schedule_table_column("description", "Наименование детали", "description", 90.0, "left"),
+        schedule_table_column("section_mm", "Сечение, мм", "section_mm", 28.0, "centre"),
+        schedule_table_column("length_mm", "Длина, мм", "length_mm", 25.0, "right"),
+        schedule_table_column("assembly_id", "Сборка", "assembly_id", 24.0, "centre"),
+        schedule_table_column("subassembly_id", "Подсборка", "subassembly_id", 30.0, "centre"),
+        schedule_table_column("quantity", "Кол-во", "quantity", 18.0, "right")
+    ])
+}
+fn build_material_schedule_drawings(schedule: &Value, native_bom_ready: bool) -> Vec<Value> {
     let parts = MATERIAL_PARTS.with(|items| items.borrow().clone());
     let mut groups: BTreeMap<(String, String), (String, String, Vec<MaterialPart>)> = BTreeMap::new();
     for part in parts {
@@ -1294,34 +1319,67 @@ fn build_material_schedule_drawings(schedule: &Value) -> Vec<Value> {
                     "size": {"standard": "a3"},
                     "orientation": "landscape"
                 }).to_string())?;
-                let note = commands::run("drawing.note.add", &json!({
-                    "anchor": {"sheet": sheet_name},
-                    "at": [15.0, 270.0],
-                    "content": content,
-                    "cap_mm": 2.4,
-                    "align": "left"
-                }).to_string())?;
-                let parsed: Value = serde_json::from_str(&note)
-                    .unwrap_or_else(|_| json!({"ответ": note}));
-                let placement_check = if let Some(note_id) = parsed["note"].as_str() {
-                    match commands::run("drawing.note.inspect", &json!({"note": note_id}).to_string()) {
-                        Ok(reply) => serde_json::from_str(&reply)
-                            .unwrap_or_else(|_| json!({"ответ": reply})),
-                        Err(error) => json!({"статус": "не удалось проверить размещение", "причина": error.to_string()})
-                    }
+                if native_bom_ready {
+                    let page_key = format!("{assembly_id}-{subassembly_id}-{:02}", page);
+                    let raw = commands::run("drawing.table.add", &json!({
+                        "sheet": sheet_name,
+                        "kind": "parts_list",
+                        "set": {
+                            "list": {"levels": "flat", "group_by": "definition"},
+                            "columns": native_schedule_columns(),
+                            "filter": {"text": [{"column": "schedule_page", "contains": page_key}]},
+                            "row_height_mm": 7.0,
+                            "cap_mm": 2.5
+                        }
+                    }).to_string())?;
+                    let table: Value = serde_json::from_str(&raw)
+                        .map_err(|e| invalid("drawing.table.add", format!("Не удалось прочитать ответ таблицы «{sheet_name}»: {e}")))?;
+                    let table_id = table["table"].as_str()
+                        .ok_or_else(|| invalid("drawing.table.add", format!("SolidCraft не вернул ID таблицы на листе «{sheet_name}».")))?;
+                    let inspection_raw = commands::run("drawing.table.inspect", &json!({"table": table_id}).to_string())?;
+                    let inspection: Value = serde_json::from_str(&inspection_raw)
+                        .unwrap_or_else(|_| json!({"ответ": inspection_raw}));
+                    Ok(json!({
+                        "лист": sheet_name,
+                        "сборка_id": assembly_id,
+                        "подсборка_id": subassembly_id,
+                        "деталей_на_листе": chunk.len(),
+                        "всего_деталей_подсборки": total,
+                        "страница": page,
+                        "нативная_ведомость_bom": table,
+                        "проверка_таблицы": inspection
+                    }))
                 } else {
-                    json!({"статус": "SolidCraft не вернул ID заметки"})
-                };
-                Ok(json!({
-                    "лист": sheet_name,
-                    "сборка_id": assembly_id,
-                    "подсборка_id": subassembly_id,
-                    "деталей_на_листе": chunk.len(),
-                    "всего_деталей_подсборки": total,
-                    "страница": page,
-                    "заметка": parsed,
-                    "проверка_размещения": placement_check
-                }))
+                    let note = commands::run("drawing.note.add", &json!({
+                        "anchor": {"sheet": sheet_name},
+                        "at": [15.0, 270.0],
+                        "content": content,
+                        "cap_mm": 2.4,
+                        "align": "left"
+                    }).to_string())?;
+                    let parsed: Value = serde_json::from_str(&note)
+                        .unwrap_or_else(|_| json!({"ответ": note}));
+                    let placement_check = if let Some(note_id) = parsed["note"].as_str() {
+                        match commands::run("drawing.note.inspect", &json!({"note": note_id}).to_string()) {
+                            Ok(reply) => serde_json::from_str(&reply)
+                                .unwrap_or_else(|_| json!({"ответ": reply})),
+                            Err(error) => json!({"статус": "не удалось проверить размещение", "причина": error.to_string()})
+                        }
+                    } else {
+                        json!({"статус": "SolidCraft не вернул ID заметки"})
+                    };
+                    Ok(json!({
+                        "лист": sheet_name,
+                        "сборка_id": assembly_id,
+                        "подсборка_id": subassembly_id,
+                        "деталей_на_листе": chunk.len(),
+                        "всего_деталей_подсборки": total,
+                        "страница": page,
+                        "заметка": parsed,
+                        "проверка_размещения": placement_check,
+                        "режим": "резервная текстовая ведомость: компоненты/BOM не подготовлены"
+                    }))
+                }
             })();
             match result {
                 Ok(value) => created.push(value),
