@@ -1021,7 +1021,7 @@ impl Guest for Plugin {
             if items.len() > 40 {
                 return Err(invalid("internal_walls", "Допускается не более 40 внутренних перегородок."));
             }
-            let mut ids = BTreeSet::<String>::new();
+            let mut ids = ["W1", "W2", "W3", "W4"].iter().map(|id| id.to_string()).collect::<BTreeSet<String>>();
             for (index, item) in items.iter().enumerate() {
                 let id = item["id"].as_str().unwrap_or("").trim().to_string();
                 let name = item["name"].as_str().unwrap_or("").trim().to_string();
@@ -1275,7 +1275,7 @@ impl Guest for Plugin {
         let fastener_family = p["fastener_catalog_family"].as_str().unwrap_or("socket_head_cap_screw");
         let fastener_catalog = inspect_fastener_catalog(inspect_catalog, fastener_family);
         let mut material_metadata = json!({
-            "schema": 12,
+            "schema": 13,
             "граф_стен": wall_graph.clone(),
             "реестр_деталей": material_schedule["поштучная_ведомость"].clone(),
             "реестр_сборок": material_schedule["реестр_сборок"].clone(),
