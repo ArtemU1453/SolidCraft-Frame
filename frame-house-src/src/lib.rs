@@ -25,6 +25,165 @@ struct MaterialPart {
     length: f64, width: f64, height: f64,
     corner: Option<[f64; 3]>, axis: Option<[[f64; 3]; 2]>,
 }
+
+#[derive(Clone)]
+struct AssemblyNode {
+    id: String,
+    mark: String,
+    node_type: String,
+    title: String,
+    assembly_id: String,
+    assembly_name: String,
+    subassembly_id: String,
+    subassembly_name: String,
+    participant_ids: Vec<String>,
+    participant_marks: Vec<String>,
+    location: [f64; 3],
+    geometry_status: &'static str,
+}
+
+fn part_bounds(part: &MaterialPart) -> ([f64; 3], [f64; 3]) {
+    if let Some(corner) = part.corner {
+        return (corner, [
+            corner[0] + part.width,
+            corner[1] + part.length,
+            corner[2] + part.height
+        ]);
+    }
+    if let Some(axis) = part.axis {
+        let half = part.width.max(part.height) / 2.0;
+        return (
+            [axis[0][0].min(axis[1][0]) - half,
+             axis[0][1].min(axis[1][1]) - half,
+             axis[0][2].min(axis[1][2]) - half],
+            [axis[0][0].max(axis[1][0]) + half,
+             axis[0][1].max(axis[1][1]) + half,
+             axis[0][2].max(axis[1][2]) + half]
+        );
+    }
+    ([0.0; 3], [0.0; 3])
+}
+
+// Предварительный кандидат: ограничивающие параллелепипеды соприкасаются
+// с допуском 1 мм и имеют перекрытие по двум другим осям.
+// Это не доказательство корректности соединения или назначения крепежа.
+fn bounds_contact(a: &MaterialPart, b: &MaterialPart) -> Option<[f64; 3]> {
+    let (amin, amax) = part_bounds(a);
+    let (bmin, bmax) = part_bounds(b);
+    let tol = 1.0;
+    let mut touching_axis = None;
+    for axis in 0..3 {
+        let overlap = amax[axis].min(bmax[axis]) - amin[axis].max(bmin[axis]);
+        if overlap < -tol { return None; }
+        if overlap <= tol {
+            if touching_axis.is_some() { return None; }
+            touching_axis = Some(axis);
+        }
+    }
+    let axis = touching_axis?;
+    let mut point = [0.0; 3];
+    for i in 0..3 {
+        point[i] = if i == axis {
+            (amax[i] + bmin[i]).abs().min((bmax[i] + amin[i]).abs()) / 2.0
+        } else {
+            (amin[i].max(bmin[i]) + amax[i].min(bmax[i])) / 2.0
+        };
+    }
+    Some(point)
+}
+
+fn node_type_for_roles(a: &str, b: &str) -> Option<(&'static str, &'static str)> {
+    let pair = |x: &str, y: &str| (a == x && b == y) || (a == y && b == x);
+    if pair("wall_stud", "bottom_plate") || pair("wall_stud", "top_plate")
+        || pair("gable_stud", "top_plate") || pair("cripple_stud", "header") {
+        Some(("N-WALL-PLATE", "Стойка — обвязка или ригель"))
+    } else if pair("king_stud", "header") || pair("jack_stud", "header") {
+        Some(("N-OPEN-HEADER", "Перемычка — опорная стойка"))
+    } else if pair("sill", "cripple_stud") || pair("sill", "jack_stud") {
+        Some(("N-OPEN-SILL", "Подоконная доска — боковая стойка"))
+    } else if pair("rafter", "top_plate") || pair("rafter", "floor_rim") {
+        Some(("N-ROOF-BEARING", "Опирание стропила на стену"))
+    } else if pair("rafter", "ridge") {
+        Some(("N-ROOF-RIDGE", "Стропило — коньковая доска"))
+    } else if pair("collar_tie", "rafter") {
+        Some(("N-ROOF-TIE", "Затяжка — стропильная нога"))
+    } else if pair("floor_joist", "floor_rim") {
+        Some(("N-FLOOR-JOIST", "Лага — периметральная балка"))
+    } else if pair("blocking", "floor_joist") {
+        Some(("N-FLOOR-BLOCK", "Распорка — лага"))
+    } else if pair("brace", "wall_stud") || pair("brace", "bottom_plate") || pair("brace", "top_plate") {
+        Some(("N-WALL-BRACE", "Укосина — каркас стены"))
+    } else {
+        None
+    }
+}
+
+fn assembly_node_registry_json(parts: &[MaterialPart]) -> Value {
+    let mut nodes = Vec::<AssemblyNode>::new();
+    for i in 0..parts.len() {
+        for j in (i + 1)..parts.len() {
+            let a = &parts[i];
+            let b = &parts[j];
+            if a.id == b.id { continue; }
+            let Some((node_type, title)) = node_type_for_roles(a.role, b.role) else { continue; };
+            let Some(location) = bounds_contact(a, b) else { continue; };
+            let mut participant_ids = vec![a.id.clone(), b.id.clone()];
+            participant_ids.sort();
+            let seed = format!("{}|{}|{}", node_type, participant_ids[0], participant_ids[1]);
+            let hash = seed.as_bytes().iter().fold(0xcbf29ce484222325u64, |state, byte| {
+                (state ^ (*byte as u64)).wrapping_mul(0x100000001b3)
+            });
+            let assembly = if a.assembly_id <= b.assembly_id { a } else { b };
+            let mut marks = vec![a.mark.clone(), b.mark.clone()];
+            marks.sort();
+            nodes.push(AssemblyNode {
+                id: format!("scf:node:{hash:016x}"),
+                mark: format!("УЗ-{:08X}", hash as u32),
+                node_type: node_type.to_string(),
+                title: title.to_string(),
+                assembly_id: assembly.assembly_id.clone(),
+                assembly_name: assembly.assembly_name.clone(),
+                subassembly_id: assembly.subassembly_id.clone(),
+                subassembly_name: assembly.subassembly_name.clone(),
+                participant_ids,
+                participant_marks: marks,
+                location,
+                geometry_status: "candidate"
+            });
+        }
+    }
+    nodes.sort_by(|a, b| a.id.cmp(&b.id));
+    nodes.dedup_by(|a, b| a.id == b.id);
+    let items: Vec<Value> = nodes.iter().map(|node| json!({
+        "node_id": node.id,
+        "марка_узла": node.mark,
+        "код_типа": node.node_type,
+        "наименование": node.title,
+        "сборка_id": node.assembly_id,
+        "сборка": node.assembly_name,
+        "подсборка_id": node.subassembly_id,
+        "подсборка": node.subassembly_name,
+        "participant_part_ids": node.participant_ids,
+        "марки_деталей": node.participant_marks,
+        "координата_мм": node.location,
+        "геометрический_статус": node.geometry_status,
+        "статус_крепежа": "not_assigned",
+        "статус_проверки": "needs_review"
+    })).collect();
+    let mut by_type = BTreeMap::<String, u32>::new();
+    for node in &nodes {
+        *by_type.entry(node.node_type.clone()).or_insert(0) += 1;
+    }
+    json!({
+        "схема": 1,
+        "назначение": "Реестр предварительных кандидатов монтажных узлов по геометрии деталей.",
+        "всего_кандидатов": nodes.len(),
+        "по_типам": by_type,
+        "узлы": items,
+        "предупреждение": "Кандидат формируется по пересечению/касанию ограничивающих параллелепипедов с допуском 1 мм. Это предварительная классификация, а не подтверждение конструктивного соединения, крепежа или несущей способности."
+    })
+}
+
 thread_local! {
     static MATERIAL_PARTS: RefCell<Vec<MaterialPart>> = const { RefCell::new(Vec::new()) };
 }
@@ -645,89 +804,27 @@ fn inspect_fastener_catalog(enabled: bool, family: &str) -> Value {
 
 fn assembly_joint_schedule_json() -> Value {
     let parts = MATERIAL_PARTS.with(|items| items.borrow().clone());
-    let count = |predicate: &dyn Fn(&str) -> bool| -> u32 {
-        parts.iter().filter(|part| predicate(&part.name)).count() as u32
-    };
-
-    let full_studs = count(&|name| {
-        name.contains(" — стойка ")
-            || name.ends_with("коренная стойка")
-            || name.ends_with("опорная стойка")
-            || name.contains("короткие стойки")
-    });
-    let headers = count(&|name| name.ends_with("перемычка"));
-    let sills = count(&|name| name.ends_with("подоконная доска"));
-    let braces = count(&|name| name.starts_with("Укосина стены "));
-    let rafters = count(&|name| name.starts_with("Стропило "));
-    let ties = count(&|name| name.starts_with("Затяжка "));
-    let floor_joists = count(&|name| {
-        name.starts_with("Пол первого этажа — балка ")
-            || name.starts_with("Межэтажное перекрытие — балка ")
-    });
-    let floor_blocking = count(&|name| {
-        name.starts_with("Пол первого этажа — распорка ")
-            || name.starts_with("Межэтажное перекрытие — распорка ")
-    });
-
-    let mut joints = Vec::new();
-    let mut add = |code: &str, title: &str, quantity: u32, note: &str, roles: &[&str]| {
-        if quantity > 0 {
-            let mut assemblies: BTreeMap<String, (String, BTreeMap<String, String>)> = BTreeMap::new();
-            let related: Vec<&MaterialPart> = parts.iter().filter(|part| roles.contains(&part.role)).collect();
-            for part in &related {
-                let assembly = assemblies.entry(part.assembly_id.clone())
-                    .or_insert_with(|| (part.assembly_name.clone(), BTreeMap::new()));
-                assembly.1.insert(part.subassembly_id.clone(), part.subassembly_name.clone());
-            }
-            let assembly_refs: Vec<Value> = assemblies.into_iter().map(|(assembly_id, (assembly_name, subs))| {
-                json!({
-                    "сборка_id": assembly_id,
-                    "сборка": assembly_name,
-                    "подсборки": subs.into_iter().map(|(id, name)| json!({"id":id,"наименование":name})).collect::<Vec<_>>()
-                })
-            }).collect();
-            let example_marks: Vec<String> = related.iter().take(8).map(|part| part.mark.clone()).collect();
-            joints.push(json!({
-                "код_узла": code,
-                "соединение": title,
-                "количество_соединений": quantity,
-                "примеры_марок_деталей": example_marks,
-                "связанные_сборки_и_подсборки": assembly_refs,
-                "крепёж": "Не назначен",
-                "примечание": note
-            }));
-        }
-    };
-
-    add("W-STUD-END", "Стойка — обвязка или ригель", full_studs.saturating_mul(2),
-        "Подсчёт по концам стоек и коротышей; способ и крепёж назначаются конструктором.", &["wall_stud", "gable_stud", "king_stud", "jack_stud", "cripple_stud"]);
-    add("W-HEADER-END", "Перемычка — опорная стойка", headers.saturating_mul(2),
-        "Два торцевых соединения на каждую перемычку; несущая схема требует проверки.", &["header", "jack_stud"]);
-    add("W-SILL-END", "Подоконная доска — боковая стойка", sills.saturating_mul(2),
-        "Два торцевых соединения на каждую подоконную доску.", &["sill", "cripple_stud", "jack_stud"]);
-    add("B-BRACE-END", "Укосина — каркас стены", braces.saturating_mul(2),
-        "Два конца каждой укосины; тип узла и крепёж не рассчитаны.", &["brace", "wall_stud", "bottom_plate", "top_plate"]);
-    add("R-RAFTER-SEAT", "Стропило — опорная зона стены", rafters,
-        "Одна опорная зона у стены на каждое стропило; узел опирания и удержание от отрыва требуют расчёта.", &["rafter", "top_plate"]);
-    add("R-RAFTER-RIDGE", "Стропило — коньковая доска", rafters,
-        "Одна коньковая зона на каждое стропило; геометрическая оценка, не расчёт крепежа.", &["rafter", "ridge"]);
-    add("R-TIE-END", "Затяжка — стропильная пара", ties.saturating_mul(2),
-        "Два конца на затяжку; растягивающее усилие и соединение не проверяются.", &["collar_tie", "rafter"]);
-    add("F-JOIST-END", "Лага пола или межэтажного перекрытия — периметральная балка", floor_joists.saturating_mul(2),
-        "Две опорные зоны на каждую внутреннюю лагу; подвесы/опирание и крепёж не назначены.", &["floor_joist", "floor_rim"]);
-    add("F-BLOCK-END", "Распорка — соседняя лага", floor_blocking.saturating_mul(2),
-        "Два торцевых соединения на распорку; способ крепления не назначен.", &["blocking", "floor_joist"]);
-
-    let total: u32 = joints.iter()
-        .map(|joint| joint["количество_соединений"].as_u64().unwrap_or(0) as u32)
-        .sum();
-
+    let registry = assembly_node_registry_json(&parts);
+    let nodes = registry["узлы"].as_array().cloned().unwrap_or_default();
+    let mut grouped = BTreeMap::<String, (String, Vec<Value>)>::new();
+    for node in &nodes {
+        let code = node["код_типа"].as_str().unwrap_or("UNKNOWN").to_string();
+        let title = node["наименование"].as_str().unwrap_or("Неизвестный узел").to_string();
+        grouped.entry(code).or_insert_with(|| (title, Vec::new())).1.push(node.clone());
+    }
+    let summary: Vec<Value> = grouped.into_iter().map(|(code, (title, items))| json!({
+        "код_узла": code,
+        "соединение": title,
+        "количество_кандидатов": items.len(),
+        "узлы": items
+    })).collect();
     json!({
-        "назначение": "Предварительная геометрическая ведомость соединений для планирования монтажных узлов.",
-        "всего_соединений": total,
-        "узлы": joints,
+        "назначение": "Реестр предварительных кандидатов монтажных узлов, каждый узел связан с конкретными деталями и координатой.",
+        "всего_кандидатов": registry["всего_кандидатов"],
+        "по_типам": summary,
+        "реестр": registry,
         "крепёжная_спецификация_готова": false,
-        "предупреждение": "Количество соединений получено по составу геометрической модели. Тип, размер, количество и несущая способность крепежа не назначены. Не использовать для закупки крепежа или строительства без расчёта конструктора."
+        "предупреждение": registry["предупреждение"]
     })
 }
 
