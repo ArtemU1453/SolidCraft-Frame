@@ -1,7 +1,7 @@
 {
   "id": "solidcraft-frame",
   "name": "Каркасное строительство",
-  "version": "2.13.15",
+  "version": "2.13.16",
   "description": "Параметрическое проектирование каркасных домов, отдельные компоненты деталей, нативные спецификации BOM, чертежи и ведомости.",
   "capabilities": [
     "commands@0.2"
@@ -553,7 +553,7 @@
             "fastener_catalog_family": {
               "type": "string",
               "title": "Семейство для подробного просмотра",
-              "description": "Показывает размеры и геометрические параметры выбранного семейства. Список семейств соответствует библиотеке SolidCraft 0.52.0.",
+              "description": "Показывает размеры и геометрические параметры выбранного семейства. Список семейств соответствует библиотеке SolidCraft 0.63.0.",
               "enum": [
                 "socket_head_cap_screw",
                 "button_head_cap_screw",
@@ -561,7 +561,12 @@
                 "hex_bolt",
                 "hex_nut",
                 "washer",
+                "washer_narrow",
+                "spring_washer",
                 "set_screw",
+                "set_screw_cone",
+                "set_screw_dog",
+                "shoulder_screw",
                 "dowel_pin",
                 "bearing",
                 "hex_bolt_gost",
