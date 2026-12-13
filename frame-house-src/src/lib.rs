@@ -205,10 +205,14 @@ fn exact_interference_json(initial_body_names: &[String], parts: &[MaterialPart]
         if let Some(part) = by_body.get(a) {
             item["id_детали_а"] = json!(part.id); item["марка_детали_а"] = json!(part.mark);
             item["деталь_а"] = json!(part.name); item["роль_детали_а"] = json!(part.role);
+            item["сборка_id_детали_а"] = json!(part.assembly_id);
+            item["подсборка_id_детали_а"] = json!(part.subassembly_id);
         }
         if let Some(part) = by_body.get(b) {
             item["id_детали_б"] = json!(part.id); item["марка_детали_б"] = json!(part.mark);
             item["деталь_б"] = json!(part.name); item["роль_детали_б"] = json!(part.role);
+            item["сборка_id_детали_б"] = json!(part.assembly_id);
+            item["подсборка_id_детали_б"] = json!(part.subassembly_id);
         }
         item
     };
@@ -336,7 +340,9 @@ fn geometry_contact_register_json(parts: &[MaterialPart]) -> Value {
                 (amin[2].max(bmin[2]) + amax[2].min(bmax[2])) / 2.0
             ];
             intersections.push(json!({"id_детали_а":a.id,"марка_детали_а":a.mark,"деталь_а":a.name,"имя_тела_а":a.body_name,
+                "сборка_id_детали_а":a.assembly_id,"подсборка_id_детали_а":a.subassembly_id,
                 "id_детали_б":b.id,"марка_детали_б":b.mark,"деталь_б":b.name,"имя_тела_б":b.body_name,
+                "сборка_id_детали_б":b.assembly_id,"подсборка_id_детали_б":b.subassembly_id,
                 "код_узла":node_code,"тип_узла":node_type,
                 "роль_детали_а":a.role,"роль_детали_б":b.role,
                 "уверенность_классификации":confidence,"основание_классификации":classification_basis,
@@ -369,7 +375,9 @@ fn geometry_contact_register_json(parts: &[MaterialPart]) -> Value {
                 let (node_code, node_type, classification_basis, confidence) =
                     classify_geometric_contact(a, b, approximate);
                 contacts.push(json!({"id_детали_а":a.id,"марка_детали_а":a.mark,"деталь_а":a.name,"имя_тела_а":a.body_name,
-                    "id_детали_б":b.id,"марка_детали_б":b.mark,"деталь_б":b.name,"имя_тела_б":b.body_name,"код_узла":node_code,
+                    "сборка_id_детали_а":a.assembly_id,"подсборка_id_детали_а":a.subassembly_id,
+                    "id_детали_б":b.id,"марка_детали_б":b.mark,"деталь_б":b.name,"имя_тела_б":b.body_name,
+                    "сборка_id_детали_б":b.assembly_id,"подсборка_id_детали_б":b.subassembly_id,"код_узла":node_code,
                     "тип_узла":node_type,"роль_детали_а":a.role,"роль_детали_б":b.role,
                     "уверенность_классификации":confidence,"основание_классификации":classification_basis,
                     "тип_геометрической_зоны":"площадка_касания_AABB",
