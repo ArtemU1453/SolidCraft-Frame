@@ -120,7 +120,7 @@ fn export_material_schedule(schedule: &Value) -> String {
             if let Some(subassemblies) = assembly["подсборки"].as_array() {
                 for sub in subassemblies {
                     csv.push_str(&format!(
-                        "{};{};{};{};{}\\r\\n",
+                        "{};{};{};{};{}\r\n",
                         csv_escape(assembly_id), csv_escape(assembly_name),
                         csv_escape(sub["id"].as_str().unwrap_or("")),
                         csv_escape(sub["наименование"].as_str().unwrap_or("")),
