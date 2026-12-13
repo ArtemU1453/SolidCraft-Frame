@@ -2321,7 +2321,7 @@ fn build_node_type_detail_drawings(
                 dimensions.push(json!({"статус":"не получен ID вида; ассоциативные размеры не запрошены"}));
             }
 
-            let parts_list = if let (Some(component), Some(_view)) = (subassembly_component, view_id.as_deref()) {
+            let mut parts_list = if let (Some(component), Some(_view)) = (subassembly_component, view_id.as_deref()) {
                 match commands::run("drawing.table.add", &json!({
                     "sheet": sheet_name,
                     "kind": "parts_list",
@@ -2354,6 +2354,7 @@ fn build_node_type_detail_drawings(
             };
             let table_id = parts_list["id"].as_str().map(str::to_string);
             let mut balloons = Vec::new();
+            let mut sheet_balloon_count = 0usize;
             if let (Some(view_id), Some(table_id)) = (view_id.as_deref(), table_id.as_deref()) {
                 for (index, part) in participants.iter().enumerate() {
                     let Some(edge_point) = part_edge_point(part) else {
@@ -2398,6 +2399,7 @@ fn build_node_type_detail_drawings(
                             };
                             if balloon_id.is_some() {
                                 total_balloons += 1;
+                                sheet_balloon_count += 1;
                                 if inspection["status"].as_str() == Some("ok")
                                     && inspection["row_status"].as_str() == Some("ok") {
                                     verified_balloons += 1;
@@ -2423,6 +2425,47 @@ fn build_node_type_detail_drawings(
                 balloons.push(json!({
                     "статус":"выноски не создавались: отсутствует нативная ведомость или ID вида"
                 }));
+            }
+
+            // После создания выносок ограничиваем ведомость деталями, реально обозначенными
+            // на этом листе. Фильтр sheet считает только выноски текущего листа.
+            if sheet_balloon_count > 0 {
+                if let Some(table_id) = table_id.as_deref() {
+                    let filter_update = commands::run("drawing.table.edit", &json!({
+                        "table": table_id,
+                        "set": { "filter": { "only": "parts", "ballooned": "sheet" } }
+                    }).to_string());
+                    match filter_update {
+                        Ok(raw) => {
+                            let edit_reply = serde_json::from_str::<Value>(&raw)
+                                .unwrap_or_else(|_| json!({"ответ":raw}));
+                            let inspection = match commands::run("drawing.table.inspect", &json!({"table":table_id}).to_string()) {
+                                Ok(reply) => serde_json::from_str::<Value>(&reply)
+                                    .unwrap_or_else(|_| json!({"ответ":reply})),
+                                Err(error) => json!({"статус":"не удалось проверить ведомость узла","причина":error.to_string()})
+                            };
+                            parts_list = json!({
+                                "статус":"ведомость узла отфильтрована по позиционным выноскам листа",
+                                "таблица":edit_reply,
+                                "id":table_id,
+                                "фильтр":{"only":"parts","ballooned":"sheet"},
+                                "проверка":inspection
+                            });
+                        },
+                        Err(error) => {
+                            parts_list = json!({
+                                "статус":"не удалось включить фильтр ведомости узла; оставлена исходная ведомость подсборки",
+                                "id":table_id,
+                                "причина":error.to_string()
+                            });
+                        }
+                    }
+                }
+            } else {
+                parts_list = json!({
+                    "статус":"фильтр не включён: на листе не создано ни одной позиционной выноски; сохранена исходная ведомость подсборки",
+                    "исходная_ведомость":parts_list
+                });
             }
 
             let note_status = match commands::run("drawing.note.add", &json!({
