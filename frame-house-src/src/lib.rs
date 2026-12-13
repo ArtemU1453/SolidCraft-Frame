@@ -1167,6 +1167,15 @@ fn build_material_schedule_drawings() -> Vec<Value> {
                 }).to_string())?;
                 let parsed: Value = serde_json::from_str(&note)
                     .unwrap_or_else(|_| json!({"ответ": note}));
+                let placement_check = if let Some(note_id) = parsed["note"].as_str() {
+                    match commands::run("drawing.note.inspect", &json!({"note": note_id}).to_string()) {
+                        Ok(reply) => serde_json::from_str(&reply)
+                            .unwrap_or_else(|_| json!({"ответ": reply})),
+                        Err(error) => json!({"статус": "не удалось проверить размещение", "причина": error.to_string()})
+                    }
+                } else {
+                    json!({"статус": "SolidCraft не вернул ID заметки"})
+                };
                 Ok(json!({
                     "лист": sheet_name,
                     "сборка_id": assembly_id,
@@ -1174,7 +1183,8 @@ fn build_material_schedule_drawings() -> Vec<Value> {
                     "деталей_на_листе": chunk.len(),
                     "всего_деталей_подсборки": total,
                     "страница": page,
-                    "заметка": parsed
+                    "заметка": parsed,
+                    "проверка_размещения": placement_check
                 }))
             })();
             match result {
