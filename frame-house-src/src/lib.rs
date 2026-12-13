@@ -141,6 +141,7 @@ impl Guest for Plugin {
         }
         let mut roof_members = 0u32;
         let mut collar_ties = 0u32;
+        let mut gable_studs = 0u32;
         if roof_enabled {
             let result = build_gable_roof(width, depth, wall_height, roof_overhang, roof_rise,
                 rafter_spacing, rafter_width, rafter_height, collar_ties_enabled,
@@ -148,6 +149,8 @@ impl Guest for Plugin {
             roof_members = result.0;
             collar_ties = result.1;
             count += roof_members;
+            gable_studs = build_gable_end_studs(width, depth, wall_height, roof_rise,
+                stud_width, stud_depth, spacing, rafter_height, &mut count, &mut studs)?;
         }
 
         build_front_wall("Передняя стена", width, wall_height, stud_width, stud_depth, spacing, top_plates,
@@ -201,6 +204,7 @@ impl Guest for Plugin {
             "двускатная_крыша": roof_enabled,
             "элементов_крыши": roof_members,
             "затяжек": collar_ties,
+            "фронтонных_стоек": gable_studs,
             "создано_тел": count,
             "вертикальных_стоек_и_коротышей": studs,
             "элементов_обвязки_и_подоконников": plates,
@@ -220,6 +224,31 @@ impl Guest for Plugin {
 }
 
 
+
+
+fn build_gable_end_studs(
+    width: f64, depth: f64, wall_height: f64, rise: f64,
+    sw: f64, sd: f64, spacing: f64, rafter_height: f64,
+    count: &mut u32, studs: &mut u32
+) -> Result<u32, PluginError> {
+    let ridge_x = width / 2.0;
+    let mut created = 0u32;
+    for (side, y) in [("Передний фронтон", 0.0), ("Задний фронтон", depth - sd)] {
+        for (index, center) in stud_positions(width, sw, spacing).iter().enumerate() {
+            let roof_line = wall_height + rise * (1.0 - (center - ridge_x).abs() / ridge_x);
+            let top = roof_line - rafter_height / 2.0;
+            let height = top - wall_height;
+            if height >= sw {
+                make_box(&format!("{side} — стойка {}", index + 1), sw, sd, height,
+                    [center - sw / 2.0, y, wall_height])?;
+                *count += 1;
+                *studs += 1;
+                created += 1;
+            }
+        }
+    }
+    Ok(created)
+}
 
 fn build_gable_roof(
     width: f64, depth: f64, wall_height: f64, overhang: f64, rise: f64,
