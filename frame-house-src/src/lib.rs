@@ -64,7 +64,8 @@ fn geometry_contact_register_json(parts: &[MaterialPart]) -> Value {
                 let mut point=[0.0;3];
                 point[axis]=if ab {(amax[axis]+bmin[axis])/2.0}else{(bmax[axis]+amin[axis])/2.0};
                 point[other[0]]=(lo0+hi0)/2.0; point[other[1]]=(lo1+hi1)/2.0;
-                contacts.push(json!({"деталь_а":a.name,"деталь_б":b.name,"плоскость":["X","Y","Z"][axis],
+                let plane = ["X", "Y", "Z"][axis];
+                contacts.push(json!({"деталь_а":a.name,"деталь_б":b.name,"плоскость":plane,
                     "координаты_мм":point,"площадь_контакта_оболочек_мм2":(hi0-lo0)*(hi1-lo1),
                     "приближённая_геометрия":approximate}));
                 break;
