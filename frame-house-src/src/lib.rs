@@ -741,6 +741,20 @@ impl Guest for Plugin {
                     registry[dropped_key] = json!(total.saturating_sub(shown));
                 }
             }
+            let exact_registry = &mut material_metadata["точная_проверка_контактов"];
+            for (array_key, shown_key, total_key, dropped_key) in [
+                ("пересечения", "пересечений_показано", "пересечений_объёмов", "пересечений_не_поместилось"),
+                ("контакты_и_близкие_пары", "контактов_показано", "контактов_и_близких_пар", "контактов_не_поместилось"),
+                ("не_проверено", "непроверенных_показано", "пар_не_проверено", "непроверенных_записей_не_поместилось")
+            ] {
+                let total = exact_registry[total_key].as_u64().unwrap_or(0);
+                if let Some(items) = exact_registry[array_key].as_array_mut() {
+                    items.truncate(geometry_detail_limit);
+                    let shown = items.len() as u64;
+                    exact_registry[shown_key] = json!(shown);
+                    exact_registry[dropped_key] = json!(total.saturating_sub(shown));
+                }
+            }
             metadata_size_bytes = material_metadata.to_string().len();
         }
         let metadata_saved = if metadata_size_bytes <= METADATA_LIMIT_BYTES {
