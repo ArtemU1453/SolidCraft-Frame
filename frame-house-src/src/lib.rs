@@ -153,7 +153,7 @@ fn geometry_contact_register_json(parts: &[MaterialPart]) -> Value {
         let pair = if a <= b { (a.to_string(), b.to_string()) } else { (b.to_string(), a.to_string()) };
         exact_pair_set.insert(pair);
     }
-    const MAX_EXACT_PAIRS: usize = 5000;
+    const MAX_EXACT_PAIRS: usize = 1000;
     let exact_pairs_total = exact_pair_set.len();
     let exact_pairs: Vec<Value> = exact_pair_set.iter().take(MAX_EXACT_PAIRS).map(|(a,b)| json!([a,b])).collect();
     let exact_pairs_omitted = exact_pairs_total.saturating_sub(exact_pairs.len());
