@@ -561,10 +561,7 @@ fn material_schedule_json(stock_length: f64, saw_kerf: f64) -> Value {
     }
     let assembly_register: Vec<Value> = assembly_groups.into_iter().map(|(assembly_id, (assembly_name, subassemblies))| {
         let sub_rows: Vec<Value> = subassemblies.into_iter().map(|(sub_id, (sub_name, sub_parts))| {
-            let details: Vec<Value> = sub_parts.iter().map(|part| json!({
-                "id":part.id,"марка":part.mark,"наименование":part.name,"роль":part.role
-            })).collect();
-            json!({"id":sub_id,"наименование":sub_name,"количество_деталей":sub_parts.len(),"детали":details})
+            json!({"id":sub_id,"наименование":sub_name,"количество_деталей":sub_parts.len()})
         }).collect();
         let quantity: usize = sub_rows.iter().map(|row| row["количество_деталей"].as_u64().unwrap_or(0) as usize).sum();
         json!({"id":assembly_id,"наименование":assembly_name,"количество_деталей":quantity,"подсборки":sub_rows})
