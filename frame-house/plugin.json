@@ -1,7 +1,7 @@
 {
   "id": "solidcraft-frame",
   "name": "Каркасное строительство",
-  "version": "2.11.0",
+  "version": "2.12.0",
   "description": "Параметрическое проектирование каркасных домов, маркировка деталей, ведомости, чертежи и проверка геометрических узлов.",
   "capabilities": [
     "commands@0.2"
@@ -21,6 +21,7 @@
       "drawing.view.base",
       "drawing.dimension.from_model",
       "drawing.dimension.add",
+      "drawing.note.add",
       "parts.library",
       "inspect.measure",
       "inspect.interference"
