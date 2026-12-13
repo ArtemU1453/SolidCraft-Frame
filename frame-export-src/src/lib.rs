@@ -196,7 +196,7 @@ fn export_material_schedule(schedule: &Value) -> String {
         csv.push_str(&format!("Примечание каталога;{}\r\n", csv_escape(note)));
     }
 
-    csv.push_str("\r\nКОНТАКТЫ И ГЕОМЕТРИЧЕСКИЕ ЗОНЫ УЗЛОВ\r\nКод узла;Тип узла;Деталь А;Роль А;Деталь Б;Роль Б;Уверенность;Основание;Тип зоны;Плоскость;Центр X, мм;Центр Y, мм;Центр Z, мм;Размер X, мм;Размер Y, мм;Размер Z, мм;Нормаль X;Нормаль Y;Нормаль Z;Площадь зоны, мм²;Приближённая геометрия;Крепёжные точки рассчитаны\r\n");
+    csv.push_str("\r\nКОНТАКТЫ И ГЕОМЕТРИЧЕСКИЕ ЗОНЫ УЗЛОВ\r\nКод узла;Тип узла;Деталь А;Роль А;Деталь Б;Роль Б;Уверенность;Основание;Результат Boolean;Тип зоны;Плоскость;Центр X, мм;Центр Y, мм;Центр Z, мм;Размер X, мм;Размер Y, мм;Размер Z, мм;Нормаль X;Нормаль Y;Нормаль Z;Площадь зоны, мм²;Приближённая геометрия;Крепёжные точки рассчитаны\r\n");
     let geometry = &schedule["геометрический_реестр_контактов"]["реестр"];
     if let Some(contacts) = geometry["контакты"].as_array() {
         for contact in contacts {
@@ -213,6 +213,7 @@ fn export_material_schedule(schedule: &Value) -> String {
                 csv_escape(contact["роль_детали_б"].as_str().unwrap_or("unclassified")),
                 csv_escape(contact["уверенность_классификации"].as_str().unwrap_or("нет")),
                 csv_escape(contact["основание_классификации"].as_str().unwrap_or("")),
+                csv_escape(contact["результат_boolean"].as_str().unwrap_or("результат_не_определён")),
                 csv_escape(contact["тип_геометрической_зоны"].as_str().unwrap_or("")),
                 csv_escape(contact["плоскость"].as_str().unwrap_or("")),
                 field("центр_зоны_мм", 0), field("центр_зоны_мм", 1), field("центр_зоны_мм", 2),
@@ -231,7 +232,7 @@ fn export_material_schedule(schedule: &Value) -> String {
     csv.push_str(&format!("ИТОГО контактов по граням;{};Показано;{};Не помещено;{}\r\n",
         total_contacts, shown_contacts, omitted_contacts));
 
-    csv.push_str("\r\nПЕРЕСЕЧЕНИЯ ОБОЛОЧЕК И ЗОНЫ ПЕРЕКРЫТИЯ\r\nКод узла;Тип узла;Деталь А;Роль А;Деталь Б;Роль Б;Уверенность;Основание;Тип зоны;Центр X, мм;Центр Y, мм;Центр Z, мм;Размер X, мм;Размер Y, мм;Размер Z, мм;Объём зоны, мм³;Приближённая геометрия;Крепёжные точки рассчитаны\r\n");
+    csv.push_str("\r\nПЕРЕСЕЧЕНИЯ ОБОЛОЧЕК И ЗОНЫ ПЕРЕКРЫТИЯ\r\nКод узла;Тип узла;Деталь А;Роль А;Деталь Б;Роль Б;Уверенность;Основание;Результат Boolean;Тип зоны;Центр X, мм;Центр Y, мм;Центр Z, мм;Размер X, мм;Размер Y, мм;Размер Z, мм;Объём зоны, мм³;Приближённая геометрия;Крепёжные точки рассчитаны\r\n");
     if let Some(intersections) = geometry["пересечения"].as_array() {
         for item in intersections {
             let field = |key: &str, index: usize| item[key].as_array()
@@ -247,6 +248,7 @@ fn export_material_schedule(schedule: &Value) -> String {
                 csv_escape(item["роль_детали_б"].as_str().unwrap_or("unclassified")),
                 csv_escape(item["уверенность_классификации"].as_str().unwrap_or("нет")),
                 csv_escape(item["основание_классификации"].as_str().unwrap_or("")),
+                csv_escape(item["результат_boolean"].as_str().unwrap_or("результат_не_определён")),
                 csv_escape(item["тип_геометрической_зоны"].as_str().unwrap_or("")),
                 field("центр_зоны_мм", 0), field("центр_зоны_мм", 1), field("центр_зоны_мм", 2),
                 field("размер_зоны_мм", 0), field("размер_зоны_мм", 1), field("размер_зоны_мм", 2),
