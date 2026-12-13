@@ -8,7 +8,13 @@ use std::cell::RefCell;
 use std::collections::BTreeMap;
 
 #[derive(Clone)]
-struct MaterialPart { name: String, length: f64, width: f64, height: f64 }
+struct MaterialPart {
+    name: String,
+    length: f64,
+    width: f64,
+    height: f64,
+    corner: Option<[f64; 3]>,
+}
 
 thread_local! {
     static MATERIAL_PARTS: RefCell<Vec<MaterialPart>> = const { RefCell::new(Vec::new()) };
@@ -16,8 +22,76 @@ thread_local! {
 fn reset_material_parts() { MATERIAL_PARTS.with(|parts| parts.borrow_mut().clear()); }
 fn record_material_part(name: &str, length: f64, width: f64, height: f64) {
     MATERIAL_PARTS.with(|parts| parts.borrow_mut().push(MaterialPart {
-        name: name.to_string(), length, width, height
+        name: name.to_string(), length, width, height, corner: None
     }));
+}
+fn record_material_box(name: &str, length: f64, width: f64, height: f64, corner: [f64; 3]) {
+    MATERIAL_PARTS.with(|parts| parts.borrow_mut().push(MaterialPart {
+        name: name.to_string(), length, width, height, corner: Some(corner)
+    }));
+}
+
+fn geometry_contact_register_json(parts: &[MaterialPart]) -> Value {
+    const TOLERANCE_MM: f64 = 0.1;
+    const MAX_DETAILS: usize = 180;
+    let boxes: Vec<(&MaterialPart, [f64; 3], [f64; 3])> = parts.iter()
+        .filter_map(|part| part.corner.map(|min| {
+            (part, min, [min[0] + part.length, min[1] + part.width, min[2] + part.height])
+        }))
+        .collect();
+    let mut contacts = Vec::new();
+
+    for i in 0..boxes.len() {
+        for j in (i + 1)..boxes.len() {
+            let (a, amin, amax) = boxes[i];
+            let (b, bmin, bmax) = boxes[j];
+            let mut found = None;
+            for axis in 0..3 {
+                let (gap, plane) = if (amax[axis] - bmin[axis]).abs() <= TOLERANCE_MM {
+                    (amax[axis] - bmin[axis], amax[axis])
+                } else if (bmax[axis] - amin[axis]).abs() <= TOLERANCE_MM {
+                    (bmax[axis] - amin[axis], bmax[axis])
+                } else {
+                    continue;
+                };
+                let _ = gap;
+                let other: Vec<usize> = (0..3).filter(|v| *v != axis).collect();
+                let lo0 = amin[other[0]].max(bmin[other[0]]);
+                let hi0 = amax[other[0]].min(bmax[other[0]]);
+                let lo1 = amin[other[1]].max(bmin[other[1]]);
+                let hi1 = amax[other[1]].min(bmax[other[1]]);
+                if hi0 - lo0 > TOLERANCE_MM && hi1 - lo1 > TOLERANCE_MM {
+                    let mut point = [0.0; 3];
+                    point[axis] = plane;
+                    point[other[0]] = (lo0 + hi0) / 2.0;
+                    point[other[1]] = (lo1 + hi1) / 2.0;
+                    found = Some(json!({
+                        "деталь_а": a.name,
+                        "деталь_б": b.name,
+                        "плоскость": ["X","Y","Z"][axis],
+                        "координаты_мм": point,
+                        "площадь_контакта_мм2": (hi0 - lo0) * (hi1 - lo1)
+                    }));
+                    break;
+                }
+            }
+            if let Some(contact) = found {
+                contacts.push(contact);
+            }
+        }
+    }
+
+    let total = contacts.len();
+    let shown: Vec<Value> = contacts.into_iter().take(MAX_DETAILS).collect();
+    json!({
+        "метод": "Поиск касания ограничивающих параллелепипедов отдельных тел solid.box",
+        "допуск_мм": TOLERANCE_MM,
+        "всего_геометрических_контактов": total,
+        "записей_показано": shown.len(),
+        "записей_не_поместилось": total.saturating_sub(shown.len()),
+        "контакты": shown,
+        "предупреждение": "Это геометрические кандидаты на соединения, а не подтверждённые конструктивные узлы. Не определяют крепёж, его количество, несущую способность или пригодность контакта."
+    })
 }
 fn connection_register_json(parts: &[MaterialPart]) -> Value {
     let categories = [
@@ -497,6 +571,9 @@ impl Guest for Plugin {
             "ориентировочный_объём_м3": material_schedule["ориентировочный_объём_м3"].clone(),
             "реестр_крепёжных_узлов": material_schedule["реестр_крепёжных_узлов"].clone(),
             "ведомость_монтажных_узлов": joint_schedule.clone(),
+            "геометрический_реестр_контактов": {
+                "реестр": geometry_contact_register_json(&MATERIAL_PARTS.with(|items| items.borrow().clone()))
+            },
             "каталог_стандартного_крепежа": {
                 "выбранное_семейство": fastener_family,
                 "результат_запроса": fastener_catalog.clone()
@@ -1459,7 +1536,7 @@ fn make_box(name: &str, length: f64, width: f64, height: f64, corner: [f64; 3]) 
         "body_name": name
     });
     commands::run("solid.box", &args.to_string())?;
-    record_material_part(name, length, width, height);
+    record_material_box(name, length, width, height, corner);
     Ok(())
 }
 
