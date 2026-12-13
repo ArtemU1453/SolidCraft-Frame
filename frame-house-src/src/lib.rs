@@ -12,37 +12,18 @@ struct MaterialPart {
     name: String, role: &'static str, length: f64, width: f64, height: f64,
     corner: Option<[f64; 3]>, axis: Option<[[f64; 3]; 2]>,
 }
-fn infer_material_role(name: &str) -> &'static str {
-    if name.contains("коренная стойка") { "king_stud" }
-    else if name.contains("опорная стойка") { "jack_stud" }
-    else if name.contains("подоконная доска") { "sill" }
-    else if name.contains("перемычка") { "header" }
-    else if name.contains("короткие стойки") { "cripple_stud" }
-    else if name.contains("Укосина стены") { "brace" }
-    else if name.contains("Стропило") { "rafter" }
-    else if name.contains("Коньковая доска") { "ridge" }
-    else if name.contains("Затяжка") { "collar_tie" }
-    else if name.contains("распорка") { "blocking" }
-    else if name.contains("обвязочная балка") { "floor_rim" }
-    else if name.contains("нижняя обвязка") { "bottom_plate" }
-    else if name.contains("верхняя обвязка") { "top_plate" }
-    else if name.contains("фронтон") && name.contains("стойка") { "gable_stud" }
-    else if name.contains("— стойка ") { "wall_stud" }
-    else if name.contains("балка") { "floor_joist" }
-    else { "unclassified" }
-}
 thread_local! {
     static MATERIAL_PARTS: RefCell<Vec<MaterialPart>> = const { RefCell::new(Vec::new()) };
 }
 fn reset_material_parts() { MATERIAL_PARTS.with(|parts| parts.borrow_mut().clear()); }
-fn record_material_box(name: &str, length: f64, width: f64, height: f64, corner: [f64; 3]) {
+fn record_material_box(name: &str, role: &'static str, length: f64, width: f64, height: f64, corner: [f64; 3]) {
     MATERIAL_PARTS.with(|parts| parts.borrow_mut().push(MaterialPart {
-        name: name.to_string(), role: infer_material_role(name), length, width, height, corner: Some(corner), axis: None
+        name: name.to_string(), role, length, width, height, corner: Some(corner), axis: None
     }));
 }
-fn record_material_member(name: &str, length: f64, width: f64, height: f64, start: [f64; 3], end: [f64; 3]) {
+fn record_material_member(name: &str, role: &'static str, length: f64, width: f64, height: f64, start: [f64; 3], end: [f64; 3]) {
     MATERIAL_PARTS.with(|parts| parts.borrow_mut().push(MaterialPart {
-        name: name.to_string(), role: infer_material_role(name), length, width, height, corner: None, axis: Some([start, end])
+        name: name.to_string(), role, length, width, height, corner: None, axis: Some([start, end])
     }));
 }
 fn classify_by_names(a: &str, b: &str) -> (&'static str, &'static str, &'static str) {
@@ -1243,7 +1224,7 @@ fn build_wall_bracing(
             "profile": {"kind":"bar","width":brace_width,"height":brace_height}
         }).to_string())?;
         for (index, (length, start, end)) in brace_members.iter().enumerate() {
-            record_material_member(&format!("Укосина стены {}", index + 1), *length, brace_width, brace_height, *start, *end);
+            record_material_member(&format!("Укосина стены {}", index + 1), "brace", *length, brace_width, brace_height, *start, *end);
         }
     } else {
         commands::run("sketch.finish", "{}")?;
@@ -1264,7 +1245,7 @@ fn build_gable_end_studs(
             let top = roof_line - rafter_height / 2.0;
             let height = top - wall_height;
             if height >= sw {
-                make_box(&format!("{side} — стойка {}", index + 1), sw, sd, height,
+                make_box_role(&format!("{side} — стойка {}", index + 1), "gable_stud", sw, sd, height,
                     [center - sw / 2.0, y, wall_height])?;
                 *count += 1;
                 *studs += 1;
@@ -1309,9 +1290,9 @@ fn build_gable_roof(
     let rafter_length = ((ridge_x + overhang).powi(2) + rise.powi(2)).sqrt();
     for (index, position) in positions.iter().enumerate() {
         let y = position - overhang;
-        record_material_member(&format!("Стропило левого ската {}", index + 1), rafter_length, rafter_width, rafter_height,
+        record_material_member(&format!("Стропило левого ската {}", index + 1), "rafter", rafter_length, rafter_width, rafter_height,
             [-overhang, y, wall_height + half_section], [ridge_x, y, ridge_z + half_section]);
-        record_material_member(&format!("Стропило правого ската {}", index + 1), rafter_length, rafter_width, rafter_height,
+        record_material_member(&format!("Стропило правого ската {}", index + 1), "rafter", rafter_length, rafter_width, rafter_height,
             [ridge_x, y, ridge_z + half_section], [width + overhang, y, wall_height + half_section]);
     }
 
@@ -1329,7 +1310,7 @@ fn build_gable_roof(
         "body_name": "Коньковая доска",
         "profile": {"kind":"bar","width":rafter_width,"height":rafter_height}
     }).to_string())?;
-    record_material_member("Коньковая доска", depth + 2.0 * overhang, rafter_width, rafter_height,
+    record_material_member("Коньковая доска", "ridge", depth + 2.0 * overhang, rafter_width, rafter_height,
         [ridge_x, -overhang, ridge_z + half_section], [ridge_x, depth + overhang, ridge_z + half_section]);
 
     let mut tie_count = 0u32;
@@ -1358,7 +1339,7 @@ fn build_gable_roof(
         let tie_length = width * (1.0 - 0.65);
         for (index, position) in positions.iter().enumerate() {
             let y = position - overhang;
-            record_material_member(&format!("Затяжка {}", index + 1), tie_length, tie_width, tie_height,
+            record_material_member(&format!("Затяжка {}", index + 1), "collar_tie", tie_length, tie_width, tie_height,
                 [left_x, y, tie_z], [right_x, y, tie_z]);
         }
     }
@@ -1372,11 +1353,11 @@ fn build_floor_frame(
     count: &mut u32, plates: &mut u32
 ) -> Result<(), PluginError> {
     // Периметр платформы: передняя/задняя балки и две боковые балки.
-    make_box(&format!("{label} — передняя обвязочная балка"), width, sd, sd, [0.0, 0.0, z])?;
-    make_box(&format!("{label} — задняя обвязочная балка"), width, sd, sd, [0.0, depth - sd, z])?;
-    make_box(&format!("{label} — левая боковая обвязочная балка"), sd, depth - 2.0 * sd, sd,
+    make_box_role(&format!("{label} — передняя обвязочная балка"), "floor_rim", width, sd, sd, [0.0, 0.0, z])?;
+    make_box_role(&format!("{label} — задняя обвязочная балка"), "floor_rim", width, sd, sd, [0.0, depth - sd, z])?;
+    make_box_role(&format!("{label} — левая боковая обвязочная балка"), "floor_rim", sd, depth - 2.0 * sd, sd,
         [0.0, sd, z])?;
-    make_box(&format!("{label} — правая боковая обвязочная балка"), sd, depth - 2.0 * sd, sd,
+    make_box_role(&format!("{label} — правая боковая обвязочная балка"), "floor_rim", sd, depth - 2.0 * sd, sd,
         [width - sd, sd, z])?;
     *count += 4;
     *plates += 4;
@@ -1386,7 +1367,7 @@ fn build_floor_frame(
     let clear_depth = depth - 2.0 * sd;
     let positions = stud_positions(clear_width, sw, spacing);
     for (index, center) in positions.iter().enumerate() {
-        make_box(&format!("{label} — балка {}", index + 1),
+        make_box_role(&format!("{label} — балка {}"), "floor_joist", index + 1),
             sw, clear_depth, sd, [sd + center - sw / 2.0, sd, z])?;
         *count += 1;
         *plates += 1;
@@ -1396,7 +1377,7 @@ fn build_floor_frame(
     for (index, pair) in positions.windows(2).enumerate() {
         let gap = pair[1] - pair[0] - sw;
         if gap > 0.0 {
-            make_box(&format!("{label} — распорка {}", index + 1),
+            make_box_role(&format!("{label} — распорка {}"), "blocking", index + 1),
                 gap, sw, sd,
                 [sd + pair[0] + sw / 2.0, sd + clear_depth / 2.0 - sw / 2.0, z])?;
             *count += 1;
@@ -1414,18 +1395,18 @@ fn build_front_wall(
 ) -> Result<(), PluginError> {
     let stud_height = height - (top_count as f64 + 1.0) * sw;
     if let Some(d) = door {
-        make_box(&format!("{wall_label} — нижняя обвязка слева от двери"), d.left, sd, sw, origin)?;
-        make_box(&format!("{wall_label} — нижняя обвязка справа от двери"), length - d.right(), sd, sw,
+        make_box_role(&format!("{wall_label} — нижняя обвязка слева от двери"), "bottom_plate", d.left, sd, sw, origin)?;
+        make_box_role(&format!("{wall_label} — нижняя обвязка справа от двери"), "bottom_plate", length - d.right(), sd, sw,
             [d.right(), origin[1], origin[2]])?;
         *count += 2; *plates += 2;
     } else {
-        make_box(&format!("{wall_label} — нижняя обвязка"), length, sd, sw, origin)?;
+        make_box_role(&format!("{wall_label} — нижняя обвязка"), "bottom_plate", length, sd, sw, origin)?;
         *count += 1; *plates += 1;
     }
 
     for layer in 0..top_count {
         let z = sw + stud_height + layer as f64 * sw;
-        make_box(&format!("{wall_label} — верхняя обвязка {}", layer + 1), length, sd, sw,
+        make_box_role(&format!("{wall_label} — верхняя обвязка {}"), "top_plate", layer + 1), length, sd, sw,
             [origin[0], origin[1], z])?;
         *count += 1; *plates += 1;
     }
@@ -1444,7 +1425,7 @@ fn build_front_wall(
         let inside_opening = [door, window].iter().flatten()
             .any(|o| left < o.right() + sw && right > o.left - sw);
         if !inside_opening {
-            make_box(&format!("{wall_label} — стойка {}", i + 1), sw, sd, stud_height,
+            make_box_role(&format!("{wall_label} — стойка {}"), "wall_stud", i + 1), sw, sd, stud_height,
                 [origin[0] + left, origin[1], origin[2] + sw])?;
             *count += 1; *studs += 1;
         }
@@ -1471,26 +1452,26 @@ fn add_opening_frame(
     let right_jack = o.right() - sw;
     let right_king = o.right();
 
-    make_box(&format!("{label} — левая коренная стойка"), sw, sd, stud_height,
+    make_box_role(&format!("{label} — левая коренная стойка"), "king_stud", sw, sd, stud_height,
         [origin[0] + left_king, origin[1], origin[2] + sw])?;
-    make_box(&format!("{label} — правая коренная стойка"), sw, sd, stud_height,
+    make_box_role(&format!("{label} — правая коренная стойка"), "king_stud", sw, sd, stud_height,
         [origin[0] + right_king, origin[1], origin[2] + sw])?;
     *count += 2; *studs += 2;
 
     let header_z = origin[2] + o.top();
     let jack_height = o.top() - sw;
-    make_box(&format!("{label} — левая опорная стойка"), sw, sd, jack_height,
+    make_box_role(&format!("{label} — левая опорная стойка"), "jack_stud", sw, sd, jack_height,
         [origin[0] + left_jack, origin[1], origin[2] + sw])?;
-    make_box(&format!("{label} — правая опорная стойка"), sw, sd, jack_height,
+    make_box_role(&format!("{label} — правая опорная стойка"), "jack_stud", sw, sd, jack_height,
         [origin[0] + right_jack, origin[1], origin[2] + sw])?;
     *count += 2; *studs += 2;
 
-    make_box(&format!("{label} — перемычка"), o.width + 2.0 * sw, sd, sw,
+    make_box_role(&format!("{label} — перемычка"), "header", o.width + 2.0 * sw, sd, sw,
         [origin[0] + left_king, origin[1], header_z])?;
     *count += 1; *headers += 1;
 
     if !o.is_door {
-        make_box(&format!("{label} — подоконная доска"), o.width, sd, sw,
+        make_box_role(&format!("{label} — подоконная доска"), "sill", o.width, sd, sw,
             [origin[0] + o.left, origin[1], origin[2] + o.bottom])?;
         *count += 1; *plates += 1;
         add_cripples(&format!("{label} — короткие стойки под подоконником"), o.left, o.right(),
@@ -1515,7 +1496,7 @@ fn add_cripples(
     let mut x = left + spacing;
     let mut index = 1u32;
     while x < right - sw / 2.0 {
-        make_box(&format!("{label} {}", index), sw, sd, height,
+        make_box_role(&format!("{label} {}"), "cripple_stud", index), sw, sd, height,
             [x - sw / 2.0, y, z_start])?;
         *count += 1; *studs += 1;
         index += 1;
@@ -1549,17 +1530,17 @@ fn build_side_wall_openings(
 ) -> Result<(), PluginError> {
     let stud_height = height - (top_count as f64 + 1.0) * sw;
     if let Some(d) = door {
-        make_box(&format!("{label} — нижняя обвязка слева от двери"), sd, d.left, sw, origin)?;
-        make_box(&format!("{label} — нижняя обвязка справа от двери"), sd, length - d.right(), sw,
+        make_box_role(&format!("{label} — нижняя обвязка слева от двери"), "bottom_plate", sd, d.left, sw, origin)?;
+        make_box_role(&format!("{label} — нижняя обвязка справа от двери"), "bottom_plate", sd, length - d.right(), sw,
             [origin[0], origin[1] + d.right(), origin[2]])?;
         *count += 2; *plates += 2;
     } else {
-        make_box(&format!("{label} — нижняя обвязка"), sd, length, sw, origin)?;
+        make_box_role(&format!("{label} — нижняя обвязка"), "bottom_plate", sd, length, sw, origin)?;
         *count += 1; *plates += 1;
     }
     for layer in 0..top_count {
         let z = sw + stud_height + layer as f64 * sw;
-        make_box(&format!("{label} — верхняя обвязка {}", layer + 1), sd, length, sw,
+        make_box_role(&format!("{label} — верхняя обвязка {}"), "top_plate", layer + 1), sd, length, sw,
             [origin[0], origin[1], origin[2] + z])?;
         *count += 1; *plates += 1;
     }
@@ -1573,7 +1554,7 @@ fn build_side_wall_openings(
         let blocked = [door, window].iter().flatten()
             .any(|o| left < o.right() + sw && right > o.left - sw);
         if !blocked {
-            make_box(&format!("{label} — стойка {}", i + 1), sd, sw, stud_height,
+            make_box_role(&format!("{label} — стойка {}"), "wall_stud", i + 1), sd, sw, stud_height,
                 [origin[0], origin[1] + left, origin[2] + sw])?;
             *count += 1; *studs += 1;
         }
@@ -1585,22 +1566,22 @@ fn build_side_wall_openings(
             let right_king = o.right();
             let left_jack = o.left;
             let right_jack = o.right() - sw;
-            for (name, y) in [("левая коренная стойка", left_king), ("правая коренная стойка", right_king)] {
-                make_box(&format!("{tag} — {name}"), sd, sw, stud_height,
+            for (name, role, y) in [("левая коренная стойка", "king_stud", left_king), ("правая коренная стойка", "king_stud", right_king)] {
+                make_box_role(&format!("{tag} — {name}"), role, sd, sw, stud_height,
                     [origin[0], origin[1] + y, origin[2] + sw])?;
                 *count += 1; *studs += 1;
             }
             let jack_height = o.top() - sw;
-            for (name, y) in [("левая опорная стойка", left_jack), ("правая опорная стойка", right_jack)] {
-                make_box(&format!("{tag} — {name}"), sd, sw, jack_height,
+            for (name, role, y) in [("левая опорная стойка", "jack_stud", left_jack), ("правая опорная стойка", "jack_stud", right_jack)] {
+                make_box_role(&format!("{tag} — {name}"), role, sd, sw, jack_height,
                     [origin[0], origin[1] + y, origin[2] + sw])?;
                 *count += 1; *studs += 1;
             }
-            make_box(&format!("{tag} — перемычка"), sd, o.width + 2.0 * sw, sw,
+            make_box_role(&format!("{tag} — перемычка"), "header", sd, o.width + 2.0 * sw, sw,
                 [origin[0], origin[1] + left_king, origin[2] + o.top()])?;
             *count += 1; *headers += 1;
             if !o.is_door {
-                make_box(&format!("{tag} — подоконная доска"), sd, o.width, sw,
+                make_box_role(&format!("{tag} — подоконная доска"), "sill", sd, o.width, sw,
                     [origin[0], origin[1] + o.left, origin[2] + o.bottom])?;
                 *count += 1; *plates += 1;
                 add_side_cripples(&format!("{tag} — короткие стойки под подоконником"),
@@ -1623,7 +1604,7 @@ fn add_side_cripples(
     let mut y = left + spacing;
     let mut index = 1u32;
     while y < right - sw / 2.0 {
-        make_box(&format!("{label} {index}"), sd, sw, h,
+        make_box_role(&format!("{label} {index}"), "cripple_stud", sd, sw, h,
             [origin[0], origin[1] + y - sw / 2.0, origin[2] + z_start])?;
         *count += 1; *studs += 1;
         index += 1;
@@ -1647,7 +1628,7 @@ fn stud_positions(length: f64, stud_width: f64, spacing: f64) -> Vec<f64> {
     result
 }
 
-fn make_box(name: &str, length: f64, width: f64, height: f64, corner: [f64; 3]) -> Result<(), PluginError> {
+fn make_box_role(name: &str, role: &'static str, length: f64, width: f64, height: f64, corner: [f64; 3]) -> Result<(), PluginError> {
     if length <= 0.0 || width <= 0.0 || height <= 0.0 {
         return Err(invalid("geometry", format!("Невозможно создать деталь «{name}»: один из размеров равен нулю или отрицателен.")));
     }
@@ -1659,7 +1640,7 @@ fn make_box(name: &str, length: f64, width: f64, height: f64, corner: [f64; 3]) 
         "body_name": name
     });
     commands::run("solid.box", &args.to_string())?;
-    record_material_box(name, length, width, height, corner);
+    record_material_box(name, role, length, width, height, corner);
     Ok(())
 }
 
