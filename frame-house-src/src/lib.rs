@@ -1042,7 +1042,7 @@ impl Guest for Plugin {
             } else {
                 Vec::new()
             };
-            let schedules = build_material_schedule_drawings(&material_schedule, native_bom_ready);
+            let schedules = build_material_schedule_drawings(&material_schedule, &component_assembly);
             (Some(general), walls, details, schedules)
         } else {
             (None, Vec::new(), Vec::new(), Vec::new())
@@ -1427,7 +1427,8 @@ fn native_schedule_columns() -> Value {
         }
     ])
 }
-fn build_material_schedule_drawings(schedule: &Value, native_bom_ready: bool) -> Vec<Value> {
+fn build_material_schedule_drawings(schedule: &Value, component_assembly: &Value) -> Vec<Value> {
+    let native_bom_ready = component_assembly["готово"].as_bool().unwrap_or(false);
     let parts = MATERIAL_PARTS.with(|items| items.borrow().clone());
     let mut groups: BTreeMap<(String, String), (String, String, Vec<MaterialPart>)> = BTreeMap::new();
     for part in parts {
@@ -1480,13 +1481,18 @@ fn build_material_schedule_drawings(schedule: &Value, native_bom_ready: bool) ->
                     "size": {"standard": "a3"},
                     "orientation": "landscape"
                 }).to_string())?;
-                if native_bom_ready {
+                let subassembly_component = component_assembly["подсборки"].as_array()
+                    .and_then(|items| items.iter().find(|item|
+                        item["сборка_id"].as_str() == Some(assembly_id.as_str())
+                        && item["подсборка_id"].as_str() == Some(subassembly_id.as_str())))
+                    .and_then(|item| item["component"].as_u64());
+                if native_bom_ready && subassembly_component.is_some() {
                     let page_key = format!("{assembly_id}-{subassembly_id}-{:02}", page);
                     let raw = commands::run("drawing.table.add", &json!({
                         "sheet": sheet_name,
                         "kind": "parts_list",
                         "set": {
-                            "list": {"levels": "flat", "group_by": "definition"},
+                            "list": {"component": subassembly_component, "levels": "flat", "group_by": "definition"},
                             "columns": native_schedule_columns(),
                             "filter": {"text": [{"column": "schedule_page", "contains": page_key}]},
                             "row_height_mm": 7.0,
