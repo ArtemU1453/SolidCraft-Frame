@@ -306,6 +306,35 @@ fn wall_axis_graph_json(walls: &[WallAxisDefinition]) -> Value {
 
 // Для текущего генератора задаётся прямоугольный периметр четырьмя сегментами.
 // Универсальный построитель графа отделён от этой конкретной схемы.
+fn wall_joint_work_register(graph: &Value) -> Value {
+    let nodes = graph["узлы_сопряжения"].as_array().cloned().unwrap_or_default();
+    let items: Vec<Value> = nodes.iter().map(|node| {
+        let relation = node["тип_связи"].as_str().unwrap_or("неизвестный_узел");
+        let priority = match relation {
+            "т_примыкание" => "высокий",
+            "пересечение_осей" => "высокий",
+            "угол_90" => "высокий",
+            _ => "обычный"
+        };
+        json!({
+            "узел_id": node["узел_id"],
+            "тип_связи": node["тип_связи"],
+            "стены": node["стены"],
+            "координата_привязки_мм": node["координата_привязки_мм"],
+            "приоритет_проработки": priority,
+            "конструктивный_статус": "требует_физического_усиления_и_проверки",
+            "проверка_крепежа": "не_выполнена",
+            "монтажный_чертёж": "не_сформирован"
+        })
+    }).collect();
+    json!({
+        "версия_реестра": 1,
+        "количество_узлов": items.len(),
+        "узлы": items,
+        "ограничение": "Реестр фиксирует задания на конструктивную проработку. Он не создаёт усиления, не назначает крепёж и не подтверждает несущую способность."
+    })
+}
+
 fn perimeter_wall_graph_json(width: f64, depth: f64, wall_height: f64, internal_walls: &[WallAxisDefinition]) -> Value {
     let walls = vec![
         WallAxisDefinition { id: "W1".to_string(), name: "Передняя стена".to_string(), wall_type: "наружная".to_string(),
@@ -1356,12 +1385,14 @@ impl Guest for Plugin {
         let material_schedule = material_schedule_json(stock_length, saw_kerf);
         let joint_schedule = assembly_joint_schedule_json();
         let wall_graph = perimeter_wall_graph_json(width, depth, wall_height, &internal_walls);
+        let wall_joint_register = wall_joint_work_register(&wall_graph);
         let inspect_catalog = p["inspect_fastener_catalog"].as_bool().unwrap_or(true);
         let fastener_family = p["fastener_catalog_family"].as_str().unwrap_or("socket_head_cap_screw");
         let fastener_catalog = inspect_fastener_catalog(inspect_catalog, fastener_family);
         let mut material_metadata = json!({
-            "schema": 15,
+            "schema": 16,
             "граф_стен": wall_graph.clone(),
+            "реестр_конструктивной_проработки_узлов": wall_joint_register.clone(),
             "реестр_деталей": material_schedule["поштучная_ведомость"].clone(),
             "реестр_сборок": material_schedule["реестр_сборок"].clone(),
             "поштучная_ведомость": material_schedule["поштучная_ведомость"].clone(),
@@ -1482,6 +1513,7 @@ impl Guest for Plugin {
             "реестр_крепёжных_узлов": material_schedule["реестр_крепёжных_узлов"].clone(),
             "ведомость_монтажных_узлов": joint_schedule,
             "граф_стен": wall_graph,
+            "реестр_конструктивной_проработки_узлов": wall_joint_register,
             "точная_проверка_пересечений": exact_interference,
             "каталог_стандартного_крепежа": fastener_catalog,
             "точная_ведомость_сохранена_в_документе": metadata_saved,
