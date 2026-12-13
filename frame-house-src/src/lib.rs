@@ -1196,6 +1196,7 @@ impl Guest for Plugin {
         let stud_width = number(&p, "stud_width", 50.0)?;
         let stud_depth = number(&p, "stud_depth", 150.0)?;
         let door_header_height = number(&p, "door_header_height", stud_width)?;
+        let door_header_layers = integer(&p, "door_header_layers", 1)?;
         let spacing = number(&p, "stud_spacing", 600.0)?;
         let top_plates = integer(&p, "top_plates", 2)?;
         let corner_posts = p["include_corner_posts"].as_bool().unwrap_or(true);
@@ -1231,6 +1232,7 @@ impl Guest for Plugin {
             || !(30.0..=100.0).contains(&stud_width)
             || !(80.0..=250.0).contains(&stud_depth)
             || !(50.0..=600.0).contains(&door_header_height)
+            || !(1..=4).contains(&door_header_layers)
             || !(300.0..=1000.0).contains(&spacing)
             || !(1..=3).contains(&top_plates)
             || !(300.0..=1000.0).contains(&floor_spacing)
@@ -1393,11 +1395,11 @@ impl Guest for Plugin {
         }
 
         build_front_wall("Передняя стена", width, wall_height, stud_width, stud_depth, spacing, top_plates,
-            corner_posts, [0.0, 0.0, 0.0], door, window, door_header_height,
+            corner_posts, [0.0, 0.0, 0.0], door, window, door_header_height, door_header_layers,
             &mut count, &mut studs, &mut plates, &mut headers)?;
 
         build_front_wall("Задняя стена", width, wall_height, stud_width, stud_depth, spacing, top_plates,
-            corner_posts, [0.0, depth - stud_depth, 0.0], rear_door, rear_window, door_header_height,
+            corner_posts, [0.0, depth - stud_depth, 0.0], rear_door, rear_window, door_header_height, door_header_layers,
             &mut count, &mut studs, &mut plates, &mut headers)?;
 
         let side_length = depth - 2.0 * stud_depth;
@@ -1424,10 +1426,10 @@ impl Guest for Plugin {
             }
         }
         build_side_wall_openings("Левая стена", side_length, wall_height, stud_width, stud_depth, spacing,
-            top_plates, corner_posts, [0.0, stud_depth, 0.0], left_door, left_window, door_header_height,
+            top_plates, corner_posts, [0.0, stud_depth, 0.0], left_door, left_window, door_header_height, door_header_layers,
             &mut count, &mut studs, &mut plates, &mut headers)?;
         build_side_wall_openings("Правая стена", side_length, wall_height, stud_width, stud_depth, spacing,
-            top_plates, corner_posts, [width - stud_depth, stud_depth, 0.0], right_door, right_window, door_header_height,
+            top_plates, corner_posts, [width - stud_depth, stud_depth, 0.0], right_door, right_window, door_header_height, door_header_layers,
             &mut count, &mut studs, &mut plates, &mut headers)?;
 
         // C17: физический каркас простых внутренних перегородок.
@@ -1663,6 +1665,7 @@ impl Guest for Plugin {
             "создано_тел": count,
             "предварительная_оценка_нагрузки": preflight_report,
             "высота_перемычки_дверей_мм": door_header_height,
+            "слоёв_дверной_перемычки": door_header_layers,
             "предупреждения_широких_проёмов": {
                 "проёмы_шире_2000мм": [
                     ("Передняя дверь", door), ("Задняя дверь", rear_door),
@@ -3562,7 +3565,7 @@ fn build_internal_partition(
 fn build_front_wall(
     wall_label: &str, length: f64, height: f64, sw: f64, sd: f64, spacing: f64,
     top_count: u32, corner_posts: bool, origin: [f64; 3],
-    door: Option<Opening>, window: Option<Opening>, door_header_height: f64,
+    door: Option<Opening>, window: Option<Opening>, door_header_height: f64, door_header_layers: u32,
     count: &mut u32, studs: &mut u32, plates: &mut u32, headers: &mut u32
 ) -> Result<(), PluginError> {
     let stud_height = height - (top_count as f64 + 1.0) * sw;
@@ -3604,7 +3607,7 @@ fn build_front_wall(
     }
 
     if let Some(o) = door {
-        add_opening_frame(&format!("{wall_label} — дверь"), o, sw, sd, stud_height, spacing, origin, door_header_height,
+        add_opening_frame(&format!("{wall_label} — дверь"), o, sw, sd, stud_height, spacing, origin, door_header_height, door_header_layers,
             count, studs, plates, headers)?;
     }
     if let Some(o) = window {
@@ -3616,7 +3619,7 @@ fn build_front_wall(
 
 fn add_opening_frame(
     label: &str, o: Opening, sw: f64, sd: f64, stud_height: f64,
-    spacing: f64, origin: [f64; 3], header_height: f64,
+    spacing: f64, origin: [f64; 3], header_height: f64, header_layers: u32,
     count: &mut u32, studs: &mut u32, plates: &mut u32, headers: &mut u32
 ) -> Result<(), PluginError> {
     let left_king = o.left - sw;
@@ -3638,9 +3641,12 @@ fn add_opening_frame(
         [origin[0] + right_jack, origin[1], origin[2] + sw])?;
     *count += 2; *studs += 2;
 
-    make_box_role(&format!("{label} — перемычка"), "header", o.width + 2.0 * sw, sd, header_height,
-        [origin[0] + left_king, origin[1], header_z])?;
-    *count += 1; *headers += 1;
+    let ply_depth = sd / header_layers as f64;
+    for layer in 0..header_layers {
+        make_box_role(&format!("{label} — перемычка — слой {}", layer + 1), "header", o.width + 2.0 * sw, ply_depth, header_height,
+            [origin[0] + left_king, origin[1] + layer as f64 * ply_depth, header_z])?;
+        *count += 1; *headers += 1;
+    }
 
     if !o.is_door {
         make_box_role(&format!("{label} — подоконная доска"), "sill", o.width, sd, sw,
@@ -3744,15 +3750,19 @@ fn build_side_wall_openings(
                 *count += 1; *studs += 1;
             }
             let header_height = if o.is_door { door_header_height } else { sw };
+            let header_layers = if o.is_door { door_header_layers } else { 1 };
             let jack_height = o.top() - sw;
             for (name, role, y) in [("левая опорная стойка", "jack_stud", left_jack), ("правая опорная стойка", "jack_stud", right_jack)] {
                 make_box_role(&format!("{tag} — {name}"), role, sd, sw, jack_height,
                     [origin[0], origin[1] + y, origin[2] + sw])?;
                 *count += 1; *studs += 1;
             }
-            make_box_role(&format!("{tag} — перемычка"), "header", sd, o.width + 2.0 * sw, header_height,
-                [origin[0], origin[1] + left_king, origin[2] + o.top()])?;
-            *count += 1; *headers += 1;
+            let ply_depth = sd / header_layers as f64;
+            for layer in 0..header_layers {
+                make_box_role(&format!("{tag} — перемычка — слой {}", layer + 1), "header", ply_depth, o.width + 2.0 * sw, header_height,
+                    [origin[0] + layer as f64 * ply_depth, origin[1] + left_king, origin[2] + o.top()])?;
+                *count += 1; *headers += 1;
+            }
             if !o.is_door {
                 make_box_role(&format!("{tag} — подоконная доска"), "sill", sd, o.width, sw,
                     [origin[0], origin[1] + o.left, origin[2] + o.bottom])?;
