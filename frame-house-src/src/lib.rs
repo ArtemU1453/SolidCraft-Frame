@@ -578,13 +578,75 @@ fn build_wall_drawings(
             start = end - 1;
         }
 
+        // Цепочка привязок проёмов: край стены → левая грань проёма →
+        // правая грань проёма → следующий проём → противоположный край стены.
+        let point_at = |position: f64| {
+            if along_x {
+                [origin[0] + position, origin[1], origin[2] + sw]
+            } else {
+                [origin[0], origin[1] + position, origin[2] + sw]
+            }
+        };
+        let mut sorted_openings: Vec<Opening> = openings.iter().flatten().copied().collect();
+        sorted_openings.sort_by(|a, b| a.left.partial_cmp(&b.left).unwrap());
+        let mut opening_chain_points: Vec<Value> = vec![
+            json!({"point": point_at(0.0)})
+        ];
+        for opening in &sorted_openings {
+            opening_chain_points.push(json!({"point": point_at(opening.left)}));
+            opening_chain_points.push(json!({"point": point_at(opening.right())}));
+        }
+        opening_chain_points.push(json!({"point": point_at(wall_length)}));
+
+        let mut opening_chain_result = None;
+        if sorted_openings.len() > 0 {
+            let opening_args = json!({
+                "view": view_id,
+                "kind": {"chain": {"points": opening_chain_points, "direction": "horizontal"}},
+                "offset_mm": 28,
+                "decimals": 0,
+                "dry_run": true
+            });
+            opening_chain_result = Some(match commands::run("drawing.dimension.add", &opening_args.to_string()) {
+                Ok(preview) => {
+                    let preview_json: Value = serde_json::from_str(&preview)
+                        .unwrap_or_else(|_| json!({"ответ": preview}));
+                    let mut actual_args = opening_args.clone();
+                    actual_args["dry_run"] = json!(false);
+                    match commands::run("drawing.dimension.add", &actual_args.to_string()) {
+                        Ok(result) => {
+                            let parsed: Value = serde_json::from_str(&result)
+                                .unwrap_or_else(|_| json!({"ответ": result}));
+                            json!({
+                                "точек": opening_chain_points.len(),
+                                "предварительная_проверка": preview_json,
+                                "размерная_цепочка": parsed
+                            })
+                        }
+                        Err(error) => json!({
+                            "точек": opening_chain_points.len(),
+                            "предварительная_проверка": preview_json,
+                            "ошибка_добавления": error.to_string()
+                        })
+                    }
+                }
+                Err(error) => json!({
+                    "точек": opening_chain_points.len(),
+                    "статус": "цепочка проёмов пропущена: SolidCraft не подтвердил привязки",
+                    "причина": error.to_string()
+                })
+            });
+        }
+
         created.push(json!({
             "лист": sheet_name,
             "направление": direction,
             "вид": view_json,
             "размеры_деталей": dimension_results,
             "размерная_цепочка_шага_стоек": chain_results,
-            "точек_шага_стоек": chain_points.len()
+            "точек_шага_стоек": chain_points.len(),
+            "размерная_цепочка_проёмов": opening_chain_result,
+            "точек_привязки_проёмов": opening_chain_points.len()
         }));
     }
     Ok(created)
