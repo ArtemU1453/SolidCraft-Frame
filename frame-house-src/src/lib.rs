@@ -1,3 +1,4 @@
+#![recursion_limit = "256"]
 wit_bindgen::generate!({ path: "wit", world: "command-plugin" });
 
 use craft::plugin::commands;
