@@ -488,8 +488,7 @@ impl Guest for Plugin {
             "суммарная_длина_пиломатериала_м": material_schedule["суммарная_длина_пиломатериала_м"].clone(),
             "ориентировочный_объём_м3": material_schedule["ориентировочный_объём_м3"].clone(),
             "реестр_крепёжных_узлов": material_schedule["реестр_крепёжных_узлов"].clone(),
-            "ведомость_монтажных_узлов": joint_schedule.clone(),
-            "каталог_стандартного_крепежа": fastener_catalog.clone()
+            "ведомость_монтажных_узлов": joint_schedule.clone()
         });
         let metadata_saved = if material_metadata.to_string().len() <= 60 * 1024 {
             commands::run("document.metadata.set", &json!({
