@@ -1271,6 +1271,7 @@ fn build_solidcraft_components(parts: &[MaterialPart]) -> Value {
 
     let mut assemblies = BTreeMap::<String, (String, u64)>::new();
     let mut subassemblies = Vec::new();
+    let mut expected_parents = BTreeMap::<u64, u64>::new();
     let mut groups: BTreeMap<(String, String), (String, String, Vec<String>)> = BTreeMap::new();
     for part in parts {
         let entry = groups.entry((part.assembly_id.clone(), part.subassembly_id.clone()))
@@ -1307,6 +1308,7 @@ fn build_solidcraft_components(parts: &[MaterialPart]) -> Value {
                 return json!({"готово": false, "статус": "не удалось назначить свойства сборки", "сборка": assembly_id, "причина": error.to_string()});
             }
             assemblies.insert(assembly_id.clone(), (assembly_name.clone(), id));
+            expected_parents.insert(id, 0);
             id
         };
 
@@ -1340,11 +1342,13 @@ fn build_solidcraft_components(parts: &[MaterialPart]) -> Value {
             return json!({"готово": false, "статус": "не удалось назначить свойства подсборки", "подсборка": subassembly_id, "причина": error.to_string()});
         }
 
+        expected_parents.insert(subassembly_component, assembly_component);
         let mut occurrence_ids = Vec::new();
         for body in &bodies {
             let Some(part_component) = part_component_by_body.get(body).copied() else {
                 return json!({"готово": false, "статус": "не найден компонент детали", "тело": body});
             };
+            expected_parents.insert(part_component, subassembly_component);
             let Some(occurrence_id) = occurrence_by_component.get(&part_component).copied() else {
                 return json!({"готово": false, "статус": "не найдено размещение компонента детали", "тело": body, "component": part_component});
             };
@@ -1380,14 +1384,55 @@ fn build_solidcraft_components(parts: &[MaterialPart]) -> Value {
         }));
     }
 
+    let verification_raw = match commands::run("component.list", "{}") {
+        Ok(reply) => reply,
+        Err(error) => return json!({"готово": false, "статус": "не удалось проверить итоговую иерархию компонентов", "причина": error.to_string()}),
+    };
+    let verification: Value = match serde_json::from_str(&verification_raw) {
+        Ok(value) => value,
+        Err(error) => return json!({"готово": false, "статус": "не удалось разобрать итоговое дерево компонентов", "причина": error.to_string()}),
+    };
+    let actual_parents: BTreeMap<u64, u64> = verification["components"].as_array()
+        .into_iter().flatten()
+        .filter_map(|node| Some((node["id"].as_u64()?, node["parent"].as_u64().unwrap_or(0))))
+        .collect();
+    let mismatches: Vec<Value> = expected_parents.iter().filter_map(|(component, expected_parent)| {
+        match actual_parents.get(component) {
+            Some(actual_parent) if actual_parent == expected_parent => None,
+            Some(actual_parent) => Some(json!({
+                "component": component,
+                "ожидаемый_parent": expected_parent,
+                "фактический_parent": actual_parent
+            })),
+            None => Some(json!({
+                "component": component,
+                "ожидаемый_parent": expected_parent,
+                "фактический_parent": null,
+                "ошибка": "компонент отсутствует в дереве"
+            }))
+        }
+    }).collect();
+    if !mismatches.is_empty() {
+        return json!({
+            "готово": false,
+            "статус": "итоговая иерархия компонентов не прошла проверку",
+            "ошибки_иерархии": mismatches,
+            "создано_компонентов_деталей": components.len(),
+            "сборок": assemblies.len(),
+            "подсборок": subassemblies
+        });
+    }
+
     json!({
         "готово": true,
         "создано_компонентов_деталей": components.len(),
         "метаданные_назначены": assigned,
         "сборок": assemblies.len(),
         "подсборок": subassemblies,
+        "иерархия_проверена": true,
+        "компонентов_сверено": expected_parents.len(),
         "страниц_спецификаций": pages.len(),
-        "примечание": "Каждая доска и балка является отдельным компонентом SolidCraft. Детали размещены внутри реальных компонентов сборок и подсборок; исходные мировые координаты сохранены."
+        "примечание": "Каждая доска и балка является отдельным компонентом SolidCraft. Все компоненты проверены по итоговому дереву: сборки находятся в корне, подсборки внутри сборок, детали внутри своих подсборок. Мировые координаты исходных деталей сохранены."
     })
 }
 
