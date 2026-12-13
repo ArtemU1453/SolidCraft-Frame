@@ -1258,7 +1258,7 @@ fn build_material_schedule_drawings(schedule: &Value) -> Vec<Value> {
     for (page_index, chunk) in summary_lines.chunks(24).enumerate() {
         let page = page_index + 1;
         let sheet_name = format!("Сводная ведомость пиломатериалов — {page}");
-        let content = chunk.join("\\n");
+        let content = chunk.join("\n");
         let result = (|| -> Result<Value, PluginError> {
             commands::run("drawing.sheet.add", &json!({
                 "name": sheet_name,
