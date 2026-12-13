@@ -458,10 +458,26 @@ fn connection_register_json(parts: &[MaterialPart]) -> Value {
         let matching: Vec<&MaterialPart> = parts.iter().filter(|part| roles.contains(&part.role)).collect();
         if matching.is_empty() { continue; }
         let examples: Vec<String> = matching.iter().take(4).map(|part| part.name.clone()).collect();
+        let example_marks: Vec<String> = matching.iter().take(8).map(|part| part.mark.clone()).collect();
+        let mut assemblies: BTreeMap<String, (String, BTreeMap<String, String>)> = BTreeMap::new();
+        for part in &matching {
+            let assembly = assemblies.entry(part.assembly_id.clone())
+                .or_insert_with(|| (part.assembly_name.clone(), BTreeMap::new()));
+            assembly.1.insert(part.subassembly_id.clone(), part.subassembly_name.clone());
+        }
+        let assembly_refs: Vec<Value> = assemblies.into_iter().map(|(assembly_id, (assembly_name, subs))| {
+            json!({
+                "сборка_id": assembly_id,
+                "сборка": assembly_name,
+                "подсборки": subs.into_iter().map(|(id, name)| json!({"id":id,"наименование":name})).collect::<Vec<_>>()
+            })
+        }).collect();
         rows.push(json!({
             "тип_узла": node,
             "количество_деталей": matching.len(),
             "примеры_деталей": examples,
+            "примеры_марок": example_marks,
+            "связанные_сборки_и_подсборки": assembly_refs,
             "статус_крепежа": "Не назначен",
             "примечание": note
         }));
@@ -653,12 +669,29 @@ fn assembly_joint_schedule_json() -> Value {
     });
 
     let mut joints = Vec::new();
-    let mut add = |code: &str, title: &str, quantity: u32, note: &str| {
+    let mut add = |code: &str, title: &str, quantity: u32, note: &str, roles: &[&str]| {
         if quantity > 0 {
+            let mut assemblies: BTreeMap<String, (String, BTreeMap<String, String>)> = BTreeMap::new();
+            let related: Vec<&MaterialPart> = parts.iter().filter(|part| roles.contains(&part.role)).collect();
+            for part in &related {
+                let assembly = assemblies.entry(part.assembly_id.clone())
+                    .or_insert_with(|| (part.assembly_name.clone(), BTreeMap::new()));
+                assembly.1.insert(part.subassembly_id.clone(), part.subassembly_name.clone());
+            }
+            let assembly_refs: Vec<Value> = assemblies.into_iter().map(|(assembly_id, (assembly_name, subs))| {
+                json!({
+                    "сборка_id": assembly_id,
+                    "сборка": assembly_name,
+                    "подсборки": subs.into_iter().map(|(id, name)| json!({"id":id,"наименование":name})).collect::<Vec<_>>()
+                })
+            }).collect();
+            let example_marks: Vec<String> = related.iter().take(8).map(|part| part.mark.clone()).collect();
             joints.push(json!({
                 "код_узла": code,
                 "соединение": title,
                 "количество_соединений": quantity,
+                "примеры_марок_деталей": example_marks,
+                "связанные_сборки_и_подсборки": assembly_refs,
                 "крепёж": "Не назначен",
                 "примечание": note
             }));
@@ -666,23 +699,23 @@ fn assembly_joint_schedule_json() -> Value {
     };
 
     add("W-STUD-END", "Стойка — обвязка или ригель", full_studs.saturating_mul(2),
-        "Подсчёт по концам стоек и коротышей; способ и крепёж назначаются конструктором.");
+        "Подсчёт по концам стоек и коротышей; способ и крепёж назначаются конструктором.", &["wall_stud", "gable_stud", "king_stud", "jack_stud", "cripple_stud"]);
     add("W-HEADER-END", "Перемычка — опорная стойка", headers.saturating_mul(2),
-        "Два торцевых соединения на каждую перемычку; несущая схема требует проверки.");
+        "Два торцевых соединения на каждую перемычку; несущая схема требует проверки.", &["header", "jack_stud"]);
     add("W-SILL-END", "Подоконная доска — боковая стойка", sills.saturating_mul(2),
-        "Два торцевых соединения на каждую подоконную доску.");
+        "Два торцевых соединения на каждую подоконную доску.", &["sill", "cripple_stud", "jack_stud"]);
     add("B-BRACE-END", "Укосина — каркас стены", braces.saturating_mul(2),
-        "Два конца каждой укосины; тип узла и крепёж не рассчитаны.");
+        "Два конца каждой укосины; тип узла и крепёж не рассчитаны.", &["brace", "wall_stud", "bottom_plate", "top_plate"]);
     add("R-RAFTER-SEAT", "Стропило — опорная зона стены", rafters,
-        "Одна опорная зона у стены на каждое стропило; узел опирания и удержание от отрыва требуют расчёта.");
+        "Одна опорная зона у стены на каждое стропило; узел опирания и удержание от отрыва требуют расчёта.", &["rafter", "top_plate"]);
     add("R-RAFTER-RIDGE", "Стропило — коньковая доска", rafters,
-        "Одна коньковая зона на каждое стропило; геометрическая оценка, не расчёт крепежа.");
+        "Одна коньковая зона на каждое стропило; геометрическая оценка, не расчёт крепежа.", &["rafter", "ridge"]);
     add("R-TIE-END", "Затяжка — стропильная пара", ties.saturating_mul(2),
-        "Два конца на затяжку; растягивающее усилие и соединение не проверяются.");
+        "Два конца на затяжку; растягивающее усилие и соединение не проверяются.", &["collar_tie", "rafter"]);
     add("F-JOIST-END", "Лага пола или межэтажного перекрытия — периметральная балка", floor_joists.saturating_mul(2),
-        "Две опорные зоны на каждую внутреннюю лагу; подвесы/опирание и крепёж не назначены.");
+        "Две опорные зоны на каждую внутреннюю лагу; подвесы/опирание и крепёж не назначены.", &["floor_joist", "floor_rim"]);
     add("F-BLOCK-END", "Распорка — соседняя лага", floor_blocking.saturating_mul(2),
-        "Два торцевых соединения на распорку; способ крепления не назначен.");
+        "Два торцевых соединения на распорку; способ крепления не назначен.", &["blocking", "floor_joist"]);
 
     let total: u32 = joints.iter()
         .map(|joint| joint["количество_соединений"].as_u64().unwrap_or(0) as u32)
