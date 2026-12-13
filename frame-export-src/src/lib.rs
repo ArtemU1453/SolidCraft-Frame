@@ -266,25 +266,29 @@ fn export_material_schedule(schedule: &Value) -> String {
         csv.push_str(&format!("Ограничение реестра;{}\r\n", csv_escape(warning)));
     }
 
-    let exact = &schedule["точная_проверка_контактов"];
-    csv.push_str("\r\nТОЧНАЯ ПРОВЕРКА КОНТАКТОВ И ПЕРЕСЕЧЕНИЙ\r\n");
+    let exact = &schedule["точная_проверка_пересечений"];
+    csv.push_str("\r\nТОЧНАЯ ПРОВЕРКА ОБЪЁМНЫХ ПЕРЕСЕЧЕНИЙ\r\n");
     csv.push_str(&format!("Статус проверки;{}\r\n", csv_escape(exact["статус"].as_str().unwrap_or("нет данных"))));
     csv.push_str(&format!("Метод;{}\r\n", csv_escape(exact["метод"].as_str().unwrap_or(""))));
-    csv.push_str(&format!("Пар-кандидатов;{};Проверено;{};Не проверено;{};Пропущено по лимиту;{}\r\n",
+    csv.push_str(&format!("Создано тел;{};Проверено тел;{};Пар-кандидатов;{};Boolean-проверено;{};Отсеяно без Boolean;{}\r\n",
+        exact["тел_создано"].as_u64().unwrap_or(0),
+        exact["тел_проверено"].as_u64().unwrap_or(0),
         exact["пар_кандидатов"].as_u64().unwrap_or(0),
-        exact["пар_проверено"].as_u64().unwrap_or(0),
+        exact["пар_проверено_boolean"].as_u64().unwrap_or(0),
+        exact["пар_отсеяно_без_boolean"].as_u64().unwrap_or(0)));
+    csv.push_str(&format!("Объёмных пересечений;{};Не проверено пар;{};Бюджет превышен;{};Время, мс;{}\r\n",
+        exact["точных_пересечений"].as_u64().unwrap_or(0),
         exact["пар_не_проверено"].as_u64().unwrap_or(0),
-        exact["точных_пар_не_поместилось"].as_u64().unwrap_or(0)));
-    csv.push_str(&format!("Объёмных пересечений;{};Близких контактов;{};Время, мс;{}\r\n",
-        exact["пересечений_объёмов"].as_u64().unwrap_or(0),
-        exact["контактов_и_близких_пар"].as_u64().unwrap_or(0),
+        exact["бюджет_превышен"].as_bool().unwrap_or(false),
         exact["время_мс"].as_f64().map(format_mm).unwrap_or_default()));
-    csv.push_str("\r\nТОЧНЫЕ ОБЪЁМНЫЕ ПЕРЕСЕЧЕНИЯ\r\nТело А;Деталь А;Роль А;Тело Б;Деталь Б;Роль Б;Объём, мм³;Площадь, мм²;Центр X;Центр Y;Центр Z;Намерение\r\n");
-    if let Some(items) = exact["пересечения"].as_array() {
+    csv.push_str("\r\nТОЧНЫЕ ОБЪЁМНЫЕ ПЕРЕСЕЧЕНИЯ\r\nТело А;Деталь А;Роль А;Тело Б;Деталь Б;Роль Б;Объём, мм³;Площадь, мм²;Центр X;Центр Y;Центр Z;Мин X;Мин Y;Мин Z;Макс X;Макс Y;Макс Z\r\n");
+    if let Some(items) = exact["точные_пересечения"].as_array() {
         for item in items {
             let center = |i: usize| item["center"].as_array().and_then(|v| v.get(i))
                 .and_then(Value::as_f64).map(format_mm).unwrap_or_default();
-            csv.push_str(&format!("{};{};{};{};{};{};{};{};{};{};{};{}\r\n",
+            let bound = |side: &str, i: usize| item["bbox"][side].as_array().and_then(|v| v.get(i))
+                .and_then(Value::as_f64).map(format_mm).unwrap_or_default();
+            csv.push_str(&format!("{};{};{};{};{};{};{};{};{};{};{};{};{};{};{};{};{}\r\n",
                 csv_escape(item["a"].as_str().unwrap_or("")),
                 csv_escape(item["деталь_а"].as_str().unwrap_or("")),
                 csv_escape(item["роль_детали_а"].as_str().unwrap_or("unclassified")),
@@ -294,37 +298,18 @@ fn export_material_schedule(schedule: &Value) -> String {
                 item["volume_mm3"].as_f64().map(format_mm).unwrap_or_default(),
                 item["area_mm2"].as_f64().map(format_mm).unwrap_or_default(),
                 center(0),center(1),center(2),
-                csv_escape(item["intent"].as_str().unwrap_or("")));
+                bound("min",0),bound("min",1),bound("min",2),
+                bound("max",0),bound("max",1),bound("max",2)));
         }
     }
-    csv.push_str("\r\nТОЧНЫЕ БЛИЗКИЕ КОНТАКТЫ И РАССТОЯНИЯ\r\nТело А;Деталь А;Роль А;Тело Б;Деталь Б;Роль Б;Расстояние, мм;Точка А X;Точка А Y;Точка А Z;Точка Б X;Точка Б Y;Точка Б Z;Перекрытие, мм³;Точность\r\n");
-    if let Some(items) = exact["контакты_и_близкие_пары"].as_array() {
-        for item in items {
-            let point = |key: &str, i: usize| item[key].as_array().and_then(|v| v.get(i))
-                .and_then(Value::as_f64).map(format_mm).unwrap_or_default();
-            csv.push_str(&format!("{};{};{};{};{};{};{};{};{};{};{};{};{};{};{}\r\n",
-                csv_escape(item["a"].as_str().unwrap_or("")),
-                csv_escape(item["деталь_а"].as_str().unwrap_or("")),
-                csv_escape(item["роль_детали_а"].as_str().unwrap_or("unclassified")),
-                csv_escape(item["b"].as_str().unwrap_or("")),
-                csv_escape(item["деталь_б"].as_str().unwrap_or("")),
-                csv_escape(item["роль_детали_б"].as_str().unwrap_or("unclassified")),
-                item["distance_mm"].as_f64().map(format_mm).unwrap_or_default(),
-                point("from",0),point("from",1),point("from",2),
-                point("to",0),point("to",1),point("to",2),
-                item["overlap_mm3"].as_f64().map(format_mm).unwrap_or_default(),
-                item["exact"].as_bool().map(|v| if v {"точная"} else {"по сетке"}).unwrap_or("точная"));
-        }
-    }
-    csv.push_str("\r\nНЕПРОВЕРЕННЫЕ ПАРЫ\r\nТело А;Тело Б;Причина;Расстояние, мм;Точность\r\n");
+    csv.push_str("\r\nНЕПРОВЕРЕННЫЕ ПАРЫ\r\nТело А;Тело Б;Причина;Расстояние, мм\r\n");
     if let Some(items) = exact["не_проверено"].as_array() {
         for item in items {
-            csv.push_str(&format!("{};{};{};{};{}\r\n",
+            csv.push_str(&format!("{};{};{};{}\r\n",
                 csv_escape(item["a"].as_str().unwrap_or("")),
                 csv_escape(item["b"].as_str().unwrap_or("")),
                 csv_escape(item["reason"].as_str().unwrap_or("")),
-                item["distance_mm"].as_f64().map(format_mm).unwrap_or_default(),
-                item["exact"].as_bool().map(|v| if v {"точная"} else {"по сетке"}).unwrap_or("не указано")));
+                item["distance_mm"].as_f64().map(format_mm).unwrap_or_default()));
         }
     }
     if let Some(warning) = exact["предупреждение"].as_str() {
