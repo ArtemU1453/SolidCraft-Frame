@@ -2304,20 +2304,70 @@ fn build_node_type_detail_drawings(
             });
             if direction == "front" {
                 if let Some(view_id) = view_id.as_deref() {
-                    let bounds: Vec<([f64; 3], [f64; 3])> = participants.iter().map(|part| part_bounds(part)).collect();
-                    let min_x = bounds.iter().map(|b| b.0[0]).fold(f64::INFINITY, f64::min);
-                    let max_x = bounds.iter().map(|b| b.1[0]).fold(f64::NEG_INFINITY, f64::max);
-                    let min_z = bounds.iter().map(|b| b.0[2]).fold(f64::INFINITY, f64::min);
-                    let max_z = bounds.iter().map(|b| b.1[2]).fold(f64::NEG_INFINITY, f64::max);
-                    // Для стандартного вида front координаты плоскости чертежа соответствуют X/Z модели.
-                    if [min_x, max_x, min_z, max_z].iter().all(|v| v.is_finite())
-                        && max_x - min_x > 1.0 && max_z - min_z > 1.0 {
-                        let z = (min_z + max_z) / 2.0;
+                    // Получаем фактическую систему координат родительского вида.
+                    // Это надёжнее предположения, что любой фасад всегда совпадает с X/Z.
+                    let parent_inspection = commands::run("drawing.view.inspect", &json!({
+                        "view": view_id
+                    }).to_string());
+                    let projected_bounds = parent_inspection.ok().and_then(|raw| {
+                        let inspected: Value = serde_json::from_str(&raw).ok()?;
+                        let basis = inspected.get("direction")?;
+                        let read_vec3 = |key: &str| -> Option<[f64; 3]> {
+                            let values = basis.get(key)?.as_array()?;
+                            if values.len() != 3 { return None; }
+                            Some([
+                                values[0].as_f64()?,
+                                values[1].as_f64()?,
+                                values[2].as_f64()?
+                            ])
+                        };
+                        let origin = read_vec3("origin")?;
+                        let axis_x = read_vec3("x")?;
+                        let axis_y = read_vec3("y")?;
+                        let mut min_u = f64::INFINITY;
+                        let mut max_u = f64::NEG_INFINITY;
+                        let mut min_v = f64::INFINITY;
+                        let mut max_v = f64::NEG_INFINITY;
+                        for part in &participants {
+                            let (minimum, maximum) = part_bounds(part);
+                            for ix in 0..2 {
+                                for iy in 0..2 {
+                                    for iz in 0..2 {
+                                        let point = [
+                                            if ix == 0 { minimum[0] } else { maximum[0] },
+                                            if iy == 0 { minimum[1] } else { maximum[1] },
+                                            if iz == 0 { minimum[2] } else { maximum[2] }
+                                        ];
+                                        let delta = [
+                                            point[0] - origin[0],
+                                            point[1] - origin[1],
+                                            point[2] - origin[2]
+                                        ];
+                                        let u = delta[0] * axis_x[0] + delta[1] * axis_x[1] + delta[2] * axis_x[2];
+                                        let v = delta[0] * axis_y[0] + delta[1] * axis_y[1] + delta[2] * axis_y[2];
+                                        if !u.is_finite() || !v.is_finite() { return None; }
+                                        min_u = min_u.min(u);
+                                        max_u = max_u.max(u);
+                                        min_v = min_v.min(v);
+                                        max_v = max_v.max(v);
+                                    }
+                                }
+                            }
+                        }
+                        if min_u.is_finite() && max_u.is_finite() && min_v.is_finite() && max_v.is_finite()
+                            && max_u - min_u > 1.0 && max_v - min_v > 1.0 {
+                            Some((min_u, max_u, min_v, max_v))
+                        } else {
+                            None
+                        }
+                    });
+                    if let Some((min_u, max_u, min_v, max_v)) = projected_bounds {
+                        let center_v = (min_v + max_v) / 2.0;
                         let section_args = json!({
                             "parent": view_id,
                             "line": {
                                 "kind": "full",
-                                "points": [[min_x - 50.0, z], [max_x + 50.0, z]],
+                                "points": [[min_u - 50.0, center_v], [max_u + 50.0, center_v]],
                                 "arrows": "right"
                             }
                         });
@@ -2339,6 +2389,10 @@ fn build_node_type_detail_drawings(
                                                 "id_вида_разреза": section_view_id,
                                                 "тип_верен": kind_ok,
                                                 "родительский_вид_верен": parent_ok,
+                                                "координаты_сечения": {
+                                                    "диапазон_по_оси_вида_мм": [min_u - 50.0, max_u + 50.0],
+                                                    "положение_по_второй_оси_мм": center_v
+                                                },
                                                 "создание": created,
                                                 "проверка": inspected
                                             })
@@ -2365,7 +2419,7 @@ fn build_node_type_detail_drawings(
                     } else {
                         section_result = json!({
                             "статус": "разрез пропущен",
-                            "причина": "недостаточные или некорректные габариты участников в плоскости фасада"
+                            "причина": "не удалось получить базис фасадного вида или спроецировать габариты участников"
                         });
                     }
                 } else {
