@@ -80,6 +80,72 @@
               "type": "boolean",
               "title": "Усиленные угловые стойки",
               "default": true
+            },
+            "front_door_enabled": {
+              "type": "boolean",
+              "title": "Дверной проём на передней стене",
+              "default": true
+            },
+            "front_door_width": {
+              "type": "number",
+              "title": "Ширина дверного проёма",
+              "default": 900,
+              "minimum": 600,
+              "maximum": 2000,
+              "unit": "мм"
+            },
+            "front_door_height": {
+              "type": "number",
+              "title": "Высота дверного проёма",
+              "default": 2100,
+              "minimum": 1700,
+              "maximum": 2800,
+              "unit": "мм"
+            },
+            "front_door_offset": {
+              "type": "number",
+              "title": "Отступ двери от левого края стены",
+              "default": 900,
+              "minimum": 100,
+              "maximum": 20000,
+              "unit": "мм"
+            },
+            "front_window_enabled": {
+              "type": "boolean",
+              "title": "Оконный проём на передней стене",
+              "default": true
+            },
+            "front_window_width": {
+              "type": "number",
+              "title": "Ширина оконного проёма",
+              "default": 1200,
+              "minimum": 500,
+              "maximum": 3000,
+              "unit": "мм"
+            },
+            "front_window_height": {
+              "type": "number",
+              "title": "Высота оконного проёма",
+              "default": 1200,
+              "minimum": 500,
+              "maximum": 2200,
+              "unit": "мм"
+            },
+            "front_window_sill": {
+              "type": "number",
+              "title": "Высота подоконника от пола",
+              "default": 900,
+              "minimum": 300,
+              "maximum": 1800,
+              "unit": "мм"
+            },
+            "front_window_offset": {
+              "type": "number",
+              "title": "Отступ окна от левого края стены",
+              "default": 3000,
+              "minimum": 100,
+              "maximum": 20000,
+              "unit": "мм"
             }
           },
           "required": [
