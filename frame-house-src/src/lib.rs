@@ -1609,7 +1609,8 @@ impl Guest for Plugin {
             "левый_оконный_проём": left_window.is_some(),
             "правый_дверной_проём": right_door.is_some(),
             "правый_оконный_проём": right_window.is_some(),
-            "стен": 4 + internal_wall_count,\n            "внутренних_перегородок_создано": internal_wall_count,
+            "стен": 4 + internal_wall_count,
+            "внутренних_перегородок_создано": internal_wall_count,
             "примечание": "Дверные и оконные проёмы с усилением доступны на всех четырёх стенах."
         }).to_string())
     }
