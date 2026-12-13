@@ -85,7 +85,7 @@ impl Guest for Plugin {
             }
         }
         if let (Some(d), Some(w)) = (door, window) {
-            if d.left < w.right() + stud_width && w.left < d.right() + stud_width {
+            if d.left < w.right() + 2.0 * stud_width && w.left < d.right() + 2.0 * stud_width {
                 return Err(invalid("openings", "Дверной и оконный проёмы пересекаются или расположены слишком близко друг к другу."));
             }
         }
@@ -162,7 +162,7 @@ fn build_front_wall(
         let left = *x - sw / 2.0;
         let right = *x + sw / 2.0;
         let inside_opening = [door, window].iter().flatten()
-            .any(|o| left < o.right() && right > o.left);
+            .any(|o| left < o.right() + sw && right > o.left - sw);
         if !inside_opening {
             make_box(&format!("Передняя стена — стойка {}", i + 1), sw, sd, stud_height,
                 [origin[0] + left, origin[1], origin[2] + sw])?;
@@ -186,15 +186,15 @@ fn add_opening_frame(
     spacing: f64, origin: [f64; 3],
     count: &mut u32, studs: &mut u32, plates: &mut u32, headers: &mut u32
 ) -> Result<(), PluginError> {
-    let left_king = o.left - 2.0 * sw;
-    let left_jack = o.left - sw;
-    let right_jack = o.right();
-    let right_king = o.right() + sw;
+    let left_king = o.left - sw;
+    let left_jack = o.left;
+    let right_jack = o.right() - sw;
+    let right_king = o.right();
 
     make_box(&format!("{label} — левая коренная стойка"), sw, sd, stud_height,
         [origin[0] + left_king, origin[1], origin[2] + sw])?;
     make_box(&format!("{label} — правая коренная стойка"), sw, sd, stud_height,
-        [origin[0] + right_jack, origin[1], origin[2] + sw])?;
+        [origin[0] + right_king, origin[1], origin[2] + sw])?;
     *count += 2; *studs += 2;
 
     let header_z = origin[2] + o.top();
