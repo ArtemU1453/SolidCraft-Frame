@@ -1016,8 +1016,6 @@ impl Guest for Plugin {
 
         let material_parts = MATERIAL_PARTS.with(|items| items.borrow().clone());
         let component_assembly = build_solidcraft_components(&material_parts);
-        let native_bom_ready = component_assembly["готово"].as_bool().unwrap_or(false);
-
         let (drawing_created, wall_drawings, detail_drawings, schedule_drawings) = if create_general_drawing {
             let general = commands::run("drawing.create", &json!({
                 "name": "Каркасный дом — комплект чертежей",
