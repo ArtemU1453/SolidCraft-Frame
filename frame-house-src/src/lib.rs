@@ -1052,6 +1052,30 @@ impl Guest for Plugin {
         let mut geometric_register = geometry_contact_register_json(&material_parts);
         let exact_interference = exact_interference_json(&initial_body_names, &material_parts);
         annotate_boolean_status(&mut geometric_register, &exact_interference);
+        let exact_clearance_raw = if let Some(pairs) = geometric_register["точные_пары_тел"].as_array() {
+            commands::run("inspect.clearance", &json!({"pairs":pairs,"clearance":0.1,"tolerance":0.1,"min_volume":0.01}).to_string())
+        } else { Ok("{}".to_string()) };
+        let exact_clearance: Value = exact_clearance_raw.ok().and_then(|raw| serde_json::from_str(&raw).ok()).unwrap_or_else(|| json!({"ошибка":"Точная проверка контакта недоступна."}));
+        let clearance_near = exact_clearance["near"].as_array().cloned().unwrap_or_default();
+        let clearance_overlaps = exact_clearance["overlaps"].as_array().cloned().unwrap_or_default();
+        let clearance_unchecked = exact_clearance["unchecked"].as_array().cloned().unwrap_or_default();
+        let clearance_complete = exact_clearance["unchecked_count"].as_u64() == Some(0) && exact_clearance["truncated"].as_bool() == Some(false);
+        for key in ["контакты", "пересечения"] {
+            if let Some(items) = geometric_register[key].as_array_mut() {
+                for item in items {
+                    let a = item["имя_тела_а"].as_str().unwrap_or("");
+                    let b = item["имя_тела_б"].as_str().unwrap_or("");
+                    let has_pair = |v: &[Value]| v.iter().any(|x| (x["a"].as_str()==Some(a) && x["b"].as_str()==Some(b)) || (x["a"].as_str()==Some(b) && x["b"].as_str()==Some(a)));
+                    item["результат_точной_геометрии"] = json!(if has_pair(&clearance_overlaps) {"точное_объёмное_пересечение"} else if has_pair(&clearance_near) {"точный_контакт_или_зазор_до_0_1мм"} else if has_pair(&clearance_unchecked) {"точная_проверка_не_выполнена"} else if clearance_complete {"точный_контакт_не_подтверждён"} else {"результат_не_определён"});
+                    if let Some(hit) = clearance_near.iter().find(|x| (x["a"].as_str()==Some(a) && x["b"].as_str()==Some(b)) || (x["a"].as_str()==Some(b) && x["b"].as_str()==Some(a))) {
+                        item["расстояние_между_поверхностями_мм"] = hit["distance_mm"].clone();
+                        item["ближайшая_точка_а_мм"] = hit["from"].clone();
+                        item["ближайшая_точка_б_мм"] = hit["to"].clone();
+                    }
+                }
+            }
+        }
+        let exact_clearance_report = json!({"статус":if clearance_complete {"выполнено"} else {"частично_выполнено"},"пар_кандидатов":geometric_register["точные_пары_тел"].as_array().map_or(0,Vec::len),"контакты_и_сближения":clearance_near,"объёмные_пересечения":clearance_overlaps,"не_проверено":clearance_unchecked,"допуск_мм":0.1});
         let material_schedule = material_schedule_json(stock_length, saw_kerf);
         let joint_schedule = assembly_joint_schedule_json();
         let inspect_catalog = p["inspect_fastener_catalog"].as_bool().unwrap_or(true);
