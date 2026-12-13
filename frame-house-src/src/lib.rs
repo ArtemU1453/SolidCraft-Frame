@@ -2184,7 +2184,7 @@ fn build_node_type_detail_drawings(parts: &[MaterialPart]) -> Vec<Value> {
         let assembly = node["сборка"].as_str().unwrap_or("Не определена");
         let subassembly = node["подсборка"].as_str().unwrap_or("Не определена");
         let note_content = format!(
-            "МОНТАЖНЫЙ УЗЕЛ: {}\\n{}\\nСборка: {}\\nПодсборка: {}\\nУчастники: {}\\nГеометрия: предварительный кандидат\\nКрепёж: не назначен\\nТребуется проверка проектировщиком.",
+            "МОНТАЖНЫЙ УЗЕЛ: {}\n{}\nСборка: {}\nПодсборка: {}\nУчастники: {}\nГеометрия: предварительный кандидат\nКрепёж: не назначен\nТребуется проверка проектировщиком.",
             node_mark, title, assembly, subassembly, marks.join(", ")
         );
         let note_status = match commands::run("drawing.note.add", &json!({
