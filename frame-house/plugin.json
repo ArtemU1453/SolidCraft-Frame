@@ -1,7 +1,7 @@
 {
   "id": "solidcraft-frame",
   "name": "Каркасное строительство",
-  "version": "2.13.16",
+  "version": "2.13.17",
   "description": "Параметрическое проектирование каркасных домов, отдельные компоненты деталей, нативные спецификации BOM, чертежи и ведомости.",
   "capabilities": [
     "commands@0.2"
@@ -28,6 +28,7 @@
       "parts.library",
       "inspect.measure",
       "inspect.interference",
+      "inspect.clearance",
       "component.from_bodies",
       "component.metadata.set",
       "drawing.table.add",
