@@ -1014,6 +1014,10 @@ impl Guest for Plugin {
             false
         };
 
+        let material_parts = MATERIAL_PARTS.with(|items| items.borrow().clone());
+        let component_assembly = build_solidcraft_components(&material_parts);
+        let native_bom_ready = component_assembly["готово"].as_bool().unwrap_or(false);
+
         let (drawing_created, wall_drawings, detail_drawings, schedule_drawings) = if create_general_drawing {
             let general = commands::run("drawing.create", &json!({
                 "name": "Каркасный дом — комплект чертежей",
@@ -1038,7 +1042,7 @@ impl Guest for Plugin {
             } else {
                 Vec::new()
             };
-            let schedules = build_material_schedule_drawings(&material_schedule);
+            let schedules = build_material_schedule_drawings(&material_schedule, native_bom_ready);
             (Some(general), walls, details, schedules)
         } else {
             (None, Vec::new(), Vec::new(), Vec::new())
@@ -1066,6 +1070,7 @@ impl Guest for Plugin {
             "точная_проверка_пересечений": exact_interference,
             "каталог_стандартного_крепежа": fastener_catalog,
             "точная_ведомость_сохранена_в_документе": metadata_saved,
+            "сборочная_структура_solidcraft": component_assembly,
             "размер_метаданных_байт": metadata_size_bytes,
             "лимит_метаданных_байт": METADATA_LIMIT_BYTES,
             "геометрические_детали_сокращены_для_лимита": geometry_detail_limit < 80,
