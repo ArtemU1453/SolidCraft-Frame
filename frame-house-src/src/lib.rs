@@ -153,52 +153,121 @@ fn node_type_for_parts(a: &MaterialPart, b: &MaterialPart) -> Option<(&'static s
 // Граф фиксирует топологию периметра по опорным осям здания.
 // Оси привязки проходят по внешнему контуру; они не являются центровыми
 // линиями сечений досок и не заменяют точную проверку геометрии тел.
-fn perimeter_wall_graph_json(width: f64, depth: f64, wall_height: f64) -> Value {
-    let walls = vec![
-        json!({
-            "стена_id":"W1","наименование":"Передняя стена","тип":"наружная",
-            "ось_привязки":"X","начало_мм":[0.0,0.0,0.0],"конец_мм":[width,0.0,0.0],
-            "высота_мм":wall_height,"соседние_стены":["W3","W4"],
-            "узел_начала_id":"C-W1-W3","узел_конца_id":"C-W1-W4"
-        }),
-        json!({
-            "стена_id":"W2","наименование":"Задняя стена","тип":"наружная",
-            "ось_привязки":"X","начало_мм":[0.0,depth,0.0],"конец_мм":[width,depth,0.0],
-            "высота_мм":wall_height,"соседние_стены":["W3","W4"],
-            "узел_начала_id":"C-W2-W3","узел_конца_id":"C-W2-W4"
-        }),
-        json!({
-            "стена_id":"W3","наименование":"Левая стена","тип":"наружная",
-            "ось_привязки":"Y","начало_мм":[0.0,0.0,0.0],"конец_мм":[0.0,depth,0.0],
-            "высота_мм":wall_height,"соседние_стены":["W1","W2"],
-            "узел_начала_id":"C-W1-W3","узел_конца_id":"C-W2-W3"
-        }),
-        json!({
-            "стена_id":"W4","наименование":"Правая стена","тип":"наружная",
-            "ось_привязки":"Y","начало_мм":[width,0.0,0.0],"конец_мм":[width,depth,0.0],
-            "высота_мм":wall_height,"соседние_стены":["W1","W2"],
-            "узел_начала_id":"C-W1-W4","узел_конца_id":"C-W2-W4"
-        })
-    ];
-    let corners = vec![
-        json!({"узел_id":"C-W1-W3","тип_связи":"угол_90","стены":["W1","W3"],"координата_привязки_мм":[0.0,0.0,0.0],"статус":"топологическая_связь"}),
-        json!({"узел_id":"C-W1-W4","тип_связи":"угол_90","стены":["W1","W4"],"координата_привязки_мм":[width,0.0,0.0],"статус":"топологическая_связь"}),
-        json!({"узел_id":"C-W2-W3","тип_связи":"угол_90","стены":["W2","W3"],"координата_привязки_мм":[0.0,depth,0.0],"статус":"топологическая_связь"}),
-        json!({"узел_id":"C-W2-W4","тип_связи":"угол_90","стены":["W2","W4"],"координата_привязки_мм":[width,depth,0.0],"статус":"топологическая_связь"})
-    ];
+#[derive(Clone)]
+struct WallAxisDefinition {
+    id: &'static str,
+    name: &'static str,
+    wall_type: &'static str,
+    start: [f64; 3],
+    end: [f64; 3],
+    height: f64,
+}
+
+// Универсальная топологическая модель оси стены. На этом этапе связи
+// обнаруживаются только при совпадении концов осей; Т-примыкания,
+// пересечения в середине сегмента и физическая геометрия пока не выводятся.
+fn wall_axis_graph_json(walls: &[WallAxisDefinition]) -> Value {
+    let mut neighbors = vec![BTreeSet::<String>::new(); walls.len()];
+    let mut start_nodes = vec![Vec::<String>::new(); walls.len()];
+    let mut end_nodes = vec![Vec::<String>::new(); walls.len()];
+    let mut nodes = Vec::<Value>::new();
+    let mut corner_count = 0usize;
+    let mut end_join_count = 0usize;
+
+    for i in 0..walls.len() {
+        for j in (i + 1)..walls.len() {
+            let a = &walls[i];
+            let b = &walls[j];
+            let a_vec = [a.end[0] - a.start[0], a.end[1] - a.start[1]];
+            let b_vec = [b.end[0] - b.start[0], b.end[1] - b.start[1]];
+            let dot = a_vec[0] * b_vec[0] + a_vec[1] * b_vec[1];
+            let a_len = (a_vec[0] * a_vec[0] + a_vec[1] * a_vec[1]).sqrt();
+            let b_len = (b_vec[0] * b_vec[0] + b_vec[1] * b_vec[1]).sqrt();
+            let is_right_angle = a_len > 0.0 && b_len > 0.0
+                && dot.abs() / (a_len * b_len) <= 0.000001;
+            for (a_at_start, a_point) in [(true, a.start), (false, a.end)] {
+                for (b_at_start, b_point) in [(true, b.start), (false, b.end)] {
+                    let distance_sq = (a_point[0] - b_point[0]).powi(2)
+                        + (a_point[1] - b_point[1]).powi(2)
+                        + (a_point[2] - b_point[2]).powi(2);
+                    if distance_sq > 0.0001 { continue; }
+                    let (first, second) = if a.id <= b.id { (a.id, b.id) } else { (b.id, a.id) };
+                    let node_id = format!("C-{first}-{second}");
+                    neighbors[i].insert(b.id.to_string());
+                    neighbors[j].insert(a.id.to_string());
+                    if a_at_start { start_nodes[i].push(node_id.clone()); }
+                    else { end_nodes[i].push(node_id.clone()); }
+                    if b_at_start { start_nodes[j].push(node_id.clone()); }
+                    else { end_nodes[j].push(node_id.clone()); }
+                    let relation = if is_right_angle {
+                        corner_count += 1;
+                        "угол_90"
+                    } else {
+                        end_join_count += 1;
+                        "стык_по_концам_осей"
+                    };
+                    nodes.push(json!({
+                        "узел_id": node_id,
+                        "тип_связи": relation,
+                        "стены": [first, second],
+                        "координата_привязки_мм": a_point,
+                        "статус": "топологическая_связь"
+                    }));
+                }
+            }
+        }
+    }
+
+    let wall_items: Vec<Value> = walls.iter().enumerate().map(|(index, wall)| json!({
+        "стена_id": wall.id,
+        "наименование": wall.name,
+        "тип": wall.wall_type,
+        "ось_привязки": if (wall.end[0] - wall.start[0]).abs() >= (wall.end[1] - wall.start[1]).abs() { "X" } else { "Y" },
+        "начало_мм": wall.start,
+        "конец_мм": wall.end,
+        "высота_мм": wall.height,
+        "соседние_стены": neighbors[index].iter().cloned().collect::<Vec<_>>(),
+        "узел_начала_id": start_nodes[index],
+        "узел_конца_id": end_nodes[index]
+    })).collect();
+
+    let exterior_count = walls.iter().filter(|wall| wall.wall_type == "наружная").count();
     json!({
-        "схема":1,
-        "тип_графа":"периметр_здания",
-        "единицы":"мм",
-        "стены":walls,
-        "узлы_сопряжения":corners,
-        "сводка":{"наружных_стен":4,"угловых_связей":4,"т_примыканий":0,"внутренних_перегородок":0},
-        "ограничения":[
-            "Оси являются опорными линиями внешнего контура, а не фактическими осями сечений пиломатериала.",
-            "Граф описывает топологические связи стен и не доказывает геометрическое сопряжение тел.",
-            "Внутренние стены, Т-примыкания, проёмы и произвольные пересечения стен пока не входят в граф."
+        "схема": 2,
+        "тип_графа": "граф_осей_стен",
+        "единицы": "мм",
+        "стены": wall_items,
+        "узлы_сопряжения": nodes,
+        "сводка": {
+            "всего_стен": walls.len(),
+            "наружных_стен": exterior_count,
+            "внутренних_перегородок": walls.len().saturating_sub(exterior_count),
+            "угловых_связей": corner_count,
+            "стыков_по_концам_осей": end_join_count,
+            "т_примыканий": 0
+        },
+        "ограничения": [
+            "Связь определяется только совпадением конечных точек осей с допуском 0,01 мм.",
+            "Т-образные примыкания, пересечения в середине сегмента и коллинеарные наложения пока не классифицируются.",
+            "Граф описывает топологию осей, но не подтверждает физическое сопряжение деталей, крепёж или несущую способность."
         ]
     })
+}
+
+// Для текущего генератора задаётся прямоугольный периметр четырьмя сегментами.
+// Универсальный построитель графа отделён от этой конкретной схемы.
+fn perimeter_wall_graph_json(width: f64, depth: f64, wall_height: f64) -> Value {
+    let walls = vec![
+        WallAxisDefinition { id: "W1", name: "Передняя стена", wall_type: "наружная",
+            start: [0.0, 0.0, 0.0], end: [width, 0.0, 0.0], height: wall_height },
+        WallAxisDefinition { id: "W2", name: "Задняя стена", wall_type: "наружная",
+            start: [0.0, depth, 0.0], end: [width, depth, 0.0], height: wall_height },
+        WallAxisDefinition { id: "W3", name: "Левая стена", wall_type: "наружная",
+            start: [0.0, 0.0, 0.0], end: [0.0, depth, 0.0], height: wall_height },
+        WallAxisDefinition { id: "W4", name: "Правая стена", wall_type: "наружная",
+            start: [width, 0.0, 0.0], end: [width, depth, 0.0], height: wall_height }
+    ];
+    wall_axis_graph_json(&walls)
 }
 
 fn assembly_node_registry_json(parts: &[MaterialPart]) -> Value {
