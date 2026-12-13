@@ -406,6 +406,13 @@ impl Guest for Plugin {
 
 
 
+fn extract_view_id(value: &Value) -> Option<String> {
+    value.get("view")
+        .and_then(|view| view.as_str().map(str::to_string)
+            .or_else(|| view.get("id").and_then(Value::as_str).map(str::to_string)))
+        .or_else(|| value.get("id").and_then(Value::as_str).map(str::to_string))
+}
+
 fn build_wall_drawings() -> Result<Vec<Value>, PluginError> {
     let parts = MATERIAL_PARTS.with(|items| items.borrow().clone());
     let walls = [
@@ -439,16 +446,60 @@ fn build_wall_drawings() -> Result<Vec<Value>, PluginError> {
             "orientation": "landscape"
         }).to_string())?;
 
-        let view = commands::run("drawing.view.base", &json!({
+        let view_result = commands::run("drawing.view.base", &json!({
             "sheet": sheet_name,
             "view": direction,
             "hide_bodies": hide_bodies
         }).to_string())?;
+        let view_json: Value = serde_json::from_str(&view_result)
+            .map_err(|e| invalid("drawing_view", format!("Не удалось прочитать ответ вида стены: {e}")))?;
+        let view_id = extract_view_id(&view_json)
+            .ok_or_else(|| invalid("drawing_view", format!("SolidCraft не вернул идентификатор вида листа «{sheet_name}».")))?;
+
+        // Переносим на лист реальные размеры параметров деталей, а не текстовые подписи.
+        // Виды сами отфильтровывают размеры, которые нельзя корректно показать с этой стороны.
+        let mut dimensioned_bodies = Vec::new();
+        let top_plate_name = format!("{prefix} — верхняя обвязка 1");
+        if parts.iter().any(|part| part.name == top_plate_name) {
+            dimensioned_bodies.push(top_plate_name);
+        }
+        if let Some(stud) = parts.iter().find(|part|
+            part.name.starts_with(prefix) && part.name.contains("— стойка ")
+        ) {
+            dimensioned_bodies.push(stud.name.clone());
+        }
+        for opening_kind in ["дверь", "окно"] {
+            let opening_prefix = format!("{prefix} — {opening_kind}");
+            if let Some(header) = parts.iter().find(|part|
+                part.name.starts_with(&opening_prefix) && part.name.ends_with("перемычка")
+            ) {
+                dimensioned_bodies.push(header.name.clone());
+            }
+        }
+        dimensioned_bodies.sort();
+        dimensioned_bodies.dedup();
+
+        let mut dimension_results = Vec::new();
+        for body in dimensioned_bodies {
+            match commands::run("drawing.dimension.from_model", &json!({
+                "view": view_id,
+                "body": body
+            }).to_string()) {
+                Ok(result) => {
+                    let parsed: Value = serde_json::from_str(&result).unwrap_or_else(|_| json!({"ответ": result}));
+                    dimension_results.push(json!({"деталь": body, "результат": parsed}));
+                }
+                Err(_) => {
+                    dimension_results.push(json!({"деталь": body, "статус": "размеры не добавлены"}));
+                }
+            }
+        }
 
         created.push(json!({
             "лист": sheet_name,
             "направление": direction,
-            "вид": view
+            "вид": view_json,
+            "размеры_деталей": dimension_results
         }));
     }
     Ok(created)
