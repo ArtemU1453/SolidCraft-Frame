@@ -28,7 +28,7 @@ fn record_material_member(name: &str, length: f64, width: f64, height: f64, star
 }
 fn geometry_contact_register_json(parts: &[MaterialPart]) -> Value {
     const TOLERANCE_MM: f64 = 0.1;
-    const MAX_DETAILS: usize = 240;
+    const MAX_DETAILS: usize = 80;
     let boxes: Vec<(&MaterialPart, [f64; 3], [f64; 3], bool)> = parts.iter().filter_map(|part| {
         if let Some(min) = part.corner {
             Some((part, min, [min[0]+part.length, min[1]+part.width, min[2]+part.height], false))
