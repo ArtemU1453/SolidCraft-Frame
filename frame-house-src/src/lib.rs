@@ -1074,7 +1074,6 @@ fn build_wall_drawings(
         ("Правая", "Правая стена", None, "right",
             depth - 2.0 * sd, [width - sd, sd, 0.0], false, right),
     ];
-    let frame_member_bodies = ["Стропило", "Коньковая доска", "Затяжка", "Укосина стены"];
     let mut created = Vec::new();
 
     for (label, prefix, gable_prefix, direction, wall_length, origin, along_x, openings) in walls {
@@ -1084,9 +1083,8 @@ fn build_wall_drawings(
                     || gable_prefix.map(|gable| part.name.starts_with(gable)).unwrap_or(false);
                 !belongs_to_wall
             })
-            .map(|part| part.name.clone())
+            .map(|part| part.body_name.clone())
             .collect();
-        hidden_names.extend(frame_member_bodies.iter().map(|name| (*name).to_string()));
         hidden_names.sort();
         hidden_names.dedup();
 
@@ -1299,11 +1297,14 @@ fn build_detail_sheet(
     dimension_parts: bool,
 ) -> Result<Value, PluginError> {
     let mut hidden_names: Vec<String> = parts.iter()
-        .filter(|part| !visible_prefixes.iter().any(|prefix| part.name.starts_with(prefix)))
-        .map(|part| part.name.clone())
+        .filter(|part| {
+            !visible_prefixes.iter().any(|prefix| part.name.starts_with(prefix))
+                && !visible_bodies.iter().any(|visible| part.body_name.starts_with(visible))
+        })
+        .map(|part| part.body_name.clone())
         .collect();
     for body in ["Стропило", "Коньковая доска", "Затяжка", "Укосина стены"] {
-        if !visible_bodies.iter().any(|visible| visible == body) {
+        if !visible_bodies.iter().any(|visible| body.starts_with(visible)) {
             hidden_names.push(body.to_string());
         }
     }
@@ -1337,7 +1338,7 @@ fn build_detail_sheet(
                         || part.name.ends_with("перемычка")
                         || part.name.ends_with("подоконная доска"))
             })
-            .map(|part| part.name.clone())
+            .map(|part| part.body_name.clone())
             .collect()
     } else {
         Vec::new()
@@ -1523,7 +1524,7 @@ fn build_wall_bracing(
             &brace_members
         )?;
         for member in &brace_members {
-            record_material_member(&member.body_name, &member.body_name, "brace", member.length,
+            record_material_member(&member.display_name, &member.body_name, "brace", member.length,
                 brace_width, brace_height, member.start, member.end);
         }
     } else {
@@ -1604,7 +1605,7 @@ fn build_gable_roof(
         &rafter_members
     )?;
     for member in &rafter_members {
-        record_material_member(&member.body_name, &member.body_name, "rafter", member.length,
+        record_material_member(&member.display_name, &member.body_name, "rafter", member.length,
             rafter_width, rafter_height, member.start, member.end);
     }
 
@@ -1630,7 +1631,7 @@ fn build_gable_roof(
         json!({"kind":"bar","width":rafter_width,"height":rafter_height}),
         std::slice::from_ref(&ridge_member)
     )?;
-    record_material_member(&ridge_member.body_name, &ridge_member.body_name, "ridge", ridge_member.length,
+    record_material_member(&ridge_member.display_name, &ridge_member.body_name, "ridge", ridge_member.length,
         rafter_width, rafter_height, ridge_member.start, ridge_member.end);
 
     let mut tie_count = 0u32;
@@ -1667,7 +1668,7 @@ fn build_gable_roof(
         )?;
         tie_count = tie_members.len() as u32;
         for member in &tie_members {
-            record_material_member(&member.body_name, &member.body_name, "collar_tie", member.length,
+            record_material_member(&member.display_name, &member.body_name, "collar_tie", member.length,
                 tie_width, tie_height, member.start, member.end);
         }
     }
