@@ -1,7 +1,7 @@
 {
   "id": "solidcraft-frame",
   "name": "Каркасное строительство",
-  "version": "2.6.0",
+  "version": "2.6.1",
   "description": "Параметрическое проектирование каркасных домов, ведомости, чертежи и точная проверка геометрических зон соединений.",
   "capabilities": [
     "commands@0.2"
@@ -23,7 +23,7 @@
       "drawing.dimension.add",
       "parts.library",
       "inspect.measure",
-      "inspect.clearance"
+      "inspect.interference"
     ],
     "entries": [
       {
