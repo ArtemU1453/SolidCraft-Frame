@@ -173,6 +173,30 @@ fn material_schedule_json(stock_length: f64, saw_kerf: f64) -> Value {
     })
 }
 
+fn inspect_fastener_catalog(enabled: bool) -> Value {
+    if !enabled {
+        return json!({"проверка":"Отключена пользователем"});
+    }
+    match commands::run("parts.library", "{}") {
+        Ok(raw) => match serde_json::from_str::<Value>(&raw) {
+            Ok(catalog) => json!({
+                "проверка":"Каталог получен из SolidCraft",
+                "данные":catalog,
+                "примечание":"Это перечень стандартных деталей, доступных в текущей библиотеке SolidCraft. Наличие позиции не означает, что она подходит для конкретного несущего узла."
+            }),
+            Err(error) => json!({
+                "проверка":"Команда выполнена, но ответ каталога не удалось разобрать",
+                "ошибка":error.to_string()
+            })
+        },
+        Err(error) => json!({
+            "проверка":"Каталог стандартных деталей недоступен",
+            "ошибка":format!("{error:?}"),
+            "примечание":"Генерация каркаса продолжена без каталога. Проверьте поддержку parts.library в установленной версии SolidCraft."
+        })
+    }
+}
+
 fn assembly_joint_schedule_json() -> Value {
     let parts = MATERIAL_PARTS.with(|items| items.borrow().clone());
     let count = |predicate: &dyn Fn(&str) -> bool| -> u32 {
@@ -464,7 +488,8 @@ impl Guest for Plugin {
             "суммарная_длина_пиломатериала_м": material_schedule["суммарная_длина_пиломатериала_м"].clone(),
             "ориентировочный_объём_м3": material_schedule["ориентировочный_объём_м3"].clone(),
             "реестр_крепёжных_узлов": material_schedule["реестр_крепёжных_узлов"].clone(),
-            "ведомость_монтажных_узлов": joint_schedule.clone()
+            "ведомость_монтажных_узлов": joint_schedule.clone(),
+            "каталог_стандартного_крепежа": fastener_catalog.clone()
         });
         let metadata_saved = if material_metadata.to_string().len() <= 60 * 1024 {
             commands::run("document.metadata.set", &json!({
@@ -475,6 +500,9 @@ impl Guest for Plugin {
         } else {
             false
         };
+
+        let inspect_catalog = p["inspect_fastener_catalog"].as_bool().unwrap_or(true);
+        let fastener_catalog = inspect_fastener_catalog(inspect_catalog);
 
         let (drawing_created, wall_drawings, detail_drawings) = if create_general_drawing {
             let general = commands::run("drawing.create", &json!({
@@ -524,6 +552,7 @@ impl Guest for Plugin {
             "ведомость_пиломатериалов": material_schedule,
             "реестр_крепёжных_узлов": material_schedule["реестр_крепёжных_узлов"].clone(),
             "ведомость_монтажных_узлов": joint_schedule,
+            "каталог_стандартного_крепежа": fastener_catalog,
             "точная_ведомость_сохранена_в_документе": metadata_saved,
             "чертёж_общего_вида": drawing_created,
             "чертежи_отдельных_стен": wall_drawings,
