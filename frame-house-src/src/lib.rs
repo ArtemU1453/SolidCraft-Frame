@@ -1145,7 +1145,8 @@ impl Guest for Plugin {
                 )?;
                 sheets.extend(build_node_type_detail_drawings(
                     &material_parts,
-                    p["node_sheet_offset"].as_u64().unwrap_or(0).min(usize::MAX as u64) as usize
+                    p["node_sheet_offset"].as_u64().unwrap_or(0).min(usize::MAX as u64) as usize,
+                    &component_assembly
                 ));
                 sheets
             } else {
@@ -1532,6 +1533,14 @@ fn build_solidcraft_components(parts: &[MaterialPart]) -> Value {
             "сборок": assemblies.len(),
             "подсборок": subassemblies
         });
+    }
+
+    let occurrence_paths = component_occurrence_paths(&verification);
+    let mut paths_by_body = serde_json::Map::new();
+    for (body, component) in &part_component_by_body {
+        if let Some(path) = occurrence_paths.get(component) {
+            paths_by_body.insert(body.clone(), json!({"component":component,"path":path}));
+        }
     }
 
     json!({
@@ -2128,7 +2137,55 @@ fn build_detail_sheet(
     }))
 }
 
-fn build_node_type_detail_drawings(parts: &[MaterialPart], start_index: usize) -> Vec<Value> {
+fn component_occurrence_paths(tree: &Value) -> BTreeMap<u64, Vec<u64>> {
+    let nodes = tree["components"].as_array().cloned().unwrap_or_default();
+    let parents: BTreeMap<u64, u64> = nodes.iter()
+        .filter_map(|node| Some((node["id"].as_u64()?, node["parent"].as_u64().unwrap_or(0))))
+        .collect();
+    let mut occurrence_by_component = BTreeMap::<u64, u64>::new();
+    for node in &nodes {
+        if let Some(occurrences) = node["occurrences"].as_array() {
+            for occurrence in occurrences {
+                if let (Some(component), Some(id)) =
+                    (occurrence["component"].as_u64(), occurrence["id"].as_u64()) {
+                    occurrence_by_component.insert(component, id);
+                }
+            }
+        }
+    }
+
+    let mut paths = BTreeMap::<u64, Vec<u64>>::new();
+    for component in parents.keys().copied() {
+        if component == 0 { continue; }
+        let mut current = component;
+        let mut reverse_path = Vec::new();
+        let mut visited = BTreeSet::new();
+        let mut complete = true;
+        while current != 0 && visited.insert(current) {
+            let Some(occurrence) = occurrence_by_component.get(&current).copied() else {
+                complete = false;
+                break;
+            };
+            reverse_path.push(occurrence);
+            let Some(parent) = parents.get(&current).copied() else {
+                complete = false;
+                break;
+            };
+            current = parent;
+        }
+        if complete && current == 0 && !reverse_path.is_empty() {
+            reverse_path.reverse();
+            paths.insert(component, reverse_path);
+        }
+    }
+    paths
+}
+
+fn build_node_type_detail_drawings(
+    parts: &[MaterialPart],
+    start_index: usize,
+    component_assembly: &Value
+) -> Vec<Value> {
     let registry = assembly_node_registry_json(parts);
     let Some(nodes) = registry["узлы"].as_array() else { return Vec::new(); };
     let total_candidates = nodes.len();
@@ -2137,13 +2194,12 @@ fn build_node_type_detail_drawings(parts: &[MaterialPart], start_index: usize) -
         ("front", "Фасад"),
         ("right", "Торцевой вид")
     ];
-    // Не более 30 листов за команду: 10 узлов × 3 вида.
-    // Остаток явно отражается в отчёте и может быть выпущен следующим запуском.
     let node_limit = 10usize;
     let mut created = Vec::new();
     let mut successful_sheets = 0usize;
     let mut failed_sheets = 0usize;
     let mut processed_nodes = 0usize;
+    let mut total_balloons = 0usize;
 
     for node in nodes.iter().skip(start_index).take(node_limit) {
         let node_type = node["код_типа"].as_str().unwrap_or("UNKNOWN").to_string();
@@ -2178,6 +2234,11 @@ fn build_node_type_detail_drawings(parts: &[MaterialPart], start_index: usize) -
         let title = node["наименование"].as_str().unwrap_or("Монтажный узел");
         let assembly = node["сборка"].as_str().unwrap_or("Не определена");
         let subassembly = node["подсборка"].as_str().unwrap_or("Не определена");
+        let subassembly_id = node["подсборка_id"].as_str().unwrap_or("");
+        let subassembly_component = component_assembly["подсборки"].as_array()
+            .and_then(|items| items.iter().find(|item|
+                item["подсборка_id"].as_str() == Some(subassembly_id)))
+            .and_then(|item| item["component"].as_u64());
         let participant_rows: Vec<String> = participants.iter().map(|part| format!(
             "{} | {} | {}×{} мм | длина {} мм",
             part.mark, part.name, schedule_mm(part.width), schedule_mm(part.height), schedule_mm(part.length)
@@ -2230,6 +2291,108 @@ fn build_node_type_detail_drawings(parts: &[MaterialPart], start_index: usize) -
                 dimensions.push(json!({"статус":"не получен ID вида; ассоциативные размеры не запрошены"}));
             }
 
+            let parts_list = if let (Some(component), Some(_view)) = (subassembly_component, view_id) {
+                match commands::run("drawing.table.add", &json!({
+                    "sheet": sheet_name,
+                    "kind": "parts_list",
+                    "set": {
+                        "list": {"component": component, "levels": "flat", "group_by": "definition"},
+                        "columns": native_schedule_columns(),
+                        "row_height_mm": 6.0,
+                        "cap_mm": 2.2
+                    }
+                }).to_string()) {
+                    Ok(raw) => {
+                        let parsed: Value = serde_json::from_str(&raw)
+                            .unwrap_or_else(|_| json!({"ответ":raw}));
+                        let table_id = parsed["table"].as_str().map(str::to_string);
+                        let inspection = if let Some(id) = table_id.as_deref() {
+                            match commands::run("drawing.table.inspect", &json!({"table":id}).to_string()) {
+                                Ok(reply) => serde_json::from_str::<Value>(&reply)
+                                    .unwrap_or_else(|_| json!({"ответ":reply})),
+                                Err(error) => json!({"статус":"не удалось проверить ведомость","причина":error.to_string()})
+                            }
+                        } else {
+                            json!({"статус":"SolidCraft не вернул ID ведомости"})
+                        };
+                        json!({"статус":"ведомость создана","таблица":parsed,"id":table_id,"проверка":inspection})
+                    },
+                    Err(error) => json!({"статус":"не удалось создать нативную ведомость","причина":error.to_string()})
+                }
+            } else {
+                json!({"статус":"пропуск","причина":"не найдена подсборка компонентов или ID вида"})
+            };
+            let table_id = parts_list["id"].as_str().map(str::to_string);
+            let mut balloons = Vec::new();
+            if let (Some(view_id), Some(table_id)) = (view_id, table_id.as_deref()) {
+                for (index, part) in participants.iter().enumerate() {
+                    let Some(corner) = part.corner else {
+                        balloons.push(json!({
+                            "деталь":part.body_name,
+                            "марка":part.mark,
+                            "статус":"пропуск: для балки по оси не рассчитана подтверждённая точка ребра"
+                        }));
+                        continue;
+                    };
+                    let component_path = component_assembly["пути_размещений_деталей"]
+                        [&part.body_name]["path"].as_array();
+                    let Some(path) = component_path else {
+                        balloons.push(json!({
+                            "деталь":part.body_name,
+                            "марка":part.mark,
+                            "статус":"пропуск: не найден путь размещения компонента"
+                        }));
+                        continue;
+                    };
+                    let edge_point = [
+                        corner[0] + part.length / 2.0,
+                        corner[1],
+                        corner[2]
+                    ];
+                    let at = if index % 2 == 0 { json!([-85.0, 65.0]) } else { json!([85.0, 65.0]) };
+                    match commands::run("drawing.balloon.add", &json!({
+                        "view": view_id,
+                        "edge": {"point":edge_point,"path":path},
+                        "at": at,
+                        "parts_list": table_id,
+                        "at_edge": "middle"
+                    }).to_string()) {
+                        Ok(raw) => {
+                            let parsed: Value = serde_json::from_str(&raw)
+                                .unwrap_or_else(|_| json!({"ответ":raw}));
+                            let balloon_id = parsed["balloon"].as_str();
+                            let inspection = if let Some(id) = balloon_id {
+                                match commands::run("drawing.balloon.inspect", &json!({"balloon":id}).to_string()) {
+                                    Ok(reply) => serde_json::from_str::<Value>(&reply)
+                                        .unwrap_or_else(|_| json!({"ответ":reply})),
+                                    Err(error) => json!({"статус":"не удалось проверить выноску","причина":error.to_string()})
+                                }
+                            } else {
+                                json!({"статус":"SolidCraft не вернул ID выноски"})
+                            };
+                            if balloon_id.is_some() { total_balloons += 1; }
+                            balloons.push(json!({
+                                "деталь":part.body_name,
+                                "марка":part.mark,
+                                "статус":"команда выноски выполнена",
+                                "ответ":parsed,
+                                "проверка":inspection
+                            }));
+                        },
+                        Err(error) => balloons.push(json!({
+                            "деталь":part.body_name,
+                            "марка":part.mark,
+                            "статус":"выноска не добавлена",
+                            "причина":error.to_string()
+                        }))
+                    }
+                }
+            } else {
+                balloons.push(json!({
+                    "статус":"выноски не создавались: отсутствует нативная ведомость или ID вида"
+                }));
+            }
+
             let note_status = match commands::run("drawing.note.add", &json!({
                 "anchor": {"sheet": sheet_name},
                 "at": [15.0, 270.0],
@@ -2252,6 +2415,8 @@ fn build_node_type_detail_drawings(parts: &[MaterialPart], start_index: usize) -
                 object.insert("вид_листа".into(), json!(view_label));
                 object.insert("участники".into(), json!(marks));
                 object.insert("размеры_участников".into(), json!(dimensions));
+                object.insert("нативная_ведомость".into(), parts_list);
+                object.insert("позиционные_выноски".into(), json!(balloons));
                 object.insert("примечание".into(), note_status);
                 object.insert("статус_узла".into(), json!("предварительный; требует проверки"));
             }
@@ -2268,12 +2433,13 @@ fn build_node_type_detail_drawings(parts: &[MaterialPart], start_index: usize) -
         "обработано_узлов": processed_nodes,
         "создано_листов": successful_sheets,
         "ошибок_и_пропусков": failed_sheets,
+        "позиционных_выносок_добавлено": total_balloons,
         "начальный_индекс": start_index,
         "не_обработано_узлов_до_начала_пакета": start_index.min(total_candidates),
         "не_обработано_узлов_после_пакета": total_candidates.saturating_sub(start_index.saturating_add(node_limit)),
         "лимит_узлов_за_один_запуск": node_limit,
         "виды_на_узел": ["Изометрия", "Фасад", "Торцевой вид"],
-        "примечание": "Каждый лист относится к отдельному геометрическому кандидату. Кандидат не подтверждает правильность соединения; крепёж не назначен. Размеры добавляются только при успешном ответе SolidCraft."
+        "примечание": "Выноски связываются с нативной ведомостью SolidCraft и добавляются только для деталей с рассчитанной точкой ребра и подтверждённым путём размещения. Не поддержанные геометрические случаи отражаются как пропуски."
     }));
     created
 }
