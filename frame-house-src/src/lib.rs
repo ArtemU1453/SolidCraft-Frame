@@ -88,6 +88,44 @@ fn exact_interference_json(initial_body_names: &[String], parts: &[MaterialPart]
     })
 }
 
+fn annotate_boolean_status(geometry: &mut Value, exact: &Value) {
+    let pair_key = |a: &str, b: &str| {
+        if a <= b { (a.to_string(), b.to_string()) } else { (b.to_string(), a.to_string()) }
+    };
+    let hits: BTreeSet<(String, String)> = exact["точные_пересечения"].as_array().into_iter().flatten()
+        .filter_map(|item| Some(pair_key(item["a"].as_str()?, item["b"].as_str()?))).collect();
+    let unchecked: BTreeSet<(String, String)> = exact["не_проверено"].as_array().into_iter().flatten()
+        .filter_map(|item| Some(pair_key(item["a"].as_str()?, item["b"].as_str()?))).collect();
+    let complete = exact["статус"].as_str() == Some("выполнено")
+        && !exact["бюджет_превышен"].as_bool().unwrap_or(true)
+        && !exact["усечено"].as_bool().unwrap_or(true)
+        && exact["пар_не_проверено"].as_u64().unwrap_or(1) == 0
+        && exact["пар_пропущено_из-за_лимита"].as_u64().unwrap_or(1) == 0
+        && exact["пересечений_не_поместилось"].as_u64().unwrap_or(1) == 0
+        && exact["непроверенных_записей_не_поместилось"].as_u64().unwrap_or(1) == 0;
+    for key in ["контакты", "пересечения"] {
+        if let Some(items) = geometry[key].as_array_mut() {
+            for item in items {
+                let a = item["имя_тела_а"].as_str().unwrap_or("");
+                let b = item["имя_тела_б"].as_str().unwrap_or("");
+                let pair = pair_key(a, b);
+                let status = if a.is_empty() || b.is_empty() {
+                    "имя_тела_не_определено"
+                } else if hits.contains(&pair) {
+                    "объёмное_пересечение_подтверждено"
+                } else if unchecked.contains(&pair) {
+                    "пара_не_проверена"
+                } else if complete {
+                    "объёмное_пересечение_не_обнаружено"
+                } else {
+                    "результат_не_определён"
+                };
+                item["результат_boolean"] = json!(status);
+            }
+        }
+    }
+}
+
 fn classify_geometric_contact(a: &MaterialPart, b: &MaterialPart, approximate: bool)
     -> (&'static str, &'static str, &'static str, &'static str) {
     let (left, right) = if a.role <= b.role { (a.role, b.role) } else { (b.role, a.role) };
@@ -691,8 +729,9 @@ impl Guest for Plugin {
         }
 
         let material_parts = MATERIAL_PARTS.with(|items| items.borrow().clone());
-        let geometric_register = geometry_contact_register_json(&material_parts);
+        let mut geometric_register = geometry_contact_register_json(&material_parts);
         let exact_interference = exact_interference_json(&initial_body_names, &material_parts);
+        annotate_boolean_status(&mut geometric_register, &exact_interference);
         let material_schedule = material_schedule_json(stock_length, saw_kerf);
         let joint_schedule = assembly_joint_schedule_json();
         let inspect_catalog = p["inspect_fastener_catalog"].as_bool().unwrap_or(true);
