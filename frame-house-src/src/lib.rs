@@ -1128,13 +1128,18 @@ fn build_material_schedule_drawings() -> Vec<Value> {
         for (page_index, chunk) in items.chunks(20).enumerate() {
             let page = page_index + 1;
             let sheet_name = format!("Спецификация — {assembly_id}-{subassembly_id} — {page}");
+            let mut page_length_m = 0.0;
+            let mut page_volume_m3 = 0.0;
             let mut lines = vec![
                 format!("ВЕДОМОСТЬ ДЕТАЛЕЙ — {assembly_name}"),
                 format!("Подсборка: {subassembly_name} ({subassembly_id})"),
+                format!("Позиций в подсборке: {total}. Лист {page}."),
                 "Поз. | Марка | Наименование | Сечение, мм | Длина, мм".to_string(),
                 "--------------------------------------------------------------------------".to_string()
             ];
             for (index, part) in chunk.iter().enumerate() {
+                page_length_m += part.length.max(part.width).max(part.height) / 1000.0;
+                page_volume_m3 += part.length * part.width * part.height / 1_000_000_000.0;
                 let mut section = [part.width, part.height];
                 section.sort_by(|a, b| a.total_cmp(b));
                 let length = part.length;
@@ -1149,13 +1154,15 @@ fn build_material_schedule_drawings() -> Vec<Value> {
                 ));
             }
             lines.push("".to_string());
-            lines.push(format!("Деталей в подсборке: {total}. Лист {page}."));
-            lines.push("Длины и сечения приведены по геометрической модели; крепёж и несущая способность требуют отдельного расчёта.".to_string());
+            lines.push(format!("Итого на листе: {} деталей; суммарная длина {:.2} м; ориентировочный объём {:.4} м³.",
+                chunk.len(), page_length_m, page_volume_m3));
+            lines.push("Длины и сечения приведены по геометрической модели. Объём ориентировочный; крепёж и несущая способность требуют отдельного расчёта.".to_string());
             let content = lines.join("\n");
 
             let result = (|| -> Result<Value, PluginError> {
                 commands::run("drawing.sheet.add", &json!({
                     "name": sheet_name,
+                    "size": {"standard": "a3"},
                     "orientation": "landscape"
                 }).to_string())?;
                 let note = commands::run("drawing.note.add", &json!({
