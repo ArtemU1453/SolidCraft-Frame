@@ -36,6 +36,54 @@ fn current_body_names() -> Result<Vec<String>, PluginError> {
 fn newly_created_body_names(before: &[String]) -> Result<Vec<String>, PluginError> {
     Ok(current_body_names()?.into_iter().filter(|name| !before.contains(name)).collect())
 }
+fn exact_interference_json(initial_body_names: &[String], parts: &[MaterialPart]) -> Value {
+    let names = match newly_created_body_names(initial_body_names) {
+        Ok(names) => names,
+        Err(error) => return json!({"статус":"недоступно","ошибка":error.to_string(),
+            "предупреждение":"Не удалось получить фактический список тел для точной проверки."}),
+    };
+    if names.len() < 2 {
+        return json!({"статус":"не_требуется","тел_создано":names.len(),"точных_пересечений":0,
+            "предупреждение":"Для точной проверки пересечений требуется не менее двух тел."});
+    }
+    let raw = match commands::run("inspect.interference", &json!({"bodies":names,"budget_s":2.0}).to_string()) {
+        Ok(raw) => raw,
+        Err(error) => return json!({"статус":"ошибка","тел_создано":names.len(),"ошибка":error.to_string(),
+            "предупреждение":"Точная проверка объёмных пересечений не выполнена; геометрические зоны остаются предварительными кандидатами."}),
+    };
+    let value: Value = match serde_json::from_str(&raw) {
+        Ok(value) => value,
+        Err(error) => return json!({"статус":"ошибка_ответа","тел_создано":names.len(),"ошибка":error.to_string(),
+            "предупреждение":"Не удалось разобрать результат точной проверки пересечений."}),
+    };
+    let by_body: BTreeMap<&str, &MaterialPart> = parts.iter().filter(|part| !part.body_name.is_empty())
+        .map(|part| (part.body_name.as_str(), part)).collect();
+    let enrich = |raw: &Value| {
+        let mut item = raw.clone();
+        let a = raw["a"].as_str().unwrap_or("");
+        let b = raw["b"].as_str().unwrap_or("");
+        if let Some(part) = by_body.get(a) { item["деталь_а"] = json!(part.name); item["роль_детали_а"] = json!(part.role); }
+        if let Some(part) = by_body.get(b) { item["деталь_б"] = json!(part.name); item["роль_детали_б"] = json!(part.role); }
+        item
+    };
+    let all_hits = value["interferences"].as_array().cloned().unwrap_or_default();
+    let all_unchecked = value["unchecked"].as_array().cloned().unwrap_or_default();
+    let exact_hits: Vec<Value> = all_hits.iter().take(80).map(enrich).collect();
+    let unchecked: Vec<Value> = all_unchecked.iter().take(80).map(enrich).collect();
+    json!({
+        "статус":"выполнено","метод":"inspect.interference — точное Boolean-пересечение фактических тел SolidCraft",
+        "тел_создано":names.len(),"тел_проверено":value["checked"],"точных_пересечений":value["count"],
+        "пересечений_показано":exact_hits.len(),"пересечений_не_поместилось":all_hits.len().saturating_sub(exact_hits.len()),
+        "пар_кандидатов":value["pairs_candidate"],"пар_проверено_boolean":value["pairs_intersected"],
+        "пар_отсеяно_без_boolean":value["pairs_cleared"],"пар_не_проверено":value["pairs_not_checked"],
+        "пар_исключено":value["pairs_excluded"],"пар_пропущено_из-за_лимита":value["skipped_pairs"],
+        "усечено":value["truncated"],"бюджет_превышен":value["budget_exceeded"],"время_мс":value["ms"],
+        "точные_пересечения":exact_hits,"не_проверено":unchecked,
+        "непроверенных_записей_не_поместилось":all_unchecked.len().saturating_sub(unchecked.len()),
+        "предупреждение":"Проверяется объёмное Boolean-пересечение закрытых тел. Касание без общего объёма сюда не попадает; такие зоны остаются в отдельном реестре кандидатов. Незавершённые пары и превышение лимита нельзя трактовать как отсутствие пересечения."
+    })
+}
+
 fn classify_geometric_contact(a: &MaterialPart, b: &MaterialPart, approximate: bool)
     -> (&'static str, &'static str, &'static str, &'static str) {
     let (left, right) = if a.role <= b.role { (a.role, b.role) } else { (b.role, a.role) };
@@ -189,68 +237,10 @@ fn geometry_contact_register_json(parts: &[MaterialPart]) -> Value {
         "записей_контактов_не_поместилось":ct.saturating_sub(shown_contacts.len()),
         "записей_пересечений_не_поместилось":it.saturating_sub(shown_intersections.len()),
         "контакты":shown_contacts,"пересечения":shown_intersections,
-        "точные_пары_для_проверки":exact_pairs,"точных_пар_всего":exact_pairs_total,
-        "точных_пар_не_поместилось":exact_pairs_omitted,"пар_без_имени_тела":pairs_without_body_name,
         "сводка_классификации":classification_summary,"не_классифицировано":unclassified_count,
         "предупреждение":"Роли задаются явно в функциях построения деталей, а не выводятся из их названий. Контактные зоны рассчитаны по ограничивающим оболочкам: для solid.box — AABB, для frame.member — консервативная оболочка по оси и максимальному радиусу профиля. Возможны ложные кандидаты; зоны требуют визуальной проверки. Координаты зон не являются точками установки крепежа. Крепёж, пригодность узла и несущая способность не рассчитываются."
     })
 }
-fn exact_clearance_json(geometry: &Value, parts: &[MaterialPart]) -> Value {
-    let pairs = geometry["точные_пары_для_проверки"].as_array().cloned().unwrap_or_default();
-    let omitted_pairs = geometry["точных_пар_не_поместилось"].as_u64().unwrap_or(0);
-    if pairs.is_empty() {
-        return json!({"статус":"не_требуется","пар_кандидатов":0,"пар_не_поместилось":omitted_pairs,
-            "предупреждение":"Не найдено пар тел с возможным контактом по ограничивающим оболочкам."});
-    }
-    let raw = match commands::run("inspect.clearance", &json!({"pairs":pairs,"clearance":0.5,"tolerance":0.1}).to_string()) {
-        Ok(raw) => raw,
-        Err(error) => return json!({"статус":"ошибка","пар_кандидатов":pairs.len(),"пар_не_поместилось":omitted_pairs,
-            "ошибка":error.to_string(),"предупреждение":"Точная проверка расстояний не выполнена; геометрические зоны остаются предварительными кандидатами."}),
-    };
-    let value: Value = match serde_json::from_str(&raw) {
-        Ok(value) => value,
-        Err(error) => return json!({"статус":"ошибка_ответа","пар_кандидатов":pairs.len(),"ошибка":error.to_string(),
-            "предупреждение":"Не удалось разобрать результат inspect.clearance."}),
-    };
-    let by_body: BTreeMap<&str, &MaterialPart> = parts.iter().filter(|part| !part.body_name.is_empty())
-        .map(|part| (part.body_name.as_str(), part)).collect();
-    let enrich = |raw: &Value| {
-        let mut item = raw.clone();
-        let a = raw["a"].as_str().unwrap_or("");
-        let b = raw["b"].as_str().unwrap_or("");
-        if let Some(part) = by_body.get(a) {
-            item["деталь_а"] = json!(part.name);
-            item["роль_детали_а"] = json!(part.role);
-        }
-        if let Some(part) = by_body.get(b) {
-            item["деталь_б"] = json!(part.name);
-            item["роль_детали_б"] = json!(part.role);
-        }
-        item
-    };
-    let overlaps_all = value["overlaps"].as_array().cloned().unwrap_or_default();
-    let near_all = value["near"].as_array().cloned().unwrap_or_default();
-    let unchecked_all = value["unchecked"].as_array().cloned().unwrap_or_default();
-    let overlaps: Vec<Value> = overlaps_all.iter().take(80).map(enrich).collect();
-    let near: Vec<Value> = near_all.iter().take(120).map(enrich).collect();
-    let unchecked: Vec<Value> = unchecked_all.iter().take(80).map(enrich).collect();
-    json!({
-        "статус":"выполнено",
-        "метод":"inspect.clearance — точные расстояния по граням и рёбрам, Boolean для объёмных пересечений",
-        "пар_кандидатов":pairs.len(),"пар_проверено":value["pairs_checked"],"пар_переиспользовано":value["pairs_reused"],
-        "пар_отсеяно_ограничивающими_оболочками":value["pairs_pruned"],
-        "пересечений_объёмов":overlaps_all.len(),"пересечений_показано":overlaps.len(),
-        "пересечений_не_поместилось":overlaps_all.len().saturating_sub(overlaps.len()),
-        "контактов_и_близких_пар":near_all.len(),"контактов_показано":near.len(),
-        "контактов_не_поместилось":near_all.len().saturating_sub(near.len()),
-        "пар_не_проверено":value["unchecked_count"],"не_проверено":unchecked,"непроверенных_показано":unchecked.len(),
-        "непроверенных_записей_не_поместилось":unchecked_all.len().saturating_sub(unchecked.len()),
-        "точных_пар_не_поместилось":omitted_pairs,"время_мс":value["ms"],
-        "пересечения":overlaps,"контакты_и_близкие_пары":near,
-        "предупреждение":"Проверяются только пары, найденные предварительным поиском оболочек. exact=true означает измерение по точной геометрии; exact=false — по отображающим сеткам. Незавершённые пары и пропущенные кандидаты нельзя трактовать как отсутствие контакта."
-    })
-}
-
 fn connection_register_json(parts: &[MaterialPart]) -> Value {
     let categories: [(&str, &[&str], &str); 11] = [
         ("Стойки стен и фронтонов — соединение с обвязками", &["wall_stud", "gable_stud"], "Тип крепежа и схема соединения назначаются проектом; проверить оба конца стойки."),
@@ -509,6 +499,7 @@ impl Guest for Plugin {
         reset_material_parts();
         let p: Value = serde_json::from_str(&params)
             .map_err(|e| invalid("params", format!("Не удалось прочитать параметры: {e}")))?;
+        let initial_body_names = current_body_names()?;
 
         let width = number(&p, "width", 8000.0)?;
         let depth = number(&p, "depth", 6000.0)?;
@@ -696,9 +687,8 @@ impl Guest for Plugin {
         }
 
         let material_parts = MATERIAL_PARTS.with(|items| items.borrow().clone());
-        let mut geometric_register = geometry_contact_register_json(&material_parts);
-        let exact_clearance = exact_clearance_json(&geometric_register, &material_parts);
-        if let Some(object) = geometric_register.as_object_mut() { object.remove("точные_пары_для_проверки"); }
+        let geometric_register = geometry_contact_register_json(&material_parts);
+        let exact_interference = exact_interference_json(&initial_body_names, &material_parts);
         let material_schedule = material_schedule_json(stock_length, saw_kerf);
         let joint_schedule = assembly_joint_schedule_json();
         let inspect_catalog = p["inspect_fastener_catalog"].as_bool().unwrap_or(true);
@@ -713,11 +703,11 @@ impl Guest for Plugin {
             "ориентировочный_объём_м3": material_schedule["ориентировочный_объём_м3"].clone(),
             "реестр_крепёжных_узлов": material_schedule["реестр_крепёжных_узлов"].clone(),
             "ведомость_монтажных_узлов": joint_schedule.clone(),
-            
+            "точная_проверка_пересечений": exact_interference.clone(),
             "геометрический_реестр_контактов": {
                 "реестр": geometric_register
             },
-            "точная_проверка_контактов": exact_clearance.clone(),
+            "точная_проверка_пересечений": exact_interference.clone(),
             "каталог_стандартного_крепежа": {
                 "выбранное_семейство": fastener_family,
                 "результат_запроса": fastener_catalog.clone()
@@ -741,10 +731,9 @@ impl Guest for Plugin {
                     registry[dropped_key] = json!(total.saturating_sub(shown));
                 }
             }
-            let exact_registry = &mut material_metadata["точная_проверка_контактов"];
+            let exact_registry = &mut material_metadata["точная_проверка_пересечений"];
             for (array_key, shown_key, total_key, dropped_key) in [
-                ("пересечения", "пересечений_показано", "пересечений_объёмов", "пересечений_не_поместилось"),
-                ("контакты_и_близкие_пары", "контактов_показано", "контактов_и_близких_пар", "контактов_не_поместилось"),
+                ("точные_пересечения", "пересечений_показано", "точных_пересечений", "пересечений_не_поместилось"),
                 ("не_проверено", "непроверенных_показано", "пар_не_проверено", "непроверенных_записей_не_поместилось")
             ] {
                 let total = exact_registry[total_key].as_u64().unwrap_or(0);
@@ -815,7 +804,7 @@ impl Guest for Plugin {
             "ведомость_пиломатериалов": material_schedule,
             "реестр_крепёжных_узлов": material_schedule["реестр_крепёжных_узлов"].clone(),
             "ведомость_монтажных_узлов": joint_schedule,
-            "точная_проверка_контактов": exact_clearance,
+            "точная_проверка_пересечений": exact_interference,
             "каталог_стандартного_крепежа": fastener_catalog,
             "точная_ведомость_сохранена_в_документе": metadata_saved,
             "размер_метаданных_байт": metadata_size_bytes,
