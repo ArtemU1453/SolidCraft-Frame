@@ -24,7 +24,7 @@ impl Guest for Plugin {
         }
 
         let mut csv = String::from(
-            "№;Наименование тела;Габарит X, мм;Габарит Y, мм;Габарит Z, мм;Объём, мм³;Замечание\r\n"
+            "\u{FEFF}№;Наименование тела;Габарит X, мм;Габарит Y, мм;Габарит Z, мм;Объём, мм³;Замечание\r\n"
         );
         let mut total_volume = 0.0_f64;
         let mut measured_count = 0_u32;
