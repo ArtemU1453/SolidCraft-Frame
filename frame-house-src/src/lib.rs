@@ -406,6 +406,54 @@ impl Guest for Plugin {
 
 
 
+fn build_wall_drawings() -> Result<Vec<Value>, PluginError> {
+    let parts = MATERIAL_PARTS.with(|items| items.borrow().clone());
+    let walls = [
+        ("Передняя", "Передняя стена", Some("Передний фронтон"), "front"),
+        ("Задняя", "Задняя стена", Some("Задний фронтон"), "back"),
+        ("Левая", "Левая стена", None, "left"),
+        ("Правая", "Правая стена", None, "right"),
+    ];
+    let frame_member_bodies = ["Стропило", "Коньковая доска", "Затяжка", "Укосина стены"];
+    let mut created = Vec::new();
+
+    for (label, prefix, gable_prefix, direction) in walls {
+        let mut hidden_names: Vec<String> = parts.iter()
+            .filter(|part| {
+                let belongs_to_wall = part.name.starts_with(prefix)
+                    || gable_prefix.map(|gable| part.name.starts_with(gable)).unwrap_or(false);
+                !belongs_to_wall
+            })
+            .map(|part| part.name.clone())
+            .collect();
+        hidden_names.extend(frame_member_bodies.iter().map(|name| (*name).to_string()));
+        hidden_names.sort();
+        hidden_names.dedup();
+
+        let hide_bodies: Vec<Value> = hidden_names.iter()
+            .map(|body| json!({"body": body}))
+            .collect();
+        let sheet_name = format!("Стена — {label}");
+        commands::run("drawing.sheet.add", &json!({
+            "name": sheet_name,
+            "orientation": "landscape"
+        }).to_string())?;
+
+        let view = commands::run("drawing.view.base", &json!({
+            "sheet": sheet_name,
+            "view": direction,
+            "hide_bodies": hide_bodies
+        }).to_string())?;
+
+        created.push(json!({
+            "лист": sheet_name,
+            "направление": direction,
+            "вид": view
+        }));
+    }
+    Ok(created)
+}
+
 fn build_wall_bracing(
     width: f64, depth: f64, wall_height: f64, sw: f64, sd: f64,
     bay_width: f64, brace_width: f64, brace_height: f64,
