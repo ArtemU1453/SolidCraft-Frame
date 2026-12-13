@@ -1243,7 +1243,7 @@ impl Guest for Plugin {
         let fastener_family = p["fastener_catalog_family"].as_str().unwrap_or("socket_head_cap_screw");
         let fastener_catalog = inspect_fastener_catalog(inspect_catalog, fastener_family);
         let mut material_metadata = json!({
-            "schema": 11,
+            "schema": 12,
             "граф_стен": wall_graph.clone(),
             "реестр_деталей": material_schedule["поштучная_ведомость"].clone(),
             "реестр_сборок": material_schedule["реестр_сборок"].clone(),
