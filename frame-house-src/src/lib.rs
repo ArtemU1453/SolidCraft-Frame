@@ -1502,7 +1502,7 @@ fn build_wall_bracing(
                 let index = brace_members.len() + 1;
                 brace_members.push(FrameMemberPath {
                     curve_id,
-                    body_name: format!("Укосина стены {index}"),
+                    body_name: format!("Укосина стены {index} — {name}"),
                     length: (dx*dx + dy*dy + dz*dz).sqrt(),
                     start: p1,
                     end: p2
