@@ -85,11 +85,13 @@ impl Guest for Plugin {
 
 fn export_material_schedule(schedule: &Value) -> String {
     let mut csv = String::from(
-        "\u{FEFF}№;Наименование детали;Имя тела SolidCraft;Семантическая роль;Длина, мм;Ширина сечения, мм;Высота сечения, мм;Количество\r\n"
+        "\u{FEFF}№;Марка;ID детали;Наименование детали;Имя тела SolidCraft;Семантическая роль;Длина, мм;Ширина сечения, мм;Высота сечения, мм;Количество\r\n"
     );
     let mut index = 1usize;
     if let Some(parts) = schedule["поштучная_ведомость"].as_array() {
         for part in parts {
+            let mark = part["марка"].as_str().unwrap_or("");
+            let part_id = part["id"].as_str().unwrap_or("");
             let name = part["наименование"].as_str().unwrap_or("Без названия");
             let body_name = part["имя_тела"].as_str().unwrap_or("");
             let role = part["роль"].as_str().unwrap_or("unclassified");
@@ -97,8 +99,9 @@ fn export_material_schedule(schedule: &Value) -> String {
             let width = part["ширина_сечения_мм"].as_f64().map(format_mm).unwrap_or_default();
             let height = part["высота_сечения_мм"].as_f64().map(format_mm).unwrap_or_default();
             csv.push_str(&format!(
-                "{};{};{};{};{};{};{};1\r\n",
-                index, csv_escape(name), csv_escape(body_name), csv_escape(role), length, width, height
+                "{};{};{};{};{};{};{};{};{};1\r\n",
+                index, csv_escape(mark), csv_escape(part_id), csv_escape(name), csv_escape(body_name),
+                csv_escape(role), length, width, height
             ));
             index += 1;
         }
