@@ -420,6 +420,58 @@ fn perimeter_wall_graph_json(width: f64, depth: f64, wall_height: f64, internal_
     wall_axis_graph_json(&all_walls)
 }
 
+// C27: адресный реестр геометрических кандидатов опирания дверных перемычек.
+fn door_header_support_register(parts: &[MaterialPart]) -> Value {
+    let headers: Vec<&MaterialPart> = parts.iter()
+        .filter(|part| part.role == "header" && part.name.contains("дверь"))
+        .collect();
+    let supports: Vec<&MaterialPart> = parts.iter()
+        .filter(|part| part.role == "jack_stud" && part.name.contains("дверь"))
+        .collect();
+    let mut contacts = Vec::<Value>::new();
+    let mut unmatched_headers = Vec::<String>::new();
+    let mut matched_supports = BTreeSet::<String>::new();
+
+    for header in &headers {
+        let mut header_matches = Vec::<Value>::new();
+        for support in &supports {
+            if let Some(point) = bounds_contact(header, support) {
+                matched_supports.insert(support.id.clone());
+                header_matches.push(json!({
+                    "опорная_деталь_id": support.id,
+                    "марка_опоры": support.mark,
+                    "имя_опоры": support.name,
+                    "координата_контакта_aabb_мм": point,
+                    "статус": "кандидат_геометрического_опирания"
+                }));
+            }
+        }
+        if header_matches.is_empty() { unmatched_headers.push(header.name.clone()); }
+        contacts.push(json!({
+            "перемычка_id": header.id,
+            "марка_перемычки": header.mark,
+            "имя_перемычки": header.name,
+            "опоры": header_matches,
+            "количество_кандидатов_опирания": header_matches.len()
+        }));
+    }
+    let unmatched_supports: Vec<String> = supports.iter()
+        .filter(|support| !matched_supports.contains(&support.id))
+        .map(|support| support.name.clone()).collect();
+    json!({
+        "схема": 1,
+        "назначение": "Проверка ожидаемых пар контакта дверных перемычек и опорных стоек по ограничивающим параллелепипедам деталей.",
+        "перемычек": headers.len(),
+        "опорных_слоёв": supports.len(),
+        "кандидатов_контакта": contacts.iter().map(|item| item["количество_кандидатов_опирания"].as_u64().unwrap_or(0)).sum::<u64>(),
+        "перемычки_без_найденной_опоры": unmatched_headers,
+        "опорные_слои_без_найденной_перемычки": unmatched_supports,
+        "соединения": contacts,
+        "статус": if headers.is_empty() { "нет_дверных_перемычек" } else if !unmatched_headers.is_empty() || !unmatched_supports.is_empty() { "требуется_проверка_геометрии" } else { "кандидаты_опирания_найдены" },
+        "ограничение": "Контакт вычислен по AABB с допуском 1 мм. Это не точная проверка поверхностей, не подтверждение площади опирания, крепежа или несущей способности."
+    })
+}
+
 fn assembly_node_registry_json(parts: &[MaterialPart]) -> Value {
     let mut nodes = Vec::<AssemblyNode>::new();
     for i in 0..parts.len() {
@@ -1532,6 +1584,7 @@ impl Guest for Plugin {
             "допуск_мм":0.1
         });
         let material_schedule = material_schedule_json(stock_length, saw_kerf);
+        let door_support_register = door_header_support_register(&material_parts);
         let joint_schedule = assembly_joint_schedule_json();
         let wall_graph = perimeter_wall_graph_json(width, depth, wall_height, &internal_walls);
         let wall_joint_register = wall_joint_work_register(&wall_graph);
@@ -1540,7 +1593,8 @@ impl Guest for Plugin {
         let fastener_family = p["fastener_catalog_family"].as_str().unwrap_or("socket_head_cap_screw");
         let fastener_catalog = inspect_fastener_catalog(inspect_catalog, fastener_family);
         let mut material_metadata = json!({
-            "schema": 17,
+            "schema": 18,
+            "реестр_опирания_дверных_перемычек": door_support_register.clone(),
             "граф_стен": wall_graph.clone(),
             "реестр_конструктивной_проработки_узлов": wall_joint_register.clone(),
             "пакеты_детализации_узлов": wall_joint_detail_register.clone(),
@@ -1669,6 +1723,7 @@ impl Guest for Plugin {
             "высота_перемычки_дверей_мм": door_header_height,
             "слоёв_дверной_перемычки": door_header_layers,
             "слоёв_опорных_стоек_дверей": door_support_layers,
+            "реестр_опирания_дверных_перемычек": door_support_register,
             "предупреждения_широких_проёмов": {
                 "проёмы_шире_2000мм": [
                     ("Передняя дверь", door), ("Задняя дверь", rear_door),
