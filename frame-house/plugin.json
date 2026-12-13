@@ -1,8 +1,8 @@
 {
   "id": "solidcraft-frame",
   "name": "Каркасное строительство",
-  "version": "0.2.0",
-  "description": "Параметрическое построение деревянного каркаса дома с дверными и оконными проёмами и их усилением.",
+  "version": "0.3.0",
+  "description": "Параметрическое построение каркасного дома с дверными и оконными проёмами на передней и задней стенах.",
   "capabilities": [
     "commands@0.2"
   ],
@@ -142,6 +142,72 @@
             "front_window_offset": {
               "type": "number",
               "title": "Отступ окна от левого края стены",
+              "default": 3000,
+              "minimum": 100,
+              "maximum": 20000,
+              "unit": "мм"
+            },
+            "rear_door_enabled": {
+              "type": "boolean",
+              "title": "Дверной проём на задней стене",
+              "default": false
+            },
+            "rear_door_width": {
+              "type": "number",
+              "title": "Ширина заднего дверного проёма",
+              "default": 900,
+              "minimum": 600,
+              "maximum": 2000,
+              "unit": "мм"
+            },
+            "rear_door_height": {
+              "type": "number",
+              "title": "Высота заднего дверного проёма",
+              "default": 2100,
+              "minimum": 1700,
+              "maximum": 2800,
+              "unit": "мм"
+            },
+            "rear_door_offset": {
+              "type": "number",
+              "title": "Отступ задней двери от левого края",
+              "default": 900,
+              "minimum": 100,
+              "maximum": 20000,
+              "unit": "мм"
+            },
+            "rear_window_enabled": {
+              "type": "boolean",
+              "title": "Оконный проём на задней стене",
+              "default": false
+            },
+            "rear_window_width": {
+              "type": "number",
+              "title": "Ширина заднего оконного проёма",
+              "default": 1200,
+              "minimum": 500,
+              "maximum": 3000,
+              "unit": "мм"
+            },
+            "rear_window_height": {
+              "type": "number",
+              "title": "Высота заднего оконного проёма",
+              "default": 1200,
+              "minimum": 500,
+              "maximum": 2200,
+              "unit": "мм"
+            },
+            "rear_window_sill": {
+              "type": "number",
+              "title": "Высота заднего подоконника",
+              "default": 900,
+              "minimum": 300,
+              "maximum": 1800,
+              "unit": "мм"
+            },
+            "rear_window_offset": {
+              "type": "number",
+              "title": "Отступ заднего окна от левого края",
               "default": 3000,
               "minimum": 100,
               "maximum": 20000,
