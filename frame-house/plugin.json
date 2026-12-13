@@ -1,8 +1,8 @@
 {
   "id": "solidcraft-frame",
   "name": "Каркасное строительство",
-  "version": "0.3.0",
-  "description": "Параметрическое построение каркасного дома с дверными и оконными проёмами на передней и задней стенах.",
+  "version": "0.4.0",
+  "description": "Параметрическое построение каркасного дома с дверными и оконными проёмами на всех четырёх стенах.",
   "capabilities": [
     "commands@0.2"
   ],
@@ -208,6 +208,138 @@
             "rear_window_offset": {
               "type": "number",
               "title": "Отступ заднего окна от левого края",
+              "default": 3000,
+              "minimum": 100,
+              "maximum": 20000,
+              "unit": "мм"
+            },
+            "left_door_enabled": {
+              "type": "boolean",
+              "title": "Дверной проём на левой стене",
+              "default": false
+            },
+            "left_door_width": {
+              "type": "number",
+              "title": "Ширина двери на левой стене",
+              "default": 900,
+              "minimum": 600,
+              "maximum": 2000,
+              "unit": "мм"
+            },
+            "left_door_height": {
+              "type": "number",
+              "title": "Высота двери на левой стене",
+              "default": 2100,
+              "minimum": 1700,
+              "maximum": 2800,
+              "unit": "мм"
+            },
+            "left_door_offset": {
+              "type": "number",
+              "title": "Отступ двери от переднего края левой стены",
+              "default": 900,
+              "minimum": 100,
+              "maximum": 20000,
+              "unit": "мм"
+            },
+            "left_window_enabled": {
+              "type": "boolean",
+              "title": "Оконный проём на левой стене",
+              "default": false
+            },
+            "left_window_width": {
+              "type": "number",
+              "title": "Ширина окна на левой стене",
+              "default": 1200,
+              "minimum": 500,
+              "maximum": 3000,
+              "unit": "мм"
+            },
+            "left_window_height": {
+              "type": "number",
+              "title": "Высота окна на левой стене",
+              "default": 1200,
+              "minimum": 500,
+              "maximum": 2200,
+              "unit": "мм"
+            },
+            "left_window_sill": {
+              "type": "number",
+              "title": "Высота подоконника на левой стене",
+              "default": 900,
+              "minimum": 300,
+              "maximum": 1800,
+              "unit": "мм"
+            },
+            "left_window_offset": {
+              "type": "number",
+              "title": "Отступ окна от переднего края левой стены",
+              "default": 3000,
+              "minimum": 100,
+              "maximum": 20000,
+              "unit": "мм"
+            },
+            "right_door_enabled": {
+              "type": "boolean",
+              "title": "Дверной проём на правой стене",
+              "default": false
+            },
+            "right_door_width": {
+              "type": "number",
+              "title": "Ширина двери на правой стене",
+              "default": 900,
+              "minimum": 600,
+              "maximum": 2000,
+              "unit": "мм"
+            },
+            "right_door_height": {
+              "type": "number",
+              "title": "Высота двери на правой стене",
+              "default": 2100,
+              "minimum": 1700,
+              "maximum": 2800,
+              "unit": "мм"
+            },
+            "right_door_offset": {
+              "type": "number",
+              "title": "Отступ двери от переднего края правой стены",
+              "default": 900,
+              "minimum": 100,
+              "maximum": 20000,
+              "unit": "мм"
+            },
+            "right_window_enabled": {
+              "type": "boolean",
+              "title": "Оконный проём на правой стене",
+              "default": false
+            },
+            "right_window_width": {
+              "type": "number",
+              "title": "Ширина окна на правой стене",
+              "default": 1200,
+              "minimum": 500,
+              "maximum": 3000,
+              "unit": "мм"
+            },
+            "right_window_height": {
+              "type": "number",
+              "title": "Высота окна на правой стене",
+              "default": 1200,
+              "minimum": 500,
+              "maximum": 2200,
+              "unit": "мм"
+            },
+            "right_window_sill": {
+              "type": "number",
+              "title": "Высота подоконника на правой стене",
+              "default": 900,
+              "minimum": 300,
+              "maximum": 1800,
+              "unit": "мм"
+            },
+            "right_window_offset": {
+              "type": "number",
+              "title": "Отступ окна от переднего края правой стены",
               "default": 3000,
               "minimum": 100,
               "maximum": 20000,
