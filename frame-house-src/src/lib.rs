@@ -2125,20 +2125,40 @@ fn build_detail_sheet(
 fn build_node_type_detail_drawings(parts: &[MaterialPart]) -> Vec<Value> {
     let registry = assembly_node_registry_json(parts);
     let Some(nodes) = registry["узлы"].as_array() else { return Vec::new(); };
+    let total_candidates = nodes.len();
+    let sheet_limit = 32usize;
     let mut created = Vec::new();
-    let mut represented_types = BTreeSet::<String>::new();
+    let mut successful = 0usize;
+    let mut failed = 0usize;
 
-    // Первый выпуск: по одному реальному представителю каждого найденного типа.
-    // Это ограничивает время выполнения команды; выпуск всех экземпляров — следующий этап.
-    for node in nodes {
+    // Один лист на каждый физический кандидат. Ограничение защищает 10-секундный
+    // лимит команды SolidCraft; непросмотренный остаток явно возвращается в отчёте.
+    for node in nodes.iter().take(sheet_limit) {
         let node_type = node["код_типа"].as_str().unwrap_or("UNKNOWN").to_string();
-        if !represented_types.insert(node_type.clone()) { continue; }
-        let Some(ids) = node["participant_part_ids"].as_array() else { continue; };
+        let Some(ids) = node["participant_part_ids"].as_array() else {
+            failed += 1;
+            created.push(json!({
+                "node_id": node["node_id"],
+                "код_типа": node_type,
+                "статус": "пропуск: отсутствует список участников"
+            }));
+            continue;
+        };
         let participants: Vec<&MaterialPart> = ids.iter()
             .filter_map(Value::as_str)
             .filter_map(|id| parts.iter().find(|part| part.id == id))
             .collect();
-        if participants.len() < 2 { continue; }
+        if participants.len() < 2 {
+            failed += 1;
+            created.push(json!({
+                "node_id": node["node_id"],
+                "код_типа": node_type,
+                "статус": "пропуск: не найдены все детали-участники",
+                "найдено_участников": participants.len(),
+                "ожидалось_участников": ids.len()
+            }));
+            continue;
+        }
 
         let bodies: Vec<String> = participants.iter().map(|part| part.body_name.clone()).collect();
         let marks: Vec<String> = participants.iter().map(|part| part.mark.clone()).collect();
@@ -2148,8 +2168,10 @@ fn build_node_type_detail_drawings(parts: &[MaterialPart]) -> Vec<Value> {
         let mut result = match build_detail_sheet(&sheet_name, "iso", &[], &bodies, parts, false) {
             Ok(value) => value,
             Err(error) => {
+                failed += 1;
                 created.push(json!({
                     "лист": sheet_name,
+                    "node_id": node["node_id"],
                     "марка_узла": node_mark,
                     "код_типа": node_type,
                     "статус": "ошибка создания листа",
@@ -2179,13 +2201,19 @@ fn build_node_type_detail_drawings(parts: &[MaterialPart]) -> Vec<Value> {
                     }))
                 }
             }
+        } else {
+            dimensions.push(json!({"статус":"не получен ID вида; ассоциативные размеры не запрошены"}));
         }
 
         let assembly = node["сборка"].as_str().unwrap_or("Не определена");
         let subassembly = node["подсборка"].as_str().unwrap_or("Не определена");
+        let participant_rows: Vec<String> = participants.iter().map(|part| format!(
+            "{} | {} | {}×{} мм | длина {} мм",
+            part.mark, part.name, schedule_mm(part.width), schedule_mm(part.height), schedule_mm(part.length)
+        )).collect();
         let note_content = format!(
-            "МОНТАЖНЫЙ УЗЕЛ: {}\n{}\nСборка: {}\nПодсборка: {}\nУчастники: {}\nГеометрия: предварительный кандидат\nКрепёж: не назначен\nТребуется проверка проектировщиком.",
-            node_mark, title, assembly, subassembly, marks.join(", ")
+            "МОНТАЖНЫЙ УЗЕЛ: {}\n{}\nСборка: {}\nПодсборка: {}\nУЧАСТНИКИ (позиция | наименование | сечение | длина):\n{}\nГеометрия: предварительный кандидат\nКрепёж: не назначен\nТребуется проверка проектировщиком.",
+            node_mark, title, assembly, subassembly, participant_rows.join("\n")
         );
         let note_status = match commands::run("drawing.note.add", &json!({
             "anchor": {"sheet": sheet_name},
@@ -2199,6 +2227,7 @@ fn build_node_type_detail_drawings(parts: &[MaterialPart]) -> Vec<Value> {
         };
 
         if let Some(object) = result.as_object_mut() {
+            object.insert("node_id".into(), node["node_id"].clone());
             object.insert("марка_узла".into(), json!(node_mark));
             object.insert("код_типа".into(), json!(node_type));
             object.insert("участники".into(), json!(marks));
@@ -2206,8 +2235,19 @@ fn build_node_type_detail_drawings(parts: &[MaterialPart]) -> Vec<Value> {
             object.insert("примечание".into(), note_status);
             object.insert("статус_узла".into(), json!("предварительный; требует проверки"));
         }
+        successful += 1;
         created.push(result);
     }
+
+    created.push(json!({
+        "итог_генерации_узлов": true,
+        "всего_кандидатов": total_candidates,
+        "создано_листов": successful,
+        "ошибок_и_пропусков": failed,
+        "не_обработано_из-за_лимита": total_candidates.saturating_sub(sheet_limit),
+        "лимит_листов_за_один_запуск": sheet_limit,
+        "примечание": "Листы создаются по каждому обработанному геометрическому кандидату. Кандидат не подтверждает правильность соединения; крепёж не назначен."
+    }));
     created
 }
 
