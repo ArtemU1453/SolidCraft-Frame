@@ -1,8 +1,8 @@
 {
   "id": "solidcraft-frame",
   "name": "Каркасное строительство",
-  "version": "0.5.0",
-  "description": "Каркасный дом с проёмами на всех стенах и нижним каркасом пола.",
+  "version": "0.6.0",
+  "description": "Каркасный дом с проёмами на всех стенах, каркасом пола и опциональным межэтажным перекрытием.",
   "capabilities": [
     "commands@0.2"
   ],
@@ -354,6 +354,20 @@
               "type": "number",
               "title": "Шаг лаг пола",
               "description": "Расстояние между осями лаг.",
+              "default": 600,
+              "minimum": 300,
+              "maximum": 1000,
+              "unit": "мм"
+            },
+            "include_interfloor_frame": {
+              "type": "boolean",
+              "title": "Создать межэтажное перекрытие",
+              "description": "Платформа над стенами первого этажа для последующего проектирования второго этажа.",
+              "default": false
+            },
+            "interfloor_joist_spacing": {
+              "type": "number",
+              "title": "Шаг балок межэтажного перекрытия",
               "default": 600,
               "minimum": 300,
               "maximum": 1000,
