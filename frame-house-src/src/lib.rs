@@ -2228,7 +2228,8 @@ fn build_node_type_detail_drawings(
     let mut successful_sheets = 0usize;
     let mut failed_sheets = 0usize;
     let mut processed_nodes = 0usize;
-    let mut total_balloons = 0usize;\n    let mut verified_balloons = 0usize;
+    let mut total_balloons = 0usize;
+    let mut verified_balloons = 0usize;
 
     for node in nodes.iter().skip(start_index).take(node_limit) {
         let node_type = node["код_типа"].as_str().unwrap_or("UNKNOWN").to_string();
