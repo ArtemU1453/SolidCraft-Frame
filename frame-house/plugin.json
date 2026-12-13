@@ -1,8 +1,8 @@
 {
   "id": "solidcraft-frame",
   "name": "Каркасное строительство",
-  "version": "0.9.0",
-  "description": "Каркасный дом с проёмами на всех стенах, полом, межэтажным перекрытием, двускатной крышей и фронтонными стойками.",
+  "version": "1.0.0",
+  "description": "Каркасный дом с проёмами на четырёх стенах, полом, межэтажным перекрытием, двускатной крышей, фронтонами и укосинами стен.",
   "capabilities": [
     "commands@0.2"
   ],
@@ -444,6 +444,36 @@
               "default": 150,
               "minimum": 100,
               "maximum": 250,
+              "unit": "мм"
+            },
+            "include_wall_bracing": {
+              "type": "boolean",
+              "title": "Добавить укосины стен",
+              "description": "По одной диагональной укосине в первом свободном пролёте каждой стены. Пролёты с дверями и окнами пропускаются.",
+              "default": true
+            },
+            "brace_width": {
+              "type": "number",
+              "title": "Ширина укосины",
+              "default": 40,
+              "minimum": 30,
+              "maximum": 100,
+              "unit": "мм"
+            },
+            "brace_height": {
+              "type": "number",
+              "title": "Высота укосины",
+              "default": 100,
+              "minimum": 80,
+              "maximum": 200,
+              "unit": "мм"
+            },
+            "brace_bay_width": {
+              "type": "number",
+              "title": "Ширина пролёта для укосины",
+              "default": 1800,
+              "minimum": 1200,
+              "maximum": 3000,
               "unit": "мм"
             }
           },
