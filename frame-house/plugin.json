@@ -1,7 +1,7 @@
 {
   "id": "solidcraft-frame",
   "name": "Каркасное строительство",
-  "version": "2.0.1",
+  "version": "2.0.2",
   "description": "Параметрическое проектирование каркасных домов с ведомостью пиломатериалов, картой раскроя, монтажными чертежами и уточнёнными ведомостями соединений.",
   "capabilities": [
     "commands@0.2"
@@ -20,7 +20,8 @@
       "drawing.sheet.add",
       "drawing.view.base",
       "drawing.dimension.from_model",
-      "drawing.dimension.add"
+      "drawing.dimension.add",
+      "parts.library"
     ],
     "entries": [
       {
@@ -516,6 +517,12 @@
               "type": "boolean",
               "title": "Создать монтажные чертежи узлов",
               "description": "Отдельные листы дверных и оконных узлов, каркаса пола, стропильной системы и укосин.",
+              "default": true
+            },
+            "inspect_fastener_catalog": {
+              "type": "boolean",
+              "title": "Показать каталог стандартного крепежа",
+              "description": "Запрашивает доступные семейства и размеры стандартных деталей из библиотеки SolidCraft. Не вставляет крепёж в модель.",
               "default": true
             }
           },
