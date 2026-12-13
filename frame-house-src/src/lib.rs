@@ -412,6 +412,11 @@ fn build_gable_roof(
         "body_name": "Стропило",
         "profile": {"kind":"bar","width":rafter_width,"height":rafter_height}
     }).to_string())?;
+    let rafter_length = ((ridge_x + overhang).powi(2) + rise.powi(2)).sqrt();
+    for index in 0..positions.len() {
+        record_material_part(&format!("Стропило левого ската {}", index + 1), rafter_length, rafter_width, rafter_height);
+        record_material_part(&format!("Стропило правого ската {}", index + 1), rafter_length, rafter_width, rafter_height);
+    }
 
     // Коньковая доска идёт вдоль всей длины дома, включая торцевые свесы.
     let ridge_sketch = "Траектория коньковой доски";
@@ -427,6 +432,7 @@ fn build_gable_roof(
         "body_name": "Коньковая доска",
         "profile": {"kind":"bar","width":rafter_width,"height":rafter_height}
     }).to_string())?;
+    record_material_part("Коньковая доска", depth + 2.0 * overhang, rafter_width, rafter_height);
 
     let mut tie_count = 0u32;
     if collar_ties_enabled {
@@ -451,6 +457,10 @@ fn build_gable_roof(
             "profile": {"kind":"bar","width":tie_width,"height":tie_height}
         }).to_string())?;
         tie_count = positions.len() as u32;
+        let tie_length = width * (1.0 - 2.0 * 0.65);
+        for index in 0..tie_count {
+            record_material_part(&format!("Затяжка {}", index + 1), tie_length, tie_width, tie_height);
+        }
     }
 
     let total = (positions.len() as u32) * 2 + 1 + tie_count;
