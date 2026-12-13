@@ -1,8 +1,8 @@
 {
   "id": "solidcraft-frame",
   "name": "Каркасное строительство",
-  "version": "0.4.0",
-  "description": "Параметрическое построение каркасного дома с дверными и оконными проёмами на всех четырёх стенах.",
+  "version": "0.5.0",
+  "description": "Каркасный дом с проёмами на всех стенах и нижним каркасом пола.",
   "capabilities": [
     "commands@0.2"
   ],
@@ -343,6 +343,20 @@
               "default": 3000,
               "minimum": 100,
               "maximum": 20000,
+              "unit": "мм"
+            },
+            "include_floor_frame": {
+              "type": "boolean",
+              "title": "Создать каркас пола",
+              "default": true
+            },
+            "floor_joist_spacing": {
+              "type": "number",
+              "title": "Шаг лаг пола",
+              "description": "Расстояние между осями лаг.",
+              "default": 600,
+              "minimum": 300,
+              "maximum": 1000,
               "unit": "мм"
             }
           },
