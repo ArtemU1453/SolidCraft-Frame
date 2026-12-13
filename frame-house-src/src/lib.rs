@@ -571,6 +571,77 @@ fn door_header_layer_geometry_register(parts: &[MaterialPart]) -> Value {
     })
 }
 
+// C32: сводная спецификация многослойных дверных перемычек и связанных опор.
+fn door_header_material_schedule(parts: &[MaterialPart], stock_length: f64) -> Value {
+    let mut groups = BTreeMap::<String, Vec<&MaterialPart>>::new();
+    for part in parts.iter().filter(|part| part.role == "header" && part.name.contains("дверь")) {
+        if let Some((stem, _)) = part.name.split_once(" — перемычка — слой ") {
+            groups.entry(stem.to_string()).or_default().push(part);
+        }
+    }
+    let mut entries = Vec::new();
+    let mut total_layers = 0usize;
+    let mut total_boards = 0usize;
+    let mut total_volume_mm3 = 0.0;
+    let mut total_length_mm = 0.0;
+    let mut oversized = Vec::new();
+    for (stem, mut headers) in groups {
+        headers.sort_by(|a,b| a.name.cmp(&b.name));
+        let supports: Vec<&MaterialPart> = parts.iter().filter(|part|
+            part.role == "jack_stud" && part.name.starts_with(&stem) && part.name.contains("опорная стойка")
+        ).collect();
+        let layers: Vec<Value> = headers.iter().map(|part| {
+            let length = part.length.max(part.width).max(part.height);
+            let mut section = [part.length,part.width,part.height];
+            section.sort_by(|a,b| a.total_cmp(b));
+            let volume = part.length*part.width*part.height;
+            total_volume_mm3 += volume;
+            total_length_mm += length;
+            total_layers += 1;
+            if length <= stock_length + 0.001 { total_boards += 1; }
+            else { oversized.push(json!({"деталь_id":part.id,"марка":part.mark,"длина_мм":length,"длина_заготовки_мм":stock_length})); }
+            json!({
+                "деталь_id":part.id,"марка":part.mark,"имя":part.name,
+                "номер_слоя":part.name.rsplit_once(" — слой ").and_then(|(_,v)|v.parse::<u32>().ok()),
+                "длина_мм":(length*10.0).round()/10.0,
+                "сечение_мм":[(section[0]*10.0).round()/10.0,(section[1]*10.0).round()/10.0],
+                "габариты_мм":[part.length,part.width,part.height],
+                "объём_мм3":(volume*10.0).round()/10.0,
+                "заготовка_мм":stock_length,"заготовка_подходит":length <= stock_length + 0.001
+            })
+        }).collect();
+        let support_rows: Vec<Value> = supports.iter().map(|part| json!({
+            "деталь_id":part.id,"марка":part.mark,"имя":part.name,
+            "номер_слоя":part.name.rsplit_once(" — слой ").and_then(|(_,v)|v.parse::<u32>().ok()),
+            "габариты_мм":[part.length,part.width,part.height]
+        })).collect();
+        let volume: f64 = headers.iter().map(|p|p.length*p.width*p.height).sum();
+        let length: f64 = headers.iter().map(|p|p.length.max(p.width).max(p.height)).sum();
+        entries.push(json!({
+            "узел":stem,
+            "сборка_id":headers.first().map(|p|p.assembly_id.clone()).unwrap_or_default(),
+            "сборка":headers.first().map(|p|p.assembly_name.clone()).unwrap_or_default(),
+            "подсборка_id":headers.first().map(|p|p.subassembly_id.clone()).unwrap_or_default(),
+            "подсборка":headers.first().map(|p|p.subassembly_name.clone()).unwrap_or_default(),
+            "слоёв_перемычки":headers.len(),"досок_перемычки":headers.len(),
+            "суммарная_длина_мм":(length*10.0).round()/10.0,
+            "суммарный_объём_мм3":(volume*10.0).round()/10.0,
+            "суммарный_объём_м3":volume/1_000_000_000.0,
+            "слои":layers,"связанные_опорные_стойки":support_rows,
+            "статус_спецификации":"геометрическая_спецификация_сформирована"
+        }));
+    }
+    json!({
+        "схема":1,"назначение":"Сводная позиция на каждый дверной/гаражный узел с расшифровкой слоёв перемычки и связанных опор.",
+        "узлов":entries.len(),"слоёв_перемычек":total_layers,"досок_перемычек":total_boards,
+        "суммарная_длина_перемычек_м":(total_length_mm/10.0).round()/100.0,
+        "суммарный_объём_перемычек_м3":total_volume_mm3/1_000_000_000.0,
+        "длина_стандартной_заготовки_мм":stock_length,"детали_длиннее_заготовки":oversized,
+        "узлы":entries,
+        "ограничение":"Количество заготовок — одна на слой перемычки, без объединения раскроя с другими деталями. Не учитываются припуск на торцовку, дефекты древесины, сортность, влажность и несущая способность. Опорные стойки перечислены отдельно, их объём не включён в объём перемычек."
+    })
+}
+
 fn door_header_support_register(parts: &[MaterialPart]) -> Value {
     let headers: Vec<&MaterialPart> = parts.iter()
         .filter(|part| part.role == "header" && part.name.contains("дверь"))
@@ -1740,6 +1811,7 @@ impl Guest for Plugin {
         let material_schedule = material_schedule_json(stock_length, saw_kerf);
         let door_support_register = door_header_support_register(&material_parts);
         let door_header_geometry_register = door_header_layer_geometry_register(&material_parts);
+        let door_header_schedule = door_header_material_schedule(&material_parts, stock_length);
         let joint_schedule = assembly_joint_schedule_json();
         let wall_graph = perimeter_wall_graph_json(width, depth, wall_height, &internal_walls);
         let wall_joint_register = wall_joint_work_register(&wall_graph);
@@ -1751,6 +1823,7 @@ impl Guest for Plugin {
             "schema": 19,
             "реестр_опирания_дверных_перемычек": door_support_register.clone(),
             "реестр_геометрического_опирания_слоёв_перемычек": door_header_geometry_register.clone(),
+            "спецификация_дверных_перемычек": door_header_schedule.clone(),
             "граф_стен": wall_graph.clone(),
             "реестр_конструктивной_проработки_узлов": wall_joint_register.clone(),
             "пакеты_детализации_узлов": wall_joint_detail_register.clone(),
@@ -1888,6 +1961,7 @@ impl Guest for Plugin {
             "слоёв_опорных_стоек_дверей": door_support_layers,
             "реестр_опирания_дверных_перемычек": door_support_register,
             "реестр_геометрического_опирания_слоёв_перемычек": door_header_geometry_register,
+            "спецификация_дверных_перемычек": door_header_schedule,
             "реестр_комплектации_слоёв_опорных_стоек": door_support_layer_register(
                 &material_parts, door_support_layers, stud_width * stud_depth
             ),
