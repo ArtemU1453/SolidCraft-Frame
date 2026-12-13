@@ -11,6 +11,7 @@ use std::collections::{BTreeMap, BTreeSet};
 struct FrameMemberPath {
     curve_id: String,
     body_name: String,
+    display_name: String,
     length: f64,
     start: [f64; 3],
     end: [f64; 3],
@@ -1499,7 +1500,8 @@ fn build_wall_bracing(
                 let index = brace_members.len() + 1;
                 brace_members.push(FrameMemberPath {
                     curve_id,
-                    body_name: format!("Укосина стены {index} — {name}"),
+                    body_name: format!("Укосина стены {index}"),
+                    display_name: format!("Укосина стены {index} — {name}"),
                     length: (dx*dx + dy*dy + dz*dz).sqrt(),
                     start: p1,
                     end: p2
@@ -1580,6 +1582,7 @@ fn build_gable_roof(
         rafter_members.push(FrameMemberPath {
             curve_id: left_curve,
             body_name: format!("Стропило левого ската {}", index + 1),
+            display_name: format!("Стропило левого ската {}", index + 1),
             length: rafter_length,
             start: left_start,
             end: ridge_point
@@ -1587,6 +1590,7 @@ fn build_gable_roof(
         rafter_members.push(FrameMemberPath {
             curve_id: right_curve,
             body_name: format!("Стропило правого ската {}", index + 1),
+            display_name: format!("Стропило правого ската {}", index + 1),
             length: rafter_length,
             start: ridge_point,
             end: right_end
@@ -1615,6 +1619,7 @@ fn build_gable_roof(
     let ridge_member = FrameMemberPath {
         curve_id: ridge_curve,
         body_name: "Коньковая доска".to_string(),
+        display_name: "Коньковая доска".to_string(),
         length: depth + 2.0 * overhang,
         start: ridge_start,
         end: ridge_end
@@ -1647,6 +1652,7 @@ fn build_gable_roof(
             tie_members.push(FrameMemberPath {
                 curve_id,
                 body_name: format!("Затяжка {}", index + 1),
+                display_name: format!("Затяжка {}", index + 1),
                 length: tie_length,
                 start,
                 end
