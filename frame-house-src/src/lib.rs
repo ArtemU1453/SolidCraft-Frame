@@ -168,6 +168,7 @@ impl Guest for Plugin {
         let brace_bay_width = number(&p, "brace_bay_width", 1800.0)?;
         let stock_length = number(&p, "stock_length", 6000.0)?;
         let saw_kerf = number(&p, "saw_kerf", 3.0)?;
+        let create_general_drawing = p["create_general_drawing"].as_bool().unwrap_or(true);
 
         if !(2000.0..=30000.0).contains(&width)
             || !(2000.0..=30000.0).contains(&depth)
@@ -344,6 +345,20 @@ impl Guest for Plugin {
             false
         };
 
+        let drawing_created = if create_general_drawing {
+            Some(commands::run("drawing.create", &json!({
+                "name": "Каркасный дом — общий вид",
+                "first_sheet_name": "Общий вид",
+                "standard_views": true,
+                "language": "ru",
+                "units": "mm",
+                "projection": "third",
+                "line_group": 0.5
+            }).to_string())?)
+        } else {
+            None
+        };
+
         Ok(json!({
             "результат": "Каркас четырёх стен создан",
             "ширина_дома_мм": width,
@@ -362,6 +377,7 @@ impl Guest for Plugin {
             "создано_тел": count,
             "ведомость_пиломатериалов": material_schedule,
             "точная_ведомость_сохранена_в_документе": metadata_saved,
+            "чертёж_общего_вида": drawing_created,
             "вертикальных_стоек_и_коротышей": studs,
             "элементов_обвязки_и_подоконников": plates,
             "перемычек": headers,
