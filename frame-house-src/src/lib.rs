@@ -1110,6 +1110,135 @@ fn schedule_mm(value: f64) -> String {
     }
 }
 
+#[derive(Clone)]
+struct MaterialSchedulePage {
+    key: String,
+    sheet_name: String,
+    assembly_id: String,
+    subassembly_id: String,
+    total: usize,
+    page: usize,
+}
+
+fn material_schedule_pages(parts: &[MaterialPart]) -> Vec<MaterialSchedulePage> {
+    let mut groups: BTreeMap<(String, String), (String, String, Vec<MaterialPart>)> = BTreeMap::new();
+    for part in parts {
+        let entry = groups.entry((part.assembly_id.clone(), part.subassembly_id.clone()))
+            .or_insert_with(|| (part.assembly_name.clone(), part.subassembly_name.clone(), Vec::new()));
+        entry.2.push(part.clone());
+    }
+    let mut pages = Vec::new();
+    for ((assembly_id, subassembly_id), (_assembly_name, _subassembly_name, mut items)) in groups {
+        items.sort_by(|a, b| a.mark.cmp(&b.mark).then_with(|| a.name.cmp(&b.name)));
+        let total = items.len();
+        for page_index in 0..items.chunks(20).len() {
+            let page = page_index + 1;
+            let key = format!("{assembly_id}-{subassembly_id}-{:02}", page);
+            pages.push(MaterialSchedulePage {
+                key,
+                sheet_name: format!("Спецификация — {assembly_id}-{subassembly_id} — {page}"),
+                assembly_id: assembly_id.clone(),
+                subassembly_id: subassembly_id.clone(),
+                total,
+                page,
+            });
+        }
+    }
+    pages
+}
+
+// Переносит каждую доску/балку из корневого набора тел в отдельный компонент SolidCraft.
+// Благодаря этому штатная ведомость BOM видит реальные отдельные детали, а не один общий объект.
+fn build_solidcraft_components(parts: &[MaterialPart]) -> Value {
+    if parts.is_empty() {
+        return json!({"готово": false, "статус": "нет деталей для сборки"});
+    }
+    if parts.len() > 1000 {
+        return json!({
+            "готово": false,
+            "статус": "превышен лимит component.from_bodies",
+            "деталей": parts.len(),
+            "лимит": 1000
+        });
+    }
+
+    let pages = material_schedule_pages(parts);
+    let mut page_by_body = BTreeMap::new();
+    for page in &pages {
+        let mut group: Vec<&MaterialPart> = parts.iter()
+            .filter(|part| part.assembly_id == page.assembly_id && part.subassembly_id == page.subassembly_id)
+            .collect();
+        group.sort_by(|a, b| a.mark.cmp(&b.mark).then_with(|| a.name.cmp(&b.name)));
+        for part in group.into_iter().skip((page.page - 1) * 20).take(20) {
+            page_by_body.insert(part.body_name.clone(), page.key.clone());
+        }
+    }
+
+    let body_names: Vec<String> = parts.iter().map(|part| part.body_name.clone()).collect();
+    let raw = match commands::run("component.from_bodies", &json!({"bodies": body_names}).to_string()) {
+        Ok(reply) => reply,
+        Err(error) => return json!({"готово": false, "статус": "не удалось создать компоненты из тел", "причина": error.to_string()}),
+    };
+    let value: Value = match serde_json::from_str(&raw) {
+        Ok(value) => value,
+        Err(error) => return json!({"готово": false, "статус": "не удалось разобрать ответ component.from_bodies", "причина": error.to_string()}),
+    };
+    let Some(components) = value["components"].as_array() else {
+        return json!({"готово": false, "статус": "SolidCraft не вернул список созданных компонентов"});
+    };
+    if components.len() != parts.len() {
+        return json!({
+            "готово": false,
+            "статус": "количество созданных компонентов не совпадает с количеством деталей",
+            "ожидалось": parts.len(),
+            "получено": components.len()
+        });
+    }
+
+    let by_body: BTreeMap<&str, &MaterialPart> = parts.iter().map(|part| (part.body_name.as_str(), part)).collect();
+    let mut metadata_errors = Vec::new();
+    let mut assigned = 0usize;
+    for component in components {
+        let body = component["body"].as_str().unwrap_or("");
+        let Some(part) = by_body.get(body).copied() else {
+            metadata_errors.push(json!({"тело": body, "ошибка": "тело отсутствует в реестре деталей"}));
+            continue;
+        };
+        let Some(component_id) = component["component"].as_u64() else {
+            metadata_errors.push(json!({"тело": body, "ошибка": "SolidCraft не вернул ID компонента"}));
+            continue;
+        };
+        let mut section = [part.width, part.height];
+        section.sort_by(|a, b| a.total_cmp(b));
+        let properties = json!({
+            "section_mm": format!("{}×{}", schedule_mm(section[0]), schedule_mm(section[1])),
+            "length_mm": schedule_mm(part.length),
+            "assembly_id": part.assembly_id,
+            "assembly": part.assembly_name,
+            "subassembly_id": part.subassembly_id,
+            "subassembly": part.subassembly_name,
+            "schedule_page": page_by_body.get(body).cloned().unwrap_or_default()
+        });
+        match commands::run("component.metadata.set", &json!({
+            "component": component_id,
+            "part_number": part.mark,
+            "description": part.name,
+            "properties": properties
+        }).to_string()) {
+            Ok(_) => assigned += 1,
+            Err(error) => metadata_errors.push(json!({"тело": body, "ошибка": error.to_string()}))
+        }
+    }
+    json!({
+        "готово": assigned == parts.len() && metadata_errors.is_empty(),
+        "создано_компонентов": components.len(),
+        "метаданные_назначены": assigned,
+        "ошибки_метаданных": metadata_errors,
+        "страниц_спецификаций": pages.len(),
+        "примечание": "Каждая деталь перенесена в отдельный компонент SolidCraft; геометрия сохраняет исходное положение."
+    })
+}
+
 // Отдельные листы спецификаций: они используют штатные заметки SolidCraft,
 // а не имитируют несуществующую поддержку произвольных таблиц.
 fn build_material_schedule_drawings(schedule: &Value) -> Vec<Value> {
