@@ -2128,17 +2128,23 @@ fn build_node_type_detail_drawings(parts: &[MaterialPart]) -> Vec<Value> {
     let registry = assembly_node_registry_json(parts);
     let Some(nodes) = registry["узлы"].as_array() else { return Vec::new(); };
     let total_candidates = nodes.len();
-    let sheet_limit = 32usize;
+    let views: [(&str, &str); 3] = [
+        ("iso", "Изометрия"),
+        ("front", "Фасад"),
+        ("right", "Торцевой вид")
+    ];
+    // Не более 30 листов за команду: 10 узлов × 3 вида.
+    // Остаток явно отражается в отчёте и может быть выпущен следующим запуском.
+    let node_limit = 10usize;
     let mut created = Vec::new();
-    let mut successful = 0usize;
-    let mut failed = 0usize;
+    let mut successful_sheets = 0usize;
+    let mut failed_sheets = 0usize;
+    let mut processed_nodes = 0usize;
 
-    // Один лист на каждый физический кандидат. Ограничение защищает 10-секундный
-    // лимит команды SolidCraft; непросмотренный остаток явно возвращается в отчёте.
-    for node in nodes.iter().take(sheet_limit) {
+    for node in nodes.iter().take(node_limit) {
         let node_type = node["код_типа"].as_str().unwrap_or("UNKNOWN").to_string();
         let Some(ids) = node["participant_part_ids"].as_array() else {
-            failed += 1;
+            failed_sheets += views.len();
             created.push(json!({
                 "node_id": node["node_id"],
                 "код_типа": node_type,
@@ -2151,7 +2157,7 @@ fn build_node_type_detail_drawings(parts: &[MaterialPart]) -> Vec<Value> {
             .filter_map(|id| parts.iter().find(|part| part.id == id))
             .collect();
         if participants.len() < 2 {
-            failed += 1;
+            failed_sheets += views.len();
             created.push(json!({
                 "node_id": node["node_id"],
                 "код_типа": node_type,
@@ -2166,47 +2172,6 @@ fn build_node_type_detail_drawings(parts: &[MaterialPart]) -> Vec<Value> {
         let marks: Vec<String> = participants.iter().map(|part| part.mark.clone()).collect();
         let node_mark = node["марка_узла"].as_str().unwrap_or("УЗ-БЕЗ-МАРКИ");
         let title = node["наименование"].as_str().unwrap_or("Монтажный узел");
-        let sheet_name = format!("{} — {}", node_mark, title);
-        let mut result = match build_detail_sheet(&sheet_name, "iso", &[], &bodies, parts, false) {
-            Ok(value) => value,
-            Err(error) => {
-                failed += 1;
-                created.push(json!({
-                    "лист": sheet_name,
-                    "node_id": node["node_id"],
-                    "марка_узла": node_mark,
-                    "код_типа": node_type,
-                    "статус": "ошибка создания листа",
-                    "причина": error.to_string()
-                }));
-                continue;
-            }
-        };
-
-        let view_id = result.get("вид").and_then(extract_view_id);
-        let mut dimensions = Vec::new();
-        if let Some(view_id) = view_id {
-            for body in &bodies {
-                match commands::run("drawing.dimension.from_model", &json!({
-                    "view": view_id,
-                    "body": body
-                }).to_string()) {
-                    Ok(raw) => dimensions.push(json!({
-                        "деталь": body,
-                        "статус": "команда размеров выполнена",
-                        "ответ": serde_json::from_str::<Value>(&raw).unwrap_or_else(|_| json!({"ответ": raw}))
-                    })),
-                    Err(error) => dimensions.push(json!({
-                        "деталь": body,
-                        "статус": "размеры не добавлены",
-                        "причина": error.to_string()
-                    }))
-                }
-            }
-        } else {
-            dimensions.push(json!({"статус":"не получен ID вида; ассоциативные размеры не запрошены"}));
-        }
-
         let assembly = node["сборка"].as_str().unwrap_or("Не определена");
         let subassembly = node["подсборка"].as_str().unwrap_or("Не определена");
         let participant_rows: Vec<String> = participants.iter().map(|part| format!(
@@ -2217,38 +2182,92 @@ fn build_node_type_detail_drawings(parts: &[MaterialPart]) -> Vec<Value> {
             "МОНТАЖНЫЙ УЗЕЛ: {}\n{}\nСборка: {}\nПодсборка: {}\nУЧАСТНИКИ (позиция | наименование | сечение | длина):\n{}\nГеометрия: предварительный кандидат\nКрепёж: не назначен\nТребуется проверка проектировщиком.",
             node_mark, title, assembly, subassembly, participant_rows.join("\n")
         );
-        let note_status = match commands::run("drawing.note.add", &json!({
-            "anchor": {"sheet": sheet_name},
-            "at": [15.0, 270.0],
-            "content": note_content,
-            "cap_mm": 2.4,
-            "align": "left"
-        }).to_string()) {
-            Ok(raw) => json!({"статус":"примечание добавлено","ответ":serde_json::from_str::<Value>(&raw).unwrap_or_else(|_| json!({"ответ":raw}))}),
-            Err(error) => json!({"статус":"примечание не добавлено","причина":error.to_string()})
-        };
 
-        if let Some(object) = result.as_object_mut() {
-            object.insert("node_id".into(), node["node_id"].clone());
-            object.insert("марка_узла".into(), json!(node_mark));
-            object.insert("код_типа".into(), json!(node_type));
-            object.insert("участники".into(), json!(marks));
-            object.insert("размеры_участников".into(), json!(dimensions));
-            object.insert("примечание".into(), note_status);
-            object.insert("статус_узла".into(), json!("предварительный; требует проверки"));
+        let mut node_sheets = 0usize;
+        for (direction, view_label) in views {
+            let sheet_name = format!("{} — {}", node_mark, view_label);
+            let mut result = match build_detail_sheet(&sheet_name, direction, &[], &bodies, parts, false) {
+                Ok(value) => value,
+                Err(error) => {
+                    failed_sheets += 1;
+                    created.push(json!({
+                        "лист": sheet_name,
+                        "node_id": node["node_id"],
+                        "марка_узла": node_mark,
+                        "код_типа": node_type,
+                        "статус": "ошибка создания листа",
+                        "причина": error.to_string()
+                    }));
+                    continue;
+                }
+            };
+
+            let view_id = result.get("вид").and_then(extract_view_id);
+            let mut dimensions = Vec::new();
+            if let Some(view_id) = view_id {
+                for body in &bodies {
+                    match commands::run("drawing.dimension.from_model", &json!({
+                        "view": view_id,
+                        "body": body
+                    }).to_string()) {
+                        Ok(raw) => dimensions.push(json!({
+                            "деталь": body,
+                            "статус": "команда размеров выполнена",
+                            "ответ": serde_json::from_str::<Value>(&raw).unwrap_or_else(|_| json!({"ответ": raw}))
+                        })),
+                        Err(error) => dimensions.push(json!({
+                            "деталь": body,
+                            "статус": "размеры не добавлены",
+                            "причина": error.to_string()
+                        }))
+                    }
+                }
+            } else {
+                dimensions.push(json!({"статус":"не получен ID вида; ассоциативные размеры не запрошены"}));
+            }
+
+            let note_status = match commands::run("drawing.note.add", &json!({
+                "anchor": {"sheet": sheet_name},
+                "at": [15.0, 270.0],
+                "content": note_content,
+                "cap_mm": 2.4,
+                "align": "left"
+            }).to_string()) {
+                Ok(raw) => json!({
+                    "статус":"примечание добавлено",
+                    "ответ":serde_json::from_str::<Value>(&raw).unwrap_or_else(|_| json!({"ответ":raw}))
+                }),
+                Err(error) => json!({"статус":"примечание не добавлено","причина":error.to_string()})
+            };
+
+            if let Some(object) = result.as_object_mut() {
+                object.insert("node_id".into(), node["node_id"].clone());
+                object.insert("марка_узла".into(), json!(node_mark));
+                object.insert("код_типа".into(), json!(node_type));
+                object.insert("наименование_узла".into(), json!(title));
+                object.insert("вид_листа".into(), json!(view_label));
+                object.insert("участники".into(), json!(marks));
+                object.insert("размеры_участников".into(), json!(dimensions));
+                object.insert("примечание".into(), note_status);
+                object.insert("статус_узла".into(), json!("предварительный; требует проверки"));
+            }
+            successful_sheets += 1;
+            node_sheets += 1;
+            created.push(result);
         }
-        successful += 1;
-        created.push(result);
+        if node_sheets > 0 { processed_nodes += 1; }
     }
 
     created.push(json!({
         "итог_генерации_узлов": true,
         "всего_кандидатов": total_candidates,
-        "создано_листов": successful,
-        "ошибок_и_пропусков": failed,
-        "не_обработано_из-за_лимита": total_candidates.saturating_sub(sheet_limit),
-        "лимит_листов_за_один_запуск": sheet_limit,
-        "примечание": "Листы создаются по каждому обработанному геометрическому кандидату. Кандидат не подтверждает правильность соединения; крепёж не назначен."
+        "обработано_узлов": processed_nodes,
+        "создано_листов": successful_sheets,
+        "ошибок_и_пропусков": failed_sheets,
+        "не_обработано_узлов_из-за_лимита": total_candidates.saturating_sub(node_limit),
+        "лимит_узлов_за_один_запуск": node_limit,
+        "виды_на_узел": ["Изометрия", "Фасад", "Торцевой вид"],
+        "примечание": "Каждый лист относится к отдельному геометрическому кандидату. Кандидат не подтверждает правильность соединения; крепёж не назначен. Размеры добавляются только при успешном ответе SolidCraft."
     }));
     created
 }
