@@ -1,0 +1,36 @@
+name: Сборка плагина
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Получить исходный код
+        uses: actions/checkout@v4
+      - name: Установить Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+      - name: Установить wasm-tools
+        run: |
+          WASM_TOOLS_VERSION="1.263.0"
+          mkdir -p "$HOME/.cargo/bin"
+          curl --fail --location --retry 3 "https://github.com/bytecodealliance/wasm-tools/releases/download/v${WASM_TOOLS_VERSION}/wasm-tools-${WASM_TOOLS_VERSION}-x86_64-linux.tar.gz" \
+            | tar -xz --strip-components=1 -C "$HOME/.cargo/bin"
+          chmod +x "$HOME/.cargo/bin/wasm-tools"
+          wasm-tools --version
+      - name: Собрать WebAssembly component
+        working-directory: frame-house-src
+        run: |
+          cargo build --release --target wasm32-unknown-unknown
+          wasm-tools component new target/wasm32-unknown-unknown/release/frame_house_src.wasm -o ../frame-house/solidcraft-frame.wasm
+      - name: Опубликовать пакет плагина
+        uses: actions/upload-artifact@v4
+        with:
+          name: solidcraft-frame
+          path: |
+            frame-house/plugin.json
+            frame-house/solidcraft-frame.wasm
+          if-no-files-found: error
