@@ -19,6 +19,7 @@ struct FrameMemberPath {
 #[derive(Clone)]
 struct MaterialPart {
     id: String, mark: String, name: String, body_name: String, role: &'static str,
+    assembly_id: String, assembly_name: String, subassembly_id: String, subassembly_name: String,
     length: f64, width: f64, height: f64,
     corner: Option<[f64; 3]>, axis: Option<[[f64; 3]; 2]>,
 }
@@ -45,18 +46,62 @@ fn material_identity(name: &str, role: &str) -> (String, String) {
     };
     (format!("scf:part:{role}:{hash:016x}"), format!("{prefix}-{hash:08X}"))
 }
+fn material_assembly(name: &str, role: &str) -> (String, String, String, String) {
+    let (assembly_id, assembly_name) = if name.starts_with("Пол первого этажа") {
+        ("F1", "Каркас пола первого этажа")
+    } else if name.starts_with("Межэтажное перекрытие") {
+        ("IF1", "Межэтажное перекрытие")
+    } else if name.contains("Передняя стена") || name.starts_with("Передний фронтон") {
+        ("W1", "Передняя стена")
+    } else if name.contains("Задняя стена") || name.starts_with("Задний фронтон") {
+        ("W2", "Задняя стена")
+    } else if name.contains("Левая стена") {
+        ("W3", "Левая стена")
+    } else if name.contains("Правая стена") {
+        ("W4", "Правая стена")
+    } else if name.starts_with("Стропило") || name.starts_with("Коньковая доска") || name.starts_with("Затяжка") {
+        ("R1", "Стропильная система")
+    } else {
+        ("A0", "Прочие элементы")
+    };
+    let (suffix, subassembly_name) = match role {
+        "king_stud" | "jack_stud" | "header" | "sill" | "cripple_stud" =>
+            ("OPEN", "Каркасы дверных и оконных проёмов"),
+        "gable_stud" => ("GABLE", "Каркас фронтона"),
+        "brace" => ("BRACE", "Диагональные укосины"),
+        "floor_rim" => ("RIM", "Периметральные балки"),
+        "floor_joist" => ("JOIST", "Лаги"),
+        "blocking" => ("BLOCK", "Распорки"),
+        "rafter" => ("RAFTER", "Стропильные ноги"),
+        "ridge" => ("RIDGE", "Коньковая доска"),
+        "collar_tie" => ("TIE", "Затяжки"),
+        "wall_stud" | "bottom_plate" | "top_plate" => ("WALL", "Основной каркас стены"),
+        _ => ("OTHER", "Прочие детали")
+    };
+    (
+        assembly_id.to_string(),
+        assembly_name.to_string(),
+        format!("{assembly_id}-{suffix}"),
+        subassembly_name.to_string()
+    )
+}
+
 fn record_material_box(name: &str, role: &'static str, length: f64, width: f64, height: f64, corner: [f64; 3]) {
     let (id, mark) = material_identity(name, role);
+    let (assembly_id, assembly_name, subassembly_id, subassembly_name) = material_assembly(name, role);
     MATERIAL_PARTS.with(|parts| parts.borrow_mut().push(MaterialPart {
-        id, mark, name: name.to_string(), body_name: name.to_string(), role, length, width, height,
-        corner: Some(corner), axis: None
+        id, mark, name: name.to_string(), body_name: name.to_string(), role,
+        assembly_id, assembly_name, subassembly_id, subassembly_name,
+        length, width, height, corner: Some(corner), axis: None
     }));
 }
 fn record_material_member(name: &str, body_name: &str, role: &'static str, length: f64, width: f64, height: f64, start: [f64; 3], end: [f64; 3]) {
     let (id, mark) = material_identity(name, role);
+    let (assembly_id, assembly_name, subassembly_id, subassembly_name) = material_assembly(name, role);
     MATERIAL_PARTS.with(|parts| parts.borrow_mut().push(MaterialPart {
-        id, mark, name: name.to_string(), body_name: body_name.to_string(), role, length, width, height,
-        corner: None, axis: Some([start, end])
+        id, mark, name: name.to_string(), body_name: body_name.to_string(), role,
+        assembly_id, assembly_name, subassembly_id, subassembly_name,
+        length, width, height, corner: None, axis: Some([start, end])
     }));
 }
 
@@ -426,7 +471,7 @@ fn material_schedule_json(stock_length: f64, saw_kerf: f64) -> Value {
     let mut groups: BTreeMap<(u64,u64,u64),u32> = BTreeMap::new();
     let mut cuts_by_section: BTreeMap<(u64,u64),Vec<(String,f64)>> = BTreeMap::new();
     let mut rows = Vec::new();
-    let mut csv = String::from("Марка;ID детали;Наименование;Сечение, мм;Длина, мм;Количество\n");
+    let mut csv = String::from("ID сборки;Сборка;ID подсборки;Подсборка;Марка;ID детали;Наименование;Сечение, мм;Длина, мм;Количество\n");
     let mut total_volume = 0.0;
     let mut total_length = 0.0;
     for part in &parts {
@@ -440,9 +485,16 @@ fn material_schedule_json(stock_length: f64, saw_kerf: f64) -> Value {
             .or_insert_with(Vec::new).push((part.name.clone(),length));
         total_volume += part.length*part.width*part.height/1_000_000_000.0;
         total_length += length/1000.0;
-        rows.push(json!({"id":part.id,"марка":part.mark,"наименование":part.name,"имя_тела":part.body_name,"роль":part.role,"длина_мм":(length*10.0).round()/10.0,
-            "ширина_сечения_мм":(w*10.0).round()/10.0,"высота_сечения_мм":(h*10.0).round()/10.0}));
-        csv.push_str(&format!("{};{};{};{}x{};{};1\n",part.mark,part.id,part.name.replace(';',","),
+        rows.push(json!({
+            "id":part.id,"марка":part.mark,"наименование":part.name,"имя_тела":part.body_name,"роль":part.role,
+            "сборка_id":part.assembly_id,"сборка":part.assembly_name,
+            "подсборка_id":part.subassembly_id,"подсборка":part.subassembly_name,
+            "длина_мм":(length*10.0).round()/10.0,
+            "ширина_сечения_мм":(w*10.0).round()/10.0,"высота_сечения_мм":(h*10.0).round()/10.0
+        }));
+        csv.push_str(&format!("{};{};{};{};{};{};{};{};{};{};1\n",
+            part.assembly_id,part.assembly_name,part.subassembly_id,part.subassembly_name,
+            part.mark,part.id,part.name.replace(';',","),
             (w*10.0).round()/10.0,(h*10.0).round()/10.0,(length*10.0).round()/10.0));
     }
     let grouped: Vec<Value> = groups.into_iter().map(|((l,w,h),qty)| {
@@ -499,8 +551,28 @@ fn material_schedule_json(stock_length: f64, saw_kerf: f64) -> Value {
         }));
     }
 
+    let mut assembly_groups: BTreeMap<String, (String, BTreeMap<String, (String, Vec<&MaterialPart>)>)> = BTreeMap::new();
+    for part in &parts {
+        let assembly = assembly_groups.entry(part.assembly_id.clone())
+            .or_insert_with(|| (part.assembly_name.clone(), BTreeMap::new()));
+        let subassembly = assembly.1.entry(part.subassembly_id.clone())
+            .or_insert_with(|| (part.subassembly_name.clone(), Vec::new()));
+        subassembly.1.push(part);
+    }
+    let assembly_register: Vec<Value> = assembly_groups.into_iter().map(|(assembly_id, (assembly_name, subassemblies))| {
+        let sub_rows: Vec<Value> = subassemblies.into_iter().map(|(sub_id, (sub_name, sub_parts))| {
+            let details: Vec<Value> = sub_parts.iter().map(|part| json!({
+                "id":part.id,"марка":part.mark,"наименование":part.name,"роль":part.role
+            })).collect();
+            json!({"id":sub_id,"наименование":sub_name,"количество_деталей":sub_parts.len(),"детали":details})
+        }).collect();
+        let quantity: usize = sub_rows.iter().map(|row| row["количество_деталей"].as_u64().unwrap_or(0) as usize).sum();
+        json!({"id":assembly_id,"наименование":assembly_name,"количество_деталей":quantity,"подсборки":sub_rows})
+    }).collect();
+
     json!({
         "деталей_в_ведомости":parts.len(),
+        "реестр_сборок":assembly_register,
         "суммарная_длина_пиломатериала_м":(total_length*100.0).round()/100.0,
         "ориентировочный_объём_м3":(total_volume*1000.0).round()/1000.0,
         "группировка_по_сечению_и_длине":grouped,
@@ -840,8 +912,9 @@ impl Guest for Plugin {
         let fastener_family = p["fastener_catalog_family"].as_str().unwrap_or("socket_head_cap_screw");
         let fastener_catalog = inspect_fastener_catalog(inspect_catalog, fastener_family);
         let mut material_metadata = json!({
-            "schema": 9,
+            "schema": 10,
             "реестр_деталей": material_schedule["поштучная_ведомость"].clone(),
+            "реестр_сборок": material_schedule["реестр_сборок"].clone(),
             "поштучная_ведомость": material_schedule["поштучная_ведомость"].clone(),
             "карта_раскроя": material_schedule["карта_раскроя"].clone(),
             "деталей_в_ведомости": material_schedule["деталей_в_ведомости"].clone(),
