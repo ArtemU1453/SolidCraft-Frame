@@ -19,8 +19,62 @@ fn record_material_part(name: &str, length: f64, width: f64, height: f64) {
         name: name.to_string(), length, width, height
     }));
 }
+fn connection_register_json(parts: &[MaterialPart]) -> Value {
+    let categories = [
+        ("Стойки стен — соединение с нижней и верхней обвязкой",
+            "стойка", "Тип крепежа и схема соединения назначаются проектом; проверить оба конца стойки."),
+        ("Обвязки стен — углы и стыки",
+            "обвязка", "Угловые соединения и стыки досок требуют отдельного узла; крепёж не назначен."),
+        ("Дверные и оконные узлы — коренные и опорные стойки",
+            "коренная стойка", "Проверить соединение стоек с перемычкой и обвязками."),
+        ("Дверные и оконные узлы — перемычки",
+            "перемычка", "Проверить опирание перемычки на опорные стойки и способ крепления."),
+        ("Оконные узлы — подоконные доски",
+            "подоконная доска", "Проверить крепление подоконной доски к стойкам и коротышам."),
+        ("Пол и перекрытия — балки, лаги и распорки",
+            "Пол", "Проверить опирание лаг на периметральные балки и крепление распорок."),
+        ("Крыша — стропила и коньковая доска",
+            "Стропило", "Проверить опирание стропил, коньковый узел и крепление к стенам."),
+        ("Крыша — затяжки",
+            "Затяжка", "Проверить узлы соединения затяжек со стропильными ногами."),
+        ("Стены — диагональные укосины",
+            "Укосина стены", "Проверить концевые соединения укосин со стойками и обвязками."),
+    ];
+    let mut rows = Vec::new();
+    for (node, token, note) in categories {
+        let matching: Vec<&MaterialPart> = parts.iter().filter(|part| {
+            if token == "Пол" {
+                part.name.starts_with("Пол первого этажа")
+                    || part.name.starts_with("Межэтажное перекрытие")
+            } else if token == "стойка" {
+                part.name.contains("— стойка ")
+            } else if token == "коренная стойка" {
+                part.name.ends_with("коренная стойка")
+            } else {
+                part.name.contains(token)
+            }
+        }).collect();
+        if matching.is_empty() { continue; }
+        let names: Vec<String> = matching.iter().map(|part| part.name.clone()).collect();
+        rows.push(json!({
+            "тип_узла": node,
+            "количество_деталей": matching.len(),
+            "детали": names,
+            "статус_крепежа": "Не назначен",
+            "примечание": note
+        }));
+    }
+    json!({
+        "назначение": "Реестр групп деталей и соединений, которые требуют выбора крепежа и проверки узлов.",
+        "узлы": rows,
+        "крепёж_назначен": false,
+        "предупреждение": "Количество крепежа, диаметры, длины, шаг установки и несущая способность не рассчитываются. Эти параметры должен назначить конструктор по расчёту и документации производителя крепежа."
+    })
+}
+
 fn material_schedule_json(stock_length: f64, saw_kerf: f64) -> Value {
     let parts = MATERIAL_PARTS.with(|items| items.borrow().clone());
+    let connection_register = connection_register_json(&parts);
     let mut groups: BTreeMap<(u64,u64,u64),u32> = BTreeMap::new();
     let mut cuts_by_section: BTreeMap<(u64,u64),Vec<(String,f64)>> = BTreeMap::new();
     let mut rows = Vec::new();
@@ -104,6 +158,7 @@ fn material_schedule_json(stock_length: f64, saw_kerf: f64) -> Value {
         "группировка_по_сечению_и_длине":grouped,
         "поштучная_ведомость":rows,
         "csv":csv,
+        "реестр_крепёжных_узлов": connection_register,
         "карта_раскроя":{
             "длина_заготовки_мм":stock_length,
             "ширина_пропила_мм":saw_kerf,
@@ -458,6 +513,7 @@ impl Guest for Plugin {
             "укосин_стен": wall_braces,
             "создано_тел": count,
             "ведомость_пиломатериалов": material_schedule,
+            "реестр_крепёжных_узлов": material_schedule["реестр_крепёжных_узлов"].clone(),
             "ведомость_монтажных_узлов": joint_schedule,
             "точная_ведомость_сохранена_в_документе": metadata_saved,
             "чертёж_общего_вида": drawing_created,
