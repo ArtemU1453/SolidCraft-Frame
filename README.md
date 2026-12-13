@@ -67,7 +67,7 @@ SolidCraft Frame создаёт конструктивную 3D-модель к�
 .\build.ps1
 ```
 
-Скрипт собирает WebAssembly component, проверяет пакет через SolidCraft CLI и формирует ZIP в каталоге `dist`.
+Скрипт собирает оба WebAssembly component, проверяет оба пакета через SolidCraft CLI и формирует два ZIP с контрольными суммами в каталоге `dist`.
 
 GitHub Actions автоматически собирает WebAssembly component, проверяет его структуру и формирует готовый установочный архив `solidcraft-frame.zip`.
 
