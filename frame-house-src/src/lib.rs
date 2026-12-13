@@ -1055,6 +1055,7 @@ impl Guest for Plugin {
         let exact_clearance_raw = if let Some(pairs) = geometric_register["точные_пары_тел"].as_array() {
             commands::run("inspect.clearance", &json!({"pairs":pairs,"clearance":0.1,"tolerance":0.1,"min_volume":0.01}).to_string())
         } else { Ok("{}".to_string()) };
+        let exact_clearance_error = exact_clearance_raw.as_ref().err().map(|error| error.to_string());
         let exact_clearance: Value = exact_clearance_raw.ok().and_then(|raw| serde_json::from_str(&raw).ok()).unwrap_or_else(|| json!({"ошибка":"Точная проверка контакта недоступна."}));
         let clearance_near = exact_clearance["near"].as_array().cloned().unwrap_or_default();
         let clearance_overlaps = exact_clearance["overlaps"].as_array().cloned().unwrap_or_default();
@@ -1075,7 +1076,18 @@ impl Guest for Plugin {
                 }
             }
         }
-        let exact_clearance_report = json!({"статус":if clearance_complete {"выполнено"} else {"частично_выполнено"},"пар_кандидатов":geometric_register["точные_пары_тел"].as_array().map_or(0,Vec::len),"контакты_и_сближения":clearance_near,"объёмные_пересечения":clearance_overlaps,"не_проверено":clearance_unchecked,"допуск_мм":0.1});
+        let exact_clearance_report = json!({
+            "статус":if clearance_complete {"выполнено"} else {"частично_выполнено"},
+            "пар_кандидатов":geometric_register["точные_пары_тел"].as_array().map_or(0,Vec::len),
+            "контактов_и_сближений":clearance_near.len(),
+            "объёмных_пересечений":clearance_overlaps.len(),
+            "непроверенных_пар":clearance_unchecked.len(),
+            "контакты_и_сближения":clearance_near.iter().take(80).cloned().collect::<Vec<_>>(),
+            "объёмные_пересечения":clearance_overlaps.iter().take(80).cloned().collect::<Vec<_>>(),
+            "не_проверено":clearance_unchecked.iter().take(80).cloned().collect::<Vec<_>>(),
+            "ошибка":exact_clearance_error,
+            "допуск_мм":0.1
+        });
         let material_schedule = material_schedule_json(stock_length, saw_kerf);
         let joint_schedule = assembly_joint_schedule_json();
         let inspect_catalog = p["inspect_fastener_catalog"].as_bool().unwrap_or(true);
@@ -1093,6 +1105,7 @@ impl Guest for Plugin {
             "реестр_крепёжных_узлов": material_schedule["реестр_крепёжных_узлов"].clone(),
             "ведомость_монтажных_узлов": joint_schedule.clone(),
             "точная_проверка_пересечений": exact_interference.clone(),
+            "точная_проверка_контактов": exact_clearance_report.clone(),
             "геометрический_реестр_контактов": {
                 "реестр": geometric_register
             },
