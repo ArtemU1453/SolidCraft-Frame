@@ -619,7 +619,7 @@ impl Guest for Plugin {
         let inspect_catalog = p["inspect_fastener_catalog"].as_bool().unwrap_or(true);
         let fastener_family = p["fastener_catalog_family"].as_str().unwrap_or("socket_head_cap_screw");
         let fastener_catalog = inspect_fastener_catalog(inspect_catalog, fastener_family);
-        let material_metadata = json!({
+        let mut material_metadata = json!({
             "schema": 7,
             "поштучная_ведомость": material_schedule["поштучная_ведомость"].clone(),
             "карта_раскроя": material_schedule["карта_раскроя"].clone(),
@@ -636,7 +636,27 @@ impl Guest for Plugin {
                 "результат_запроса": fastener_catalog.clone()
             }
         });
-        let metadata_saved = if material_metadata.to_string().len() <= 60 * 1024 {
+        const METADATA_LIMIT_BYTES: usize = 60 * 1024;
+        let mut metadata_size_bytes = material_metadata.to_string().len();
+        let mut geometry_detail_limit = 80usize;
+        while metadata_size_bytes > METADATA_LIMIT_BYTES && geometry_detail_limit > 0 {
+            geometry_detail_limit /= 2;
+            let registry = &mut material_metadata["геометрический_реестр_контактов"]["реестр"];
+            for (array_key, shown_key, total_key, dropped_key) in [
+                ("контакты", "контактов_показано", "всего_контактов_по_грани", "записей_контактов_не_поместилось"),
+                ("пересечения", "пересечений_показано", "всего_пересечений_оболочек", "записей_пересечений_не_поместилось")
+            ] {
+                if let Some(items) = registry[array_key].as_array_mut() {
+                    items.truncate(geometry_detail_limit);
+                    let shown = items.len() as u64;
+                    let total = registry[total_key].as_u64().unwrap_or(shown);
+                    registry[shown_key] = json!(shown);
+                    registry[dropped_key] = json!(total.saturating_sub(shown));
+                }
+            }
+            metadata_size_bytes = material_metadata.to_string().len();
+        }
+        let metadata_saved = if metadata_size_bytes <= METADATA_LIMIT_BYTES {
             commands::run("document.metadata.set", &json!({
                 "key": "com.solidcraft.frame",
                 "value": material_metadata
@@ -696,6 +716,10 @@ impl Guest for Plugin {
             "ведомость_монтажных_узлов": joint_schedule,
             "каталог_стандартного_крепежа": fastener_catalog,
             "точная_ведомость_сохранена_в_документе": metadata_saved,
+            "размер_метаданных_байт": metadata_size_bytes,
+            "лимит_метаданных_байт": METADATA_LIMIT_BYTES,
+            "геометрические_детали_сокращены_для_лимита": geometry_detail_limit < 80,
+            "предупреждение_метаданных": if metadata_saved { "" } else { "Метаданные превышают лимит SolidCraft даже после сокращения подробного геометрического реестра. Полная ведомость остаётся в ответе команды, но не сохранена в документе." },
             "чертёж_общего_вида": drawing_created,
             "чертежи_отдельных_стен": wall_drawings,
             "монтажные_чертежи_узлов": detail_drawings,
