@@ -50,6 +50,10 @@ impl Guest for Plugin {
         let collar_ties_enabled = p["include_collar_ties"].as_bool().unwrap_or(true);
         let collar_tie_width = number(&p, "collar_tie_width", 50.0)?;
         let collar_tie_height = number(&p, "collar_tie_height", 150.0)?;
+        let wall_bracing_enabled = p["include_wall_bracing"].as_bool().unwrap_or(true);
+        let brace_width = number(&p, "brace_width", 40.0)?;
+        let brace_height = number(&p, "brace_height", 100.0)?;
+        let brace_bay_width = number(&p, "brace_bay_width", 1800.0)?;
 
         if !(2000.0..=30000.0).contains(&width)
             || !(2000.0..=30000.0).contains(&depth)
@@ -67,6 +71,9 @@ impl Guest for Plugin {
             || !(100.0..=300.0).contains(&rafter_height)
             || !(30.0..=100.0).contains(&collar_tie_width)
             || !(100.0..=250.0).contains(&collar_tie_height)
+            || !(30.0..=100.0).contains(&brace_width)
+            || !(80.0..=200.0).contains(&brace_height)
+            || !(1200.0..=3000.0).contains(&brace_bay_width)
         {
             return Err(invalid("dimensions", "Один или несколько параметров выходят за допустимые пределы."));
         }
@@ -191,6 +198,17 @@ impl Guest for Plugin {
             top_plates, corner_posts, [width - stud_depth, stud_depth, 0.0], right_door, right_window,
             &mut count, &mut studs, &mut plates, &mut headers)?;
 
+        let mut wall_braces = 0u32;
+        if wall_bracing_enabled {
+            wall_braces = build_wall_bracing(
+                width, depth, wall_height, stud_width, stud_depth, brace_bay_width,
+                brace_width, brace_height,
+                [door, window], [rear_door, rear_window],
+                [left_door, left_window], [right_door, right_window]
+            )?;
+            count += wall_braces;
+        }
+
         Ok(json!({
             "результат": "Каркас четырёх стен создан",
             "ширина_дома_мм": width,
@@ -205,6 +223,7 @@ impl Guest for Plugin {
             "элементов_крыши": roof_members,
             "затяжек": collar_ties,
             "фронтонных_стоек": gable_studs,
+            "укосин_стен": wall_braces,
             "создано_тел": count,
             "вертикальных_стоек_и_коротышей": studs,
             "элементов_обвязки_и_подоконников": plates,
@@ -225,6 +244,73 @@ impl Guest for Plugin {
 
 
 
+
+
+fn build_wall_bracing(
+    width: f64, depth: f64, wall_height: f64, sw: f64, sd: f64,
+    bay_width: f64, brace_width: f64, brace_height: f64,
+    front: [Option<Opening>; 2], rear: [Option<Opening>; 2],
+    left: [Option<Opening>; 2], right: [Option<Opening>; 2]
+) -> Result<u32, PluginError> {
+    let sketch = "Траектории укосин стен";
+    commands::run("sketch.create", &json!({"plane":"XY","name":sketch}).to_string())?;
+    commands::run("sketch.options", &json!({"sketch_3d":true}).to_string())?;
+
+    let mut created = 0u32;
+    let wall_top = wall_height - sw / 2.0;
+    let wall_bottom = sw / 2.0;
+
+    // На каждой стене выбирается первый свободный пролёт. Пролёты с дверями
+    // или окнами целиком пропускаются, чтобы укосина не пересекала проём.
+    let walls = [
+        ("Передняя стена", width, sd / 2.0, 0.0, front, true),
+        ("Задняя стена", width, depth - sd / 2.0, 0.0, rear, true),
+        ("Левая стена", depth - 2.0 * sd, sd / 2.0, sd, left, false),
+        ("Правая стена", depth - 2.0 * sd, width - sd / 2.0, sd, right, false)
+    ];
+
+    for (name, length, fixed, offset, openings, along_x) in walls {
+        let start = sd + sw;
+        let end = length - sd - sw;
+        let mut position = start;
+        let mut placed = false;
+        while position + bay_width <= end + 0.001 {
+            let bay_start = position;
+            let bay_end = position + bay_width;
+            let has_opening = openings.iter().flatten().any(|o|
+                o.left < bay_end && o.right() > bay_start
+            );
+            if !has_opening {
+                let (p1, p2) = if along_x {
+                    ([bay_start + offset, fixed, wall_bottom],
+                     [bay_end + offset, fixed, wall_top])
+                } else {
+                    ([fixed, bay_start + offset, wall_bottom],
+                     [fixed, bay_end + offset, wall_top])
+                };
+                commands::run("sketch.line3d", &json!({"points":[p1,p2]}).to_string())?;
+                placed = true;
+                created += 1;
+                break;
+            }
+            position += bay_width;
+        }
+        let _ = name;
+        let _ = placed;
+    }
+
+    if created > 0 {
+        commands::run("sketch.finish", "{}")?;
+        commands::run("frame.member", &json!({
+            "sketch": sketch,
+            "body_name": "Укосина стены",
+            "profile": {"kind":"bar","width":brace_width,"height":brace_height}
+        }).to_string())?;
+    } else {
+        commands::run("sketch.finish", "{}")?;
+    }
+    Ok(created)
+}
 
 fn build_gable_end_studs(
     width: f64, depth: f64, wall_height: f64, rise: f64,
