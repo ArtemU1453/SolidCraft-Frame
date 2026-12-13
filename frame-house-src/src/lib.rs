@@ -146,6 +146,14 @@ fn node_type_for_parts(a: &MaterialPart, b: &MaterialPart) -> Option<(&'static s
         && a.role == "wall_stud" && b.role == "wall_stud" {
         return Some(("N-WALL-CORNER", "Угловое сопряжение смежных наружных стен"));
     }
+    let partition_a = a.assembly_id.starts_with("P-");
+    let partition_b = b.assembly_id.starts_with("P-");
+    let exterior_a = wall_ids.contains(&a.assembly_id.as_str());
+    let exterior_b = wall_ids.contains(&b.assembly_id.as_str());
+    if ((partition_a && exterior_b) || (partition_b && exterior_a))
+        && a.role == "wall_stud" && b.role == "wall_stud" {
+        return Some(("N-WALL-T-JOINT", "Примыкание каркаса внутренней перегородки к наружной стене"));
+    }
     node_type_for_roles(a.role, b.role)
 }
 
@@ -789,7 +797,13 @@ fn material_identity(name: &str, role: &str) -> (String, String) {
     (format!("scf:part:{role}:{hash:016x}"), format!("{prefix}-{hash:08X}"))
 }
 fn material_assembly(name: &str, role: &str) -> (String, String, String, String) {
-    let (assembly_id, assembly_name) = if name.starts_with("Пол первого этажа") {
+    let (assembly_id, assembly_name) = if name.starts_with("Перегородка ") {
+        let partition_key = name["Перегородка ".len()..].split(" — ").next().unwrap_or(name);
+        let hash = partition_key.as_bytes().iter().fold(0xcbf29ce484222325u64, |state, byte| {
+            (state ^ (*byte as u64)).wrapping_mul(0x100000001b3)
+        });
+        (format!("P-{hash:08X}"), format!("Внутренняя перегородка: {partition_key}"))
+    } else if name.starts_with("Пол первого этажа") {
         ("F1", "Каркас пола первого этажа")
     } else if name.starts_with("Межэтажное перекрытие") {
         ("IF1", "Межэтажное перекрытие")
@@ -4041,8 +4055,9 @@ fn build_internal_partition(
         (sd, length, [base_x - sd / 2.0, base_y, 0.0])
     };
 
+    let partition_label = format!("Перегородка {} — {}", wall.id, wall.name);
     make_box_role(
-        &format!("{} — нижняя обвязка", wall.name),
+        &format!("{} — нижняя обвязка", partition_label),
         "bottom_plate", plate_length, plate_width, sw, plate_corner
     )?;
     *count += 1;
@@ -4052,7 +4067,7 @@ fn build_internal_partition(
         let mut corner = plate_corner;
         corner[2] = sw + stud_height + layer as f64 * sw;
         make_box_role(
-            &format!("{} — верхняя обвязка {}", wall.name, layer + 1),
+            &format!("{} — верхняя обвязка {}", partition_label, layer + 1),
             "top_plate", plate_length, plate_width, sw, corner
         )?;
         *count += 1;
@@ -4067,7 +4082,7 @@ fn build_internal_partition(
             (sd, sw, [base_x - sd / 2.0, base_y + position - sw / 2.0, sw])
         };
         make_box_role(
-            &format!("{} — стойка {}", wall.name, index + 1),
+            &format!("{} — стойка {}", partition_label, index + 1),
             "wall_stud", stud_length, stud_width, stud_height, corner
         )?;
         *count += 1;
