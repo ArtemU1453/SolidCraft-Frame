@@ -1143,7 +1143,10 @@ impl Guest for Plugin {
                     [left_door, left_window], [right_door, right_window],
                     floor_frame, roof_enabled, wall_bracing_enabled
                 )?;
-                sheets.extend(build_node_type_detail_drawings(&material_parts));
+                sheets.extend(build_node_type_detail_drawings(
+                    &material_parts,
+                    p["node_sheet_offset"].as_u64().unwrap_or(0).min(usize::MAX as u64) as usize
+                ));
                 sheets
             } else {
                 Vec::new()
@@ -2067,6 +2070,7 @@ fn build_detail_sheet(
 
     commands::run("drawing.sheet.add", &json!({
         "name": sheet_name,
+        "size": {"standard": "a3"},
         "orientation": "landscape"
     }).to_string())?;
     let view_result = commands::run("drawing.view.base", &json!({
@@ -2124,7 +2128,7 @@ fn build_detail_sheet(
     }))
 }
 
-fn build_node_type_detail_drawings(parts: &[MaterialPart]) -> Vec<Value> {
+fn build_node_type_detail_drawings(parts: &[MaterialPart], start_index: usize) -> Vec<Value> {
     let registry = assembly_node_registry_json(parts);
     let Some(nodes) = registry["узлы"].as_array() else { return Vec::new(); };
     let total_candidates = nodes.len();
@@ -2141,7 +2145,7 @@ fn build_node_type_detail_drawings(parts: &[MaterialPart]) -> Vec<Value> {
     let mut failed_sheets = 0usize;
     let mut processed_nodes = 0usize;
 
-    for node in nodes.iter().take(node_limit) {
+    for node in nodes.iter().skip(start_index).take(node_limit) {
         let node_type = node["код_типа"].as_str().unwrap_or("UNKNOWN").to_string();
         let Some(ids) = node["participant_part_ids"].as_array() else {
             failed_sheets += views.len();
@@ -2264,7 +2268,9 @@ fn build_node_type_detail_drawings(parts: &[MaterialPart]) -> Vec<Value> {
         "обработано_узлов": processed_nodes,
         "создано_листов": successful_sheets,
         "ошибок_и_пропусков": failed_sheets,
-        "не_обработано_узлов_из-за_лимита": total_candidates.saturating_sub(node_limit),
+        "начальный_индекс": start_index,
+        "не_обработано_узлов_до_начала_пакета": start_index.min(total_candidates),
+        "не_обработано_узлов_после_пакета": total_candidates.saturating_sub(start_index.saturating_add(node_limit)),
         "лимит_узлов_за_один_запуск": node_limit,
         "виды_на_узел": ["Изометрия", "Фасад", "Торцевой вид"],
         "примечание": "Каждый лист относится к отдельному геометрическому кандидату. Кандидат не подтверждает правильность соединения; крепёж не назначен. Размеры добавляются только при успешном ответе SolidCraft."
