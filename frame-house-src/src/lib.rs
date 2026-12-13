@@ -325,6 +325,25 @@ impl Guest for Plugin {
             count += wall_braces;
         }
 
+        let material_schedule = material_schedule_json(stock_length, saw_kerf);
+        let material_metadata = json!({
+            "schema": 1,
+            "поштучная_ведомость": material_schedule["поштучная_ведомость"].clone(),
+            "карта_раскроя": material_schedule["карта_раскроя"].clone(),
+            "деталей_в_ведомости": material_schedule["деталей_в_ведомости"].clone(),
+            "суммарная_длина_пиломатериала_м": material_schedule["суммарная_длина_пиломатериала_м"].clone(),
+            "ориентировочный_объём_м3": material_schedule["ориентировочный_объём_м3"].clone()
+        });
+        let metadata_saved = if material_metadata.to_string().len() <= 60 * 1024 {
+            commands::run("document.metadata.set", &json!({
+                "key": "com.solidcraft.frame",
+                "value": material_metadata
+            }).to_string())?;
+            true
+        } else {
+            false
+        };
+
         Ok(json!({
             "результат": "Каркас четырёх стен создан",
             "ширина_дома_мм": width,
@@ -341,7 +360,8 @@ impl Guest for Plugin {
             "фронтонных_стоек": gable_studs,
             "укосин_стен": wall_braces,
             "создано_тел": count,
-            "ведомость_пиломатериалов": material_schedule_json(stock_length, saw_kerf),
+            "ведомость_пиломатериалов": material_schedule,
+            "точная_ведомость_сохранена_в_документе": metadata_saved,
             "вертикальных_стоек_и_коротышей": studs,
             "элементов_обвязки_и_подоконников": plates,
             "перемычек": headers,
