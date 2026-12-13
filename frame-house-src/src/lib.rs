@@ -139,11 +139,12 @@ fn geometry_contact_register_json(parts: &[MaterialPart]) -> Value {
         ];
         let approximate=aa||ba;
         if overlap.iter().all(|v|*v>TOLERANCE_MM) {
-            let (node_code, node_type, classification_basis) =
+            let (node_code, node_type, classification_basis, confidence) =
                 classify_geometric_contact(a, b, approximate);
             intersections.push(json!({"деталь_а":a.name,"деталь_б":b.name,
                 "код_узла":node_code,"тип_узла":node_type,
-                "основание_классификации":classification_basis,
+                "роль_детали_а":a.role,"роль_детали_б":b.role,
+                "уверенность_классификации":confidence,"основание_классификации":classification_basis,
                 "перекрытие_по_XYZ_мм":overlap,
                 "объём_пересечения_оболочек_мм3":overlap[0]*overlap[1]*overlap[2],
                 "приближённая_геометрия":approximate}));
@@ -161,10 +162,11 @@ fn geometry_contact_register_json(parts: &[MaterialPart]) -> Value {
                 point[axis]=if ab {(amax[axis]+bmin[axis])/2.0}else{(bmax[axis]+amin[axis])/2.0};
                 point[other[0]]=(lo0+hi0)/2.0; point[other[1]]=(lo1+hi1)/2.0;
                 let plane = ["X", "Y", "Z"][axis];
-                let (node_code, node_type, classification_basis) =
-                    classify_geometric_contact(&a.name, &b.name, approximate);
+                let (node_code, node_type, classification_basis, confidence) =
+                    classify_geometric_contact(a, b, approximate);
                 contacts.push(json!({"деталь_а":a.name,"деталь_б":b.name,"код_узла":node_code,
-                    "тип_узла":node_type,"основание_классификации":classification_basis,
+                    "тип_узла":node_type,"роль_детали_а":a.role,"роль_детали_б":b.role,
+                    "уверенность_классификации":confidence,"основание_классификации":classification_basis,
                     "плоскость":plane,"координаты_мм":point,
                     "площадь_контакта_оболочек_мм2":(hi0-lo0)*(hi1-lo1),
                     "приближённая_геометрия":approximate}));
@@ -197,7 +199,8 @@ fn geometry_contact_register_json(parts: &[MaterialPart]) -> Value {
     let ct=contacts.len(); let it=intersections.len();
     let shown_contacts:Vec<Value>=contacts.into_iter().take(MAX_DETAILS).collect();
     let shown_intersections:Vec<Value>=intersections.into_iter().take(MAX_DETAILS).collect();
-    json!({"метод":"Семантические роли деталей; точный AABB для solid.box и консервативная оболочка для frame.member",\n        "схема_ролей":1,
+    json!({"метод":"Семантические роли деталей; точный AABB для solid.box и консервативная оболочка для frame.member",
+        "схема_ролей":1,
         "допуск_мм":TOLERANCE_MM,"всего_контактов_по_грани":ct,"всего_пересечений_оболочек":it,
         "контактов_показано":shown_contacts.len(),"пересечений_показано":shown_intersections.len(),
         "записей_контактов_не_поместилось":ct.saturating_sub(shown_contacts.len()),
