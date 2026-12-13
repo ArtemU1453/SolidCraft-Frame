@@ -325,6 +325,114 @@ fn add_cripples(
     Ok(())
 }
 
+
+fn read_opening(p: &Value, prefix: &str, is_door: bool) -> Result<Option<Opening>, PluginError> {
+    let enabled_key = format!("{prefix}_enabled");
+    if !p.get(&enabled_key).and_then(Value::as_bool).unwrap_or(false) { return Ok(None); }
+    let width_key = format!("{prefix}_width");
+    let height_key = format!("{prefix}_height");
+    let offset_key = format!("{prefix}_offset");
+    let sill_key = format!("{prefix}_sill");
+    Ok(Some(Opening {
+        left: number(p, &offset_key, if is_door { 900.0 } else { 3000.0 })?,
+        width: number(p, &width_key, if is_door { 900.0 } else { 1200.0 })?,
+        bottom: if is_door { 0.0 } else { number(p, &sill_key, 900.0)? },
+        height: number(p, &height_key, if is_door { 2100.0 } else { 1200.0 })?,
+        is_door,
+    }))
+}
+
+fn build_side_wall_openings(
+    label: &str, length: f64, height: f64, sw: f64, sd: f64, spacing: f64,
+    top_count: u32, corner_posts: bool, origin: [f64; 3],
+    door: Option<Opening>, window: Option<Opening>,
+    count: &mut u32, studs: &mut u32, plates: &mut u32, headers: &mut u32
+) -> Result<(), PluginError> {
+    let stud_height = height - (top_count as f64 + 1.0) * sw;
+    if let Some(d) = door {
+        make_box(&format!("{label} — нижняя обвязка слева от двери"), sd, d.left, sw, origin)?;
+        make_box(&format!("{label} — нижняя обвязка справа от двери"), sd, length - d.right(), sw,
+            [origin[0], origin[1] + d.right(), origin[2]])?;
+        *count += 2; *plates += 2;
+    } else {
+        make_box(&format!("{label} — нижняя обвязка"), sd, length, sw, origin)?;
+        *count += 1; *plates += 1;
+    }
+    for layer in 0..top_count {
+        let z = sw + stud_height + layer as f64 * sw;
+        make_box(&format!("{label} — верхняя обвязка {}", layer + 1), sd, length, sw,
+            [origin[0], origin[1], origin[2] + z])?;
+        *count += 1; *plates += 1;
+    }
+    let mut positions = stud_positions(length, sw, spacing);
+    if corner_posts { positions.extend([sw / 2.0, length - sw / 2.0]); }
+    positions.sort_by(|a, b| a.partial_cmp(b).unwrap());
+    positions.dedup_by(|a, b| (*a - *b).abs() < 0.1);
+    for (i, y) in positions.iter().enumerate() {
+        let left = *y - sw / 2.0;
+        let right = *y + sw / 2.0;
+        let blocked = [door, window].iter().flatten()
+            .any(|o| left < o.right() + sw && right > o.left - sw);
+        if !blocked {
+            make_box(&format!("{label} — стойка {}", i + 1), sd, sw, stud_height,
+                [origin[0], origin[1] + left, origin[2] + sw])?;
+            *count += 1; *studs += 1;
+        }
+    }
+    for (kind, opening) in [("дверь", door), ("окно", window)] {
+        if let Some(o) = opening {
+            let tag = format!("{label} — {kind}");
+            let left_king = o.left - sw;
+            let right_king = o.right();
+            let left_jack = o.left;
+            let right_jack = o.right() - sw;
+            for (name, y) in [("левая коренная стойка", left_king), ("правая коренная стойка", right_king)] {
+                make_box(&format!("{tag} — {name}"), sd, sw, stud_height,
+                    [origin[0], origin[1] + y, origin[2] + sw])?;
+                *count += 1; *studs += 1;
+            }
+            let jack_height = o.top() - sw;
+            for (name, y) in [("левая опорная стойка", left_jack), ("правая опорная стойка", right_jack)] {
+                make_box(&format!("{tag} — {name}"), sd, sw, jack_height,
+                    [origin[0], origin[1] + y, origin[2] + sw])?;
+                *count += 1; *studs += 1;
+            }
+            make_box(&format!("{tag} — перемычка"), sd, o.width + 2.0 * sw, sw,
+                [origin[0], origin[1] + left_king, origin[2] + o.top()])?;
+            *count += 1; *headers += 1;
+            if !o.is_door {
+                make_box(&format!("{tag} — подоконная доска"), sd, o.width, sw,
+                    [origin[0], origin[1] + o.left, origin[2] + o.bottom])?;
+                *count += 1; *plates += 1;
+                add_side_cripples(&format!("{tag} — короткие стойки под подоконником"),
+                    o.left, o.right(), sw, o.bottom, sw, sd, spacing, origin, count, studs)?;
+            }
+            add_side_cripples(&format!("{tag} — короткие стойки над перемычкой"),
+                o.left, o.right(), o.top() + sw, stud_height + sw, sw, sd, spacing, origin, count, studs)?;
+        }
+    }
+    Ok(())
+}
+
+fn add_side_cripples(
+    label: &str, left: f64, right: f64, z_start: f64, z_end: f64,
+    sw: f64, sd: f64, spacing: f64, origin: [f64; 3],
+    count: &mut u32, studs: &mut u32
+) -> Result<(), PluginError> {
+    let h = z_end - z_start;
+    if h < sw { return Ok(()); }
+    let mut y = left + spacing;
+    let mut index = 1u32;
+    while y < right - sw / 2.0 {
+        make_box(&format!("{label} {index}"), sd, sw, h,
+            [origin[0], origin[1] + y - sw / 2.0, origin[2] + z_start])?;
+        *count += 1; *studs += 1;
+        index += 1;
+        y += spacing;
+    }
+    Ok(())
+}
+
 fn stud_positions(length: f64, stud_width: f64, spacing: f64) -> Vec<f64> {
     let mut result = Vec::new();
     let start = stud_width / 2.0;
