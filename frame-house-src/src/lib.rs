@@ -9,7 +9,7 @@ use std::collections::BTreeMap;
 
 #[derive(Clone)]
 struct MaterialPart {
-    name: String, role: &'static str, length: f64, width: f64, height: f64,
+    name: String, body_name: String, role: &'static str, length: f64, width: f64, height: f64,
     corner: Option<[f64; 3]>, axis: Option<[[f64; 3]; 2]>,
 }
 thread_local! {
@@ -18,13 +18,23 @@ thread_local! {
 fn reset_material_parts() { MATERIAL_PARTS.with(|parts| parts.borrow_mut().clear()); }
 fn record_material_box(name: &str, role: &'static str, length: f64, width: f64, height: f64, corner: [f64; 3]) {
     MATERIAL_PARTS.with(|parts| parts.borrow_mut().push(MaterialPart {
-        name: name.to_string(), role, length, width, height, corner: Some(corner), axis: None
+        name: name.to_string(), body_name: name.to_string(), role, length, width, height, corner: Some(corner), axis: None
     }));
 }
-fn record_material_member(name: &str, role: &'static str, length: f64, width: f64, height: f64, start: [f64; 3], end: [f64; 3]) {
+fn record_material_member(name: &str, body_name: &str, role: &'static str, length: f64, width: f64, height: f64, start: [f64; 3], end: [f64; 3]) {
     MATERIAL_PARTS.with(|parts| parts.borrow_mut().push(MaterialPart {
-        name: name.to_string(), role, length, width, height, corner: None, axis: Some([start, end])
+        name: name.to_string(), body_name: body_name.to_string(), role, length, width, height, corner: None, axis: Some([start, end])
     }));
+}
+fn current_body_names() -> Result<Vec<String>, PluginError> {
+    let raw = commands::run("inspect.measure", r#"{"names_only":true}"#)?;
+    let value: Value = serde_json::from_str(&raw)
+        .map_err(|e| invalid("inspect.measure", format!("Не удалось прочитать список тел: {e}")))?;
+    Ok(value["bodies"].as_array().map(|items| items.iter()
+        .filter_map(|item| item["name"].as_str().map(str::to_string)).collect()).unwrap_or_default())
+}
+fn newly_created_body_names(before: &[String]) -> Result<Vec<String>, PluginError> {
+    Ok(current_body_names()?.into_iter().filter(|name| !before.contains(name)).collect())
 }
 fn classify_geometric_contact(a: &MaterialPart, b: &MaterialPart, approximate: bool)
     -> (&'static str, &'static str, &'static str, &'static str) {
@@ -429,6 +439,7 @@ impl Guest for Plugin {
         let p: Value = serde_json::from_str(&params)
             .map_err(|e| invalid("params", format!("Не удалось прочитать параметры: {e}")))?;
 
+        let initial_body_names = current_body_names()?;
         let width = number(&p, "width", 8000.0)?;
         let depth = number(&p, "depth", 6000.0)?;
         let wall_height = number(&p, "wall_height", 2700.0)?;
@@ -1201,13 +1212,16 @@ fn build_wall_bracing(
 
     if created > 0 {
         commands::run("sketch.finish", "{}")?;
+        let before_member = current_body_names()?;
         commands::run("frame.member", &json!({
             "sketch": sketch,
             "body_name": "Укосина стены",
             "profile": {"kind":"bar","width":brace_width,"height":brace_height}
         }).to_string())?;
+        let created_names = newly_created_body_names(&before_member)?;
         for (index, (length, start, end)) in brace_members.iter().enumerate() {
-            record_material_member(&format!("Укосина стены {}", index + 1), "brace", *length, brace_width, brace_height, *start, *end);
+            let body_name = created_names.get(index).map(String::as_str).unwrap_or("");
+            record_material_member(&format!("Укосина стены {}", index + 1), body_name, "brace", *length, brace_width, brace_height, *start, *end);
         }
     } else {
         commands::run("sketch.finish", "{}")?;
@@ -1265,17 +1279,21 @@ fn build_gable_roof(
         ]}).to_string())?;
     }
     commands::run("sketch.finish", "{}")?;
+    let before_rafters = current_body_names()?;
     commands::run("frame.member", &json!({
         "sketch": rafters_sketch,
         "body_name": "Стропило",
         "profile": {"kind":"bar","width":rafter_width,"height":rafter_height}
     }).to_string())?;
+    let rafter_body_names = newly_created_body_names(&before_rafters)?;
     let rafter_length = ((ridge_x + overhang).powi(2) + rise.powi(2)).sqrt();
     for (index, position) in positions.iter().enumerate() {
         let y = position - overhang;
-        record_material_member(&format!("Стропило левого ската {}", index + 1), "rafter", rafter_length, rafter_width, rafter_height,
+        let left_name = rafter_body_names.get(index * 2).map(String::as_str).unwrap_or("");
+        let right_name = rafter_body_names.get(index * 2 + 1).map(String::as_str).unwrap_or("");
+        record_material_member(&format!("Стропило левого ската {}", index + 1), left_name, "rafter", rafter_length, rafter_width, rafter_height,
             [-overhang, y, wall_height + half_section], [ridge_x, y, ridge_z + half_section]);
-        record_material_member(&format!("Стропило правого ската {}", index + 1), "rafter", rafter_length, rafter_width, rafter_height,
+        record_material_member(&format!("Стропило правого ската {}", index + 1), right_name, "rafter", rafter_length, rafter_width, rafter_height,
             [ridge_x, y, ridge_z + half_section], [width + overhang, y, wall_height + half_section]);
     }
 
@@ -1288,12 +1306,14 @@ fn build_gable_roof(
         [ridge_x, depth + overhang, ridge_z + half_section]
     ]}).to_string())?;
     commands::run("sketch.finish", "{}")?;
+    let before_ridge = current_body_names()?;
     commands::run("frame.member", &json!({
         "sketch": ridge_sketch,
         "body_name": "Коньковая доска",
         "profile": {"kind":"bar","width":rafter_width,"height":rafter_height}
     }).to_string())?;
-    record_material_member("Коньковая доска", "ridge", depth + 2.0 * overhang, rafter_width, rafter_height,
+    let ridge_names = newly_created_body_names(&before_ridge)?;
+    record_material_member("Коньковая доска", ridge_names.first().map(String::as_str).unwrap_or(""), "ridge", depth + 2.0 * overhang, rafter_width, rafter_height,
         [ridge_x, -overhang, ridge_z + half_section], [ridge_x, depth + overhang, ridge_z + half_section]);
 
     let mut tie_count = 0u32;
@@ -1313,16 +1333,18 @@ fn build_gable_roof(
             ]}).to_string())?;
         }
         commands::run("sketch.finish", "{}")?;
+        let before_ties = current_body_names()?;
         commands::run("frame.member", &json!({
             "sketch": ties_sketch,
             "body_name": "Затяжка",
             "profile": {"kind":"bar","width":tie_width,"height":tie_height}
         }).to_string())?;
+        let tie_body_names = newly_created_body_names(&before_ties)?;
         tie_count = positions.len() as u32;
         let tie_length = width * (1.0 - 0.65);
         for (index, position) in positions.iter().enumerate() {
             let y = position - overhang;
-            record_material_member(&format!("Затяжка {}", index + 1), "collar_tie", tie_length, tie_width, tie_height,
+            record_material_member(&format!("Затяжка {}", index + 1), tie_body_names.get(index).map(String::as_str).unwrap_or(""), "collar_tie", tie_length, tie_width, tie_height,
                 [left_x, y, tie_z], [right_x, y, tie_z]);
         }
     }
