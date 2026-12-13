@@ -41,6 +41,12 @@ impl Guest for Plugin {
         let floor_spacing = number(&p, "floor_joist_spacing", 600.0)?;
         let interfloor_frame = p["include_interfloor_frame"].as_bool().unwrap_or(false);
         let interfloor_spacing = number(&p, "interfloor_joist_spacing", 600.0)?;
+        let roof_enabled = p["include_gable_roof"].as_bool().unwrap_or(false);
+        let roof_overhang = number(&p, "roof_overhang", 300.0)?;
+        let roof_rise = number(&p, "roof_rise", 1800.0)?;
+        let rafter_spacing = number(&p, "rafter_spacing", 600.0)?;
+        let rafter_width = number(&p, "rafter_width", 50.0)?;
+        let rafter_height = number(&p, "rafter_height", 200.0)?;
 
         if !(2000.0..=30000.0).contains(&width)
             || !(2000.0..=30000.0).contains(&depth)
@@ -51,6 +57,11 @@ impl Guest for Plugin {
             || !(1..=3).contains(&top_plates)
             || !(300.0..=1000.0).contains(&floor_spacing)
             || !(300.0..=1000.0).contains(&interfloor_spacing)
+            || !(0.0..=1000.0).contains(&roof_overhang)
+            || !(300.0..=6000.0).contains(&roof_rise)
+            || !(300.0..=1000.0).contains(&rafter_spacing)
+            || !(30.0..=100.0).contains(&rafter_width)
+            || !(100.0..=300.0).contains(&rafter_height)
         {
             return Err(invalid("dimensions", "Один или несколько параметров выходят за допустимые пределы."));
         }
@@ -123,6 +134,12 @@ impl Guest for Plugin {
             build_floor_frame("Межэтажное перекрытие", width, depth, stud_width, stud_depth, interfloor_spacing, wall_height,
                 &mut count, &mut plates)?;
         }
+        let mut roof_members = 0u32;
+        if roof_enabled {
+            roof_members = build_gable_roof(width, depth, wall_height, roof_overhang, roof_rise,
+                rafter_spacing, rafter_width, rafter_height)?;
+            count += roof_members;
+        }
 
         build_front_wall("Передняя стена", width, wall_height, stud_width, stud_depth, spacing, top_plates,
             corner_posts, [0.0, 0.0, 0.0], door, window,
@@ -172,6 +189,8 @@ impl Guest for Plugin {
             "шаг_балок_пола_мм": if floor_frame { floor_spacing } else { 0.0 },
             "межэтажное_перекрытие": interfloor_frame,
             "шаг_межэтажных_балок_мм": if interfloor_frame { interfloor_spacing } else { 0.0 },
+            "двускатная_крыша": roof_enabled,
+            "стропильных_элементов": roof_members,
             "создано_тел": count,
             "вертикальных_стоек_и_коротышей": studs,
             "элементов_обвязки_и_подоконников": plates,
@@ -190,6 +209,57 @@ impl Guest for Plugin {
     }
 }
 
+
+
+fn build_gable_roof(
+    width: f64, depth: f64, wall_height: f64, overhang: f64, rise: f64,
+    spacing: f64, rafter_width: f64, rafter_height: f64
+) -> Result<u32, PluginError> {
+    let sketch_name = "Траектории двускатной крыши";
+    commands::run("sketch.create", &json!({
+        "plane": "XY",
+        "name": sketch_name
+    }).to_string())?;
+    commands::run("sketch.options", &json!({
+        "sketch_3d": true
+    }).to_string())?;
+
+    let ridge_x = width / 2.0;
+    let ridge_z = wall_height + rise;
+    let half_section = rafter_height / 2.0;
+    let mut members = 0u32;
+    let positions = stud_positions(depth + 2.0 * overhang, rafter_width, spacing);
+    for (index, position) in positions.iter().enumerate() {
+        let y = position - overhang;
+        let left_points = json!({
+            "points": [
+                [-overhang, y, wall_height + half_section],
+                [ridge_x, y, ridge_z + half_section]
+            ]
+        });
+        commands::run("sketch.line3d", &left_points.to_string())?;
+        let right_points = json!({
+            "points": [
+                [ridge_x, y, ridge_z + half_section],
+                [width + overhang, y, wall_height + half_section]
+            ]
+        });
+        commands::run("sketch.line3d", &right_points.to_string())?;
+        members += 2;
+        let _ = index;
+    }
+    commands::run("sketch.finish", "{}")?;
+    commands::run("frame.member", &json!({
+        "sketch": sketch_name,
+        "body_name": "Стропило",
+        "profile": {
+            "kind": "bar",
+            "width": rafter_width,
+            "height": rafter_height
+        }
+    }).to_string())?;
+    Ok(members)
+}
 
 fn build_floor_frame(
     label: &str, width: f64, depth: f64, sw: f64, sd: f64, spacing: f64, z: f64,
