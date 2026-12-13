@@ -188,7 +188,9 @@ fn geometry_contact_register_json(parts: &[MaterialPart]) -> Value {
         "контактов_показано":shown_contacts.len(),"пересечений_показано":shown_intersections.len(),
         "записей_контактов_не_поместилось":ct.saturating_sub(shown_contacts.len()),
         "записей_пересечений_не_поместилось":it.saturating_sub(shown_intersections.len()),
-        "контакты":shown_contacts,"пересечения":shown_intersections,\n        "точные_пары_для_проверки":exact_pairs,"точных_пар_всего":exact_pairs_total,\n        "точных_пар_не_поместилось":exact_pairs_omitted,"пар_без_имени_тела":pairs_without_body_name,
+        "контакты":shown_contacts,"пересечения":shown_intersections,
+        "точные_пары_для_проверки":exact_pairs,"точных_пар_всего":exact_pairs_total,
+        "точных_пар_не_поместилось":exact_pairs_omitted,"пар_без_имени_тела":pairs_without_body_name,
         "сводка_классификации":classification_summary,"не_классифицировано":unclassified_count,
         "предупреждение":"Роли задаются явно в функциях построения деталей, а не выводятся из их названий. Контактные зоны рассчитаны по ограничивающим оболочкам: для solid.box — AABB, для frame.member — консервативная оболочка по оси и максимальному радиусу профиля. Возможны ложные кандидаты; зоны требуют визуальной проверки. Координаты зон не являются точками установки крепежа. Крепёж, пригодность узла и несущая способность не рассчитываются."
     })
@@ -241,7 +243,7 @@ fn exact_clearance_json(geometry: &Value, parts: &[MaterialPart]) -> Value {
         "пересечений_не_поместилось":overlaps_all.len().saturating_sub(overlaps.len()),
         "контактов_и_близких_пар":near_all.len(),"контактов_показано":near.len(),
         "контактов_не_поместилось":near_all.len().saturating_sub(near.len()),
-        "пар_не_проверено":value["unchecked_count"],"не_проверено":unchecked,
+        "пар_не_проверено":value["unchecked_count"],"не_проверено":unchecked,"непроверенных_показано":unchecked.len(),
         "непроверенных_записей_не_поместилось":unchecked_all.len().saturating_sub(unchecked.len()),
         "точных_пар_не_поместилось":omitted_pairs,"время_мс":value["ms"],
         "пересечения":overlaps,"контакты_и_близкие_пары":near,
@@ -703,14 +705,15 @@ impl Guest for Plugin {
         let fastener_family = p["fastener_catalog_family"].as_str().unwrap_or("socket_head_cap_screw");
         let fastener_catalog = inspect_fastener_catalog(inspect_catalog, fastener_family);
         let mut material_metadata = json!({
-            "schema": 7,
+            "schema": 8,
             "поштучная_ведомость": material_schedule["поштучная_ведомость"].clone(),
             "карта_раскроя": material_schedule["карта_раскроя"].clone(),
             "деталей_в_ведомости": material_schedule["деталей_в_ведомости"].clone(),
             "суммарная_длина_пиломатериала_м": material_schedule["суммарная_длина_пиломатериала_м"].clone(),
             "ориентировочный_объём_м3": material_schedule["ориентировочный_объём_м3"].clone(),
             "реестр_крепёжных_узлов": material_schedule["реестр_крепёжных_узлов"].clone(),
-            "ведомость_монтажных_узлов": joint_schedule.clone(),\n            
+            "ведомость_монтажных_узлов": joint_schedule.clone(),
+            
             "геометрический_реестр_контактов": {
                 "реестр": geometric_register
             },
@@ -797,7 +800,8 @@ impl Guest for Plugin {
             "создано_тел": count,
             "ведомость_пиломатериалов": material_schedule,
             "реестр_крепёжных_узлов": material_schedule["реестр_крепёжных_узлов"].clone(),
-            "ведомость_монтажных_узлов": joint_schedule,\n            "точная_проверка_контактов": exact_clearance,
+            "ведомость_монтажных_узлов": joint_schedule,
+            "точная_проверка_контактов": exact_clearance,
             "каталог_стандартного_крепежа": fastener_catalog,
             "точная_ведомость_сохранена_в_документе": metadata_saved,
             "размер_метаданных_байт": metadata_size_bytes,
