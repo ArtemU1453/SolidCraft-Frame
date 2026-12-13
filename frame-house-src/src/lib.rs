@@ -173,11 +173,16 @@ fn material_schedule_json(stock_length: f64, saw_kerf: f64) -> Value {
     })
 }
 
-fn inspect_fastener_catalog(enabled: bool) -> Value {
+fn inspect_fastener_catalog(enabled: bool, family: &str) -> Value {
     if !enabled {
         return json!({"проверка":"Отключена пользователем"});
     }
-    match commands::run("parts.library", "{}") {
+    let params = if family.trim().is_empty() {
+        json!({})
+    } else {
+        json!({"family": family.trim()})
+    };
+    match commands::run("parts.library", &params.to_string()) {
         Ok(raw) => match serde_json::from_str::<Value>(&raw) {
             Ok(catalog) => json!({
                 "проверка":"Каталог получен из SolidCraft",
@@ -501,7 +506,8 @@ impl Guest for Plugin {
         };
 
         let inspect_catalog = p["inspect_fastener_catalog"].as_bool().unwrap_or(true);
-        let fastener_catalog = inspect_fastener_catalog(inspect_catalog);
+        let fastener_family = p["fastener_catalog_family"].as_str().unwrap_or("socket_head_cap_screw");
+        let fastener_catalog = inspect_fastener_catalog(inspect_catalog, fastener_family);
 
         let (drawing_created, wall_drawings, detail_drawings) = if create_general_drawing {
             let general = commands::run("drawing.create", &json!({
