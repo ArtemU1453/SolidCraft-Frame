@@ -40,6 +40,9 @@ struct AssemblyNode {
     participant_ids: Vec<String>,
     participant_marks: Vec<String>,
     location: [f64; 3],
+    contact_plane: String,
+    contact_extent: [f64; 3],
+    contact_area_mm2: f64,
     geometry_status: &'static str,
 }
 
@@ -96,6 +99,33 @@ fn bounds_contact(a: &MaterialPart, b: &MaterialPart) -> Option<[f64; 3]> {
         };
     }
     Some(point)
+}
+
+
+// Дополнительные параметры площадки контакта AABB для монтажной деталировки.
+// Нулевая координата по нормали не входит в размеры площадки.
+fn bounds_contact_detail(a: &MaterialPart, b: &MaterialPart) -> Option<([f64; 3], String, [f64; 3], f64)> {
+    let (amin, amax) = part_bounds(a);
+    let (bmin, bmax) = part_bounds(b);
+    let point = bounds_contact(a, b)?;
+    let mut axis = None;
+    for i in 0..3 {
+        if (amax[i] - bmin[i]).abs() <= 1.0 || (bmax[i] - amin[i]).abs() <= 1.0 {
+            if axis.is_some() { return None; }
+            axis = Some(i);
+        }
+    }
+    let normal_axis = axis?;
+    let mut extent = [0.0; 3];
+    for i in 0..3 {
+        if i != normal_axis {
+            extent[i] = (amax[i].min(bmax[i]) - amin[i].max(bmin[i])).max(0.0);
+        }
+    }
+    let other: Vec<f64> = extent.iter().enumerate().filter_map(|(i,v)| if i != normal_axis { Some(*v) } else { None }).collect();
+    let area = other[0] * other[1];
+    let plane = ["X", "Y", "Z"][normal_axis].to_string();
+    Some((point, plane, extent, area))
 }
 
 fn node_type_for_roles(a: &str, b: &str) -> Option<(&'static str, &'static str)> {
@@ -710,7 +740,7 @@ fn assembly_node_registry_json(parts: &[MaterialPart]) -> Value {
             let b = &parts[j];
             if a.id == b.id { continue; }
             let Some((node_type, title)) = node_type_for_parts(a, b) else { continue; };
-            let Some(location) = bounds_contact(a, b) else { continue; };
+            let Some((location, contact_plane, contact_extent, contact_area_mm2)) = bounds_contact_detail(a, b) else { continue; };
             let mut participant_ids = vec![a.id.clone(), b.id.clone()];
             participant_ids.sort();
             let seed = format!("{}|{}|{}", node_type, participant_ids[0], participant_ids[1]);
@@ -736,6 +766,9 @@ fn assembly_node_registry_json(parts: &[MaterialPart]) -> Value {
                 participant_ids,
                 participant_marks: marks,
                 location,
+                contact_plane,
+                contact_extent,
+                contact_area_mm2,
                 geometry_status: "candidate"
             });
         }
@@ -755,6 +788,9 @@ fn assembly_node_registry_json(parts: &[MaterialPart]) -> Value {
         "participant_part_ids": node.participant_ids,
         "марки_деталей": node.participant_marks,
         "координата_мм": node.location,
+        "плоскость_контакта_AABB": node.contact_plane,
+        "габарит_площадки_контакта_мм": node.contact_extent,
+        "площадь_площадки_контакта_AABB_мм2": (node.contact_area_mm2 * 10.0).round() / 10.0,
         "геометрический_статус": node.geometry_status,
         "статус_крепежа": "not_assigned",
         "статус_проверки": "needs_review"
