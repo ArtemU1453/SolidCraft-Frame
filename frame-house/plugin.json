@@ -1,0 +1,102 @@
+{
+  "id": "solidcraft-frame",
+  "name": "Каркасное строительство",
+  "version": "0.1.0",
+  "description": "Параметрическое построение деревянного каркаса дома из отдельных элементов.",
+  "capabilities": [
+    "commands@0.2"
+  ],
+  "runtime": {
+    "module": "solidcraft-frame.wasm",
+    "commands": [
+      "solid.box"
+    ],
+    "entries": [
+      {
+        "name": "create-frame-house",
+        "effect": "edit",
+        "input_schema": {
+          "type": "object",
+          "properties": {
+            "width": {
+              "type": "number",
+              "title": "Ширина дома",
+              "description": "Наружный размер по оси X.",
+              "default": 8000,
+              "minimum": 2000,
+              "maximum": 30000,
+              "unit": "мм"
+            },
+            "depth": {
+              "type": "number",
+              "title": "Глубина дома",
+              "description": "Наружный размер по оси Y.",
+              "default": 6000,
+              "minimum": 2000,
+              "maximum": 30000,
+              "unit": "мм"
+            },
+            "wall_height": {
+              "type": "number",
+              "title": "Высота стен",
+              "default": 2700,
+              "minimum": 1800,
+              "maximum": 6000,
+              "unit": "мм"
+            },
+            "stud_width": {
+              "type": "number",
+              "title": "Ширина стойки",
+              "default": 50,
+              "minimum": 30,
+              "maximum": 100,
+              "unit": "мм"
+            },
+            "stud_depth": {
+              "type": "number",
+              "title": "Глубина стойки",
+              "default": 150,
+              "minimum": 80,
+              "maximum": 250,
+              "unit": "мм"
+            },
+            "stud_spacing": {
+              "type": "number",
+              "title": "Шаг стоек",
+              "description": "Расстояние между осями рядовых стоек.",
+              "default": 600,
+              "minimum": 300,
+              "maximum": 1000,
+              "unit": "мм"
+            },
+            "top_plates": {
+              "type": "integer",
+              "title": "Количество верхних обвязок",
+              "default": 2,
+              "minimum": 1,
+              "maximum": 3
+            },
+            "include_corner_posts": {
+              "type": "boolean",
+              "title": "Усиленные угловые стойки",
+              "default": true
+            }
+          },
+          "required": [
+            "width",
+            "depth",
+            "wall_height",
+            "stud_width",
+            "stud_depth",
+            "stud_spacing"
+          ]
+        }
+      }
+    ],
+    "limits": {
+      "fuel": 1000000000,
+      "memory_mib": 32,
+      "deadline_ms": 10000
+    }
+  }
+}
