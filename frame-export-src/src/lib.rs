@@ -13,6 +13,13 @@ impl Guest for Plugin {
             return Err(invalid("slot", format!("Неизвестный формат экспорта: {slot}")));
         }
 
+        let metadata_reply = commands::run("document.metadata", "{}")?;
+        let document_metadata: Value = serde_json::from_str(&metadata_reply)
+            .map_err(|e| invalid("metadata", format!("Не удалось прочитать метаданные документа: {e}")))?;
+        if let Some(schedule) = document_metadata["metadata"]["com.solidcraft.frame"].as_object() {
+            return Ok(export_material_schedule(&Value::Object(schedule.clone())).into_bytes());
+        }
+
         let reply = commands::run("inspect.measure", "{}")?;
         let measured: Value = serde_json::from_str(&reply)
             .map_err(|e| invalid("measure", format!("Не удалось прочитать результаты измерения: {e}")))?;
@@ -73,6 +80,73 @@ impl Guest for Plugin {
 
         Ok(csv.into_bytes())
     }
+}
+
+
+fn export_material_schedule(schedule: &Value) -> String {
+    let mut csv = String::from(
+        "\u{FEFF}№;Наименование детали;Длина, мм;Ширина сечения, мм;Высота сечения, мм;Количество\r\n"
+    );
+    let mut index = 1usize;
+    if let Some(parts) = schedule["поштучная_ведомость"].as_array() {
+        for part in parts {
+            let name = part["наименование"].as_str().unwrap_or("Без названия");
+            let length = part["длина_мм"].as_f64().map(format_mm).unwrap_or_default();
+            let width = part["ширина_сечения_мм"].as_f64().map(format_mm).unwrap_or_default();
+            let height = part["высота_сечения_мм"].as_f64().map(format_mm).unwrap_or_default();
+            csv.push_str(&format!(
+                "{};{};{};{};{};1\r\n",
+                index, csv_escape(name), length, width, height
+            ));
+            index += 1;
+        }
+    }
+
+    csv.push_str("\r\nКАРТА РАСКРОЯ\r\nСечение, мм;№ заготовки;Детали;Использовано, мм;Остаток, мм\r\n");
+    if let Some(sections) = schedule["карта_раскроя"]["по_сечениям"].as_array() {
+        for section in sections {
+            let section_name = section["сечение_мм"].as_str().unwrap_or("");
+            if let Some(bars) = section["заготовки"].as_array() {
+                for bar in bars {
+                    let bar_no = bar["номер"].as_u64().unwrap_or(0);
+                    let used = bar["использовано_мм"].as_f64().map(format_mm).unwrap_or_default();
+                    let leftover = bar["остаток_мм"].as_f64().map(format_mm).unwrap_or_default();
+                    let cuts = bar["раскрой"].as_array().map(|items| items.iter()
+                        .map(|item| {
+                            let name = item["деталь"].as_str().unwrap_or("");
+                            let length = item["длина_мм"].as_f64().map(format_mm).unwrap_or_default();
+                            format!("{name} ({length})")
+                        }).collect::<Vec<_>>().join(", ")
+                    ).unwrap_or_default();
+                    csv.push_str(&format!(
+                        "{};{};{};{};{}\r\n",
+                        csv_escape(section_name), bar_no, csv_escape(&cuts), used, leftover
+                    ));
+                }
+            }
+        }
+    }
+
+    if let Some(oversized) = schedule["карта_раскроя"]["детали_длиннее_заготовки"].as_array() {
+        if !oversized.is_empty() {
+            csv.push_str("\r\nДЕТАЛИ ДЛИННЕЕ СТАНДАРТНОЙ ЗАГОТОВКИ\r\nДеталь;Длина, мм;Длина заготовки, мм\r\n");
+            for item in oversized {
+                let name = item["деталь"].as_str().unwrap_or("");
+                let length = item["длина_мм"].as_f64().map(format_mm).unwrap_or_default();
+                let stock = item["длина_заготовки_мм"].as_f64().map(format_mm).unwrap_or_default();
+                csv.push_str(&format!("{};{};{}\r\n", csv_escape(name), length, stock));
+            }
+        }
+    }
+
+    csv.push_str(&format!(
+        "\r\nИТОГО деталей;{}\r\nСуммарная длина пиломатериала, м;{}\r\nОриентировочный объём, м³;{}\r\n",
+        schedule["деталей_в_ведомости"].as_u64().unwrap_or(0),
+        schedule["суммарная_длина_пиломатериала_м"].as_f64().map(format_mm).unwrap_or_default(),
+        schedule["ориентировочный_объём_м3"].as_f64().map(format_mm).unwrap_or_default()
+    ));
+    csv.push_str("Примечание: длины и сечения взяты из параметров созданных деталей; карта раскроя учитывает заданную ширину пропила, но не учитывает припуски на торцовку и сортность древесины.\r\n");
+    csv
 }
 
 fn format_mm(value: f64) -> String {
