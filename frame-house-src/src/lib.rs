@@ -2333,7 +2333,7 @@ fn build_node_type_detail_drawings(
                                             let inspected: Value = serde_json::from_str(&inspect_raw)
                                                 .unwrap_or_else(|_| json!({"ответ": inspect_raw}));
                                             let kind_ok = inspected.get("kind").and_then(Value::as_str) == Some("section");
-                                            let parent_ok = inspected.get("parent").and_then(Value::as_str) == Some(view_id.as_str());
+                                            let parent_ok = inspected.get("parent").and_then(Value::as_str) == Some(view_id);
                                             json!({
                                                 "статус": if kind_ok && parent_ok { "разрез создан и проверен по типу и родительскому виду" } else { "разрез создан, но проверка типа или родительского вида требует внимания" },
                                                 "id_вида_разреза": section_view_id,
