@@ -3703,7 +3703,7 @@ fn read_opening(p: &Value, prefix: &str, is_door: bool) -> Result<Option<Opening
 fn build_side_wall_openings(
     label: &str, length: f64, height: f64, sw: f64, sd: f64, spacing: f64,
     top_count: u32, corner_posts: bool, origin: [f64; 3],
-    door: Option<Opening>, window: Option<Opening>, door_header_height: f64,
+    door: Option<Opening>, window: Option<Opening>, door_header_height: f64, door_header_layers: u32,
     count: &mut u32, studs: &mut u32, plates: &mut u32, headers: &mut u32
 ) -> Result<(), PluginError> {
     let stud_height = height - (top_count as f64 + 1.0) * sw;
