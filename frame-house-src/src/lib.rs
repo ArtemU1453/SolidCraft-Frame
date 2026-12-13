@@ -485,6 +485,9 @@ impl Guest for Plugin {
 
         let material_schedule = material_schedule_json(stock_length, saw_kerf);
         let joint_schedule = assembly_joint_schedule_json();
+        let inspect_catalog = p["inspect_fastener_catalog"].as_bool().unwrap_or(true);
+        let fastener_family = p["fastener_catalog_family"].as_str().unwrap_or("socket_head_cap_screw");
+        let fastener_catalog = inspect_fastener_catalog(inspect_catalog, fastener_family);
         let material_metadata = json!({
             "schema": 2,
             "поштучная_ведомость": material_schedule["поштучная_ведомость"].clone(),
@@ -493,7 +496,11 @@ impl Guest for Plugin {
             "суммарная_длина_пиломатериала_м": material_schedule["суммарная_длина_пиломатериала_м"].clone(),
             "ориентировочный_объём_м3": material_schedule["ориентировочный_объём_м3"].clone(),
             "реестр_крепёжных_узлов": material_schedule["реестр_крепёжных_узлов"].clone(),
-            "ведомость_монтажных_узлов": joint_schedule.clone()
+            "ведомость_монтажных_узлов": joint_schedule.clone(),
+            "каталог_стандартного_крепежа": {
+                "выбранное_семейство": fastener_family,
+                "результат_запроса": fastener_catalog.clone()
+            }
         });
         let metadata_saved = if material_metadata.to_string().len() <= 60 * 1024 {
             commands::run("document.metadata.set", &json!({
@@ -504,10 +511,6 @@ impl Guest for Plugin {
         } else {
             false
         };
-
-        let inspect_catalog = p["inspect_fastener_catalog"].as_bool().unwrap_or(true);
-        let fastener_family = p["fastener_catalog_family"].as_str().unwrap_or("socket_head_cap_screw");
-        let fastener_catalog = inspect_fastener_catalog(inspect_catalog, fastener_family);
 
         let (drawing_created, wall_drawings, detail_drawings) = if create_general_drawing {
             let general = commands::run("drawing.create", &json!({
