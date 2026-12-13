@@ -65,10 +65,11 @@ fn geometry_contact_register_json(parts: &[MaterialPart]) -> Value {
                     point[axis] = plane;
                     point[other[0]] = (lo0 + hi0) / 2.0;
                     point[other[1]] = (lo1 + hi1) / 2.0;
+                    let plane = ["X", "Y", "Z"][axis];
                     found = Some(json!({
                         "деталь_а": a.name,
                         "деталь_б": b.name,
-                        "плоскость": ["X","Y","Z"][axis],
+                        "плоскость": plane,
                         "координаты_мм": point,
                         "площадь_контакта_мм2": (hi0 - lo0) * (hi1 - lo1)
                     }));
