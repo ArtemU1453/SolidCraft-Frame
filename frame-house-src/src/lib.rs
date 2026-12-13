@@ -356,6 +356,9 @@ fn build_wall_bracing(
             "body_name": "Укосина стены",
             "profile": {"kind":"bar","width":brace_width,"height":brace_height}
         }).to_string())?;
+        for (index, length) in brace_lengths.iter().enumerate() {
+            record_material_part(&format!("Укосина стены {}", index + 1), *length, brace_width, brace_height);
+        }
     } else {
         commands::run("sketch.finish", "{}")?;
     }
