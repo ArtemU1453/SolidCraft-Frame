@@ -34,7 +34,7 @@ fn material_schedule_json(stock_length: f64, saw_kerf: f64) -> Value {
         let (w,h) = (section[0],section[1]);
         let key = ((length*10.0).round() as u64,(w*10.0).round() as u64,(h*10.0).round() as u64);
         *groups.entry(key).or_insert(0) += 1;
-        *cuts_by_section.entry(((w*10.0).round() as u64,(h*10.0).round() as u64))
+        cuts_by_section.entry(((w*10.0).round() as u64,(h*10.0).round() as u64))
             .or_insert_with(Vec::new).push((part.name.clone(),length));
         total_volume += part.length*part.width*part.height/1_000_000_000.0;
         total_length += length/1000.0;
