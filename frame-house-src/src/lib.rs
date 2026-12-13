@@ -1038,7 +1038,7 @@ impl Guest for Plugin {
             } else {
                 Vec::new()
             };
-            let schedules = build_material_schedule_drawings();
+            let schedules = build_material_schedule_drawings(&material_schedule);
             (Some(general), walls, details, schedules)
         } else {
             (None, Vec::new(), Vec::new(), Vec::new())
@@ -1112,7 +1112,7 @@ fn schedule_mm(value: f64) -> String {
 
 // Отдельные листы спецификаций: они используют штатные заметки SolidCraft,
 // а не имитируют несуществующую поддержку произвольных таблиц.
-fn build_material_schedule_drawings() -> Vec<Value> {
+fn build_material_schedule_drawings(schedule: &Value) -> Vec<Value> {
     let parts = MATERIAL_PARTS.with(|items| items.borrow().clone());
     let mut groups: BTreeMap<(String, String), (String, String, Vec<MaterialPart>)> = BTreeMap::new();
     for part in parts {
@@ -1206,6 +1206,101 @@ fn build_material_schedule_drawings() -> Vec<Value> {
             }
         }
     }
+    // Сводный лист закупки и раскроя по всему проекту.
+    let grouped = schedule["группировка_по_сечению_и_длине"].as_array().cloned().unwrap_or_default();
+    let cutting = schedule["карта_раскроя"]["по_сечениям"].as_array().cloned().unwrap_or_default();
+    let mut summary_lines = vec![
+        "СВОДНАЯ ВЕДОМОСТЬ ПИЛОМАТЕРИАЛОВ И РАСКРОЯ".to_string(),
+        format!("Всего деталей: {}", schedule["деталей_в_ведомости"].as_u64().unwrap_or(0)),
+        format!("Суммарная длина: {} м", schedule["суммарная_длина_пиломатериала_м"].as_f64().unwrap_or(0.0)),
+        format!("Ориентировочный объём: {} м³", schedule["ориентировочный_объём_м3"].as_f64().unwrap_or(0.0)),
+        format!("Заготовка: {} мм; пропил: {} мм",
+            schedule["карта_раскроя"]["длина_заготовки_мм"].as_f64().unwrap_or(0.0),
+            schedule["карта_раскроя"]["ширина_пропила_мм"].as_f64().unwrap_or(0.0)),
+        "".to_string(),
+        "ГРУППИРОВКА ДЕТАЛЕЙ".to_string(),
+        "Сечение, мм | Длина, мм | Количество | Суммарная длина, м".to_string()
+    ];
+    for row in grouped {
+        summary_lines.push(format!("{} | {} | {} | {}",
+            row["сечение_мм"].as_str().unwrap_or(""),
+            schedule_mm(row["длина_мм"].as_f64().unwrap_or(0.0)),
+            row["количество"].as_u64().unwrap_or(0),
+            schedule_mm(row["суммарная_длина_м"].as_f64().unwrap_or(0.0))));
+    }
+    summary_lines.push("".to_string());
+    summary_lines.push("КАРТА РАСКРОЯ ПО СЕЧЕНИЯМ".to_string());
+    for section in cutting {
+        summary_lines.push(format!("Сечение {} мм: {} заготовок",
+            section["сечение_мм"].as_str().unwrap_or(""),
+            section["количество_заготовок"].as_u64().unwrap_or(0)));
+        if let Some(bars) = section["заготовки"].as_array() {
+            for bar in bars.iter().take(6) {
+                let cuts = bar["раскрой"].as_array().map(|items| items.iter()
+                    .map(|item| schedule_mm(item["длина_мм"].as_f64().unwrap_or(0.0)))
+                    .collect::<Vec<_>>().join(" + ")).unwrap_or_default();
+                summary_lines.push(format!("  Заготовка {}: {}; остаток {} мм",
+                    bar["номер"].as_u64().unwrap_or(0), cuts,
+                    schedule_mm(bar["остаток_мм"].as_f64().unwrap_or(0.0))));
+            }
+            if bars.len() > 6 {
+                summary_lines.push(format!("  ... ещё {} заготовок; полный список в CSV.",
+                    bars.len() - 6));
+            }
+        }
+    }
+    summary_lines.push("".to_string());
+    summary_lines.push(format!("Всего заготовок: {}; суммарный остаток: {} мм.",
+        schedule["карта_раскроя"]["всего_заготовок"].as_u64().unwrap_or(0),
+        schedule_mm(schedule["карта_раскроя"]["суммарный_остаток_мм"].as_f64().unwrap_or(0.0))));
+    summary_lines.push("Раскрой рассчитан алгоритмом First Fit Decreasing; результат не гарантирует абсолютный минимум отходов и не учитывает сортность древесины или припуск на торцовку.".to_string());
+
+    for (page_index, chunk) in summary_lines.chunks(24).enumerate() {
+        let page = page_index + 1;
+        let sheet_name = format!("Сводная ведомость пиломатериалов — {page}");
+        let content = chunk.join("\\n");
+        let result = (|| -> Result<Value, PluginError> {
+            commands::run("drawing.sheet.add", &json!({
+                "name": sheet_name,
+                "size": {"standard": "a3"},
+                "orientation": "landscape"
+            }).to_string())?;
+            let note = commands::run("drawing.note.add", &json!({
+                "anchor": {"sheet": sheet_name},
+                "at": [15.0, 270.0],
+                "content": content,
+                "cap_mm": 2.4,
+                "align": "left"
+            }).to_string())?;
+            let parsed: Value = serde_json::from_str(&note)
+                .unwrap_or_else(|_| json!({"ответ": note}));
+            let placement_check = if let Some(note_id) = parsed["note"].as_str() {
+                match commands::run("drawing.note.inspect", &json!({"note": note_id}).to_string()) {
+                    Ok(reply) => serde_json::from_str(&reply)
+                        .unwrap_or_else(|_| json!({"ответ": reply})),
+                    Err(error) => json!({"статус": "не удалось проверить размещение", "причина": error.to_string()})
+                }
+            } else {
+                json!({"статус": "SolidCraft не вернул ID заметки"})
+            };
+            Ok(json!({
+                "лист": sheet_name,
+                "тип": "сводная ведомость пиломатериалов и раскроя",
+                "страница": page,
+                "проверка_размещения": placement_check
+            }))
+        })();
+        match result {
+            Ok(value) => created.push(value),
+            Err(error) => created.push(json!({
+                "лист": sheet_name,
+                "тип": "сводная ведомость пиломатериалов и раскроя",
+                "статус": "не удалось создать лист",
+                "причина": error.to_string()
+            }))
+        }
+    }
+
     created
 }
 
