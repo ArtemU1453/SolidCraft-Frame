@@ -180,6 +180,90 @@ fn geometry_contact_register_json(parts: &[MaterialPart]) -> Value {
         "предупреждение":"Роли задаются явно в функциях построения деталей, а не выводятся из их названий. Контактные зоны рассчитаны по ограничивающим оболочкам: для solid.box — AABB, для frame.member — консервативная оболочка по оси и максимальному радиусу профиля. Возможны ложные кандидаты; зоны требуют визуальной проверки. Координаты зон не являются точками установки крепежа. Крепёж, пригодность узла и несущая способность не рассчитываются."
     })
 }
+fn exact_interference_json(initial_body_names: &[String], parts: &[MaterialPart]) -> Value {
+    let names = match newly_created_body_names(initial_body_names) {
+        Ok(names) => names,
+        Err(error) => return json!({
+            "статус":"недоступно",
+            "ошибка":error.to_string(),
+            "предупреждение":"Не удалось получить фактический список тел для точной проверки."
+        }),
+    };
+    if names.len() < 2 {
+        return json!({
+            "статус":"не_требуется",
+            "тел_создано":names.len(),
+            "точных_пересечений":0,
+            "предупреждение":"Для точной проверки пересечений требуется не менее двух тел."
+        });
+    }
+    let raw = match commands::run("inspect.interference", &json!({
+        "bodies":names,
+        "budget_s":60.0
+    }).to_string()) {
+        Ok(raw) => raw,
+        Err(error) => return json!({
+            "статус":"ошибка",
+            "тел_создано":names.len(),
+            "ошибка":error.to_string(),
+            "предупреждение":"Точная проверка Boolean не выполнена; геометрические зоны остаются предварительными кандидатами."
+        }),
+    };
+    let value: Value = match serde_json::from_str(&raw) {
+        Ok(value) => value,
+        Err(error) => return json!({
+            "статус":"ошибка_ответа",
+            "тел_создано":names.len(),
+            "ошибка":error.to_string(),
+            "предупреждение":"Не удалось разобрать результат точной проверки Boolean."
+        }),
+    };
+    let by_body: BTreeMap<&str, &MaterialPart> = parts.iter()
+        .filter(|part| !part.body_name.is_empty())
+        .map(|part| (part.body_name.as_str(), part))
+        .collect();
+    let enrich = |raw: &Value| {
+        let mut item = raw.clone();
+        let a = raw["a"].as_str().unwrap_or("");
+        let b = raw["b"].as_str().unwrap_or("");
+        if let Some(part) = by_body.get(a) {
+            item["деталь_а"] = json!(part.name);
+            item["роль_детали_а"] = json!(part.role);
+        }
+        if let Some(part) = by_body.get(b) {
+            item["деталь_б"] = json!(part.name);
+            item["роль_детали_б"] = json!(part.role);
+        }
+        item
+    };
+    let all_hits = value["interferences"].as_array().cloned().unwrap_or_default();
+    let all_unchecked = value["unchecked"].as_array().cloned().unwrap_or_default();
+    let exact_hits: Vec<Value> = all_hits.iter().take(80).map(enrich).collect();
+    let unchecked: Vec<Value> = all_unchecked.iter().take(80).map(enrich).collect();
+    json!({
+        "статус":"выполнено",
+        "метод":"inspect.interference — точное Boolean-пересечение фактических тел SolidCraft",
+        "тел_создано":names.len(),
+        "тел_проверено":value["checked"],
+        "точных_пересечений":value["count"],
+        "пересечений_показано":exact_hits.len(),
+        "пересечений_не_поместилось":all_hits.len().saturating_sub(exact_hits.len()),
+        "пар_кандидатов":value["pairs_candidate"],
+        "пар_проверено_boolean":value["pairs_intersected"],
+        "пар_отсеяно_без_boolean":value["pairs_cleared"],
+        "пар_не_проверено":value["pairs_not_checked"],
+        "пар_исключено":value["pairs_excluded"],
+        "пар_пропущено_из-за_лимита":value["skipped_pairs"],
+        "усечено":value["truncated"],
+        "бюджет_превышен":value["budget_exceeded"],
+        "время_мс":value["ms"],
+        "точные_пересечения":exact_hits,
+        "не_проверено":unchecked,
+        "непроверенных_записей_не_поместилось":all_unchecked.len().saturating_sub(unchecked.len()),
+        "предупреждение":"Это точная проверка объёмного Boolean-пересечения для закрытых тел. Касание без общего объёма сюда не попадает; такие зоны остаются в отдельном реестре кандидатов. Незавершённые пары и превышение лимита нельзя трактовать как отсутствие пересечения."
+    })
+}
+
 fn connection_register_json(parts: &[MaterialPart]) -> Value {
     let categories: [(&str, &[&str], &str); 11] = [
         ("Стойки стен и фронтонов — соединение с обвязками", &["wall_stud", "gable_stud"], "Тип крепежа и схема соединения назначаются проектом; проверить оба конца стойки."),
@@ -235,7 +319,7 @@ fn material_schedule_json(stock_length: f64, saw_kerf: f64) -> Value {
             .or_insert_with(Vec::new).push((part.name.clone(),length));
         total_volume += part.length*part.width*part.height/1_000_000_000.0;
         total_length += length/1000.0;
-        rows.push(json!({"наименование":part.name,"роль":part.role,"длина_мм":(length*10.0).round()/10.0,
+        rows.push(json!({"наименование":part.name,"имя_тела":part.body_name,"роль":part.role,"длина_мм":(length*10.0).round()/10.0,
             "ширина_сечения_мм":(w*10.0).round()/10.0,"высота_сечения_мм":(h*10.0).round()/10.0}));
         csv.push_str(&format!("{};{}x{};{};1\n",part.name.replace(';',","),
             (w*10.0).round()/10.0,(h*10.0).round()/10.0,(length*10.0).round()/10.0));
@@ -625,6 +709,7 @@ impl Guest for Plugin {
             count += wall_braces;
         }
 
+        let exact_interference = exact_interference_json(&initial_body_names, &MATERIAL_PARTS.with(|items| items.borrow().clone()));
         let material_schedule = material_schedule_json(stock_length, saw_kerf);
         let joint_schedule = assembly_joint_schedule_json();
         let inspect_catalog = p["inspect_fastener_catalog"].as_bool().unwrap_or(true);
@@ -638,7 +723,7 @@ impl Guest for Plugin {
             "суммарная_длина_пиломатериала_м": material_schedule["суммарная_длина_пиломатериала_м"].clone(),
             "ориентировочный_объём_м3": material_schedule["ориентировочный_объём_м3"].clone(),
             "реестр_крепёжных_узлов": material_schedule["реестр_крепёжных_узлов"].clone(),
-            "ведомость_монтажных_узлов": joint_schedule.clone(),
+            "ведомость_монтажных_узлов": joint_schedule.clone(),\n            "точная_проверка_пересечений": exact_interference.clone(),
             "геометрический_реестр_контактов": {
                 "реестр": geometry_contact_register_json(&MATERIAL_PARTS.with(|items| items.borrow().clone()))
             },
@@ -724,7 +809,7 @@ impl Guest for Plugin {
             "создано_тел": count,
             "ведомость_пиломатериалов": material_schedule,
             "реестр_крепёжных_узлов": material_schedule["реестр_крепёжных_узлов"].clone(),
-            "ведомость_монтажных_узлов": joint_schedule,
+            "ведомость_монтажных_узлов": joint_schedule,\n            "точная_проверка_пересечений": exact_interference,
             "каталог_стандартного_крепежа": fastener_catalog,
             "точная_ведомость_сохранена_в_документе": metadata_saved,
             "размер_метаданных_байт": metadata_size_bytes,
