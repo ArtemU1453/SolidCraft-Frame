@@ -2182,6 +2182,34 @@ fn component_occurrence_paths(tree: &Value) -> BTreeMap<u64, Vec<u64>> {
     paths
 }
 
+// Точка на продольном ребре детали для позиционной выноски.
+// Для solid.box используется нижнее продольное ребро.
+// Для frame.member с профилем bar ось эскизной линии проходит через origin профиля;
+// у встроенного bar origin — нижний левый угол сечения, поэтому середина оси лежит
+// непосредственно на продольном ребре. Профиль создаётся с anchor по умолчанию (origin).
+fn part_edge_point(part: &MaterialPart) -> Option<[f64; 3]> {
+    if let Some(corner) = part.corner {
+        let point = [corner[0] + part.length / 2.0, corner[1], corner[2]];
+        return point.iter().all(|value| value.is_finite()).then_some(point);
+    }
+    if let Some(axis) = part.axis {
+        let point = [
+            (axis[0][0] + axis[1][0]) / 2.0,
+            (axis[0][1] + axis[1][1]) / 2.0,
+            (axis[0][2] + axis[1][2]) / 2.0,
+        ];
+        let dx = axis[1][0] - axis[0][0];
+        let dy = axis[1][1] - axis[0][1];
+        let dz = axis[1][2] - axis[0][2];
+        let length_sq = dx * dx + dy * dy + dz * dz;
+        if length_sq > 1e-12 && length_sq.is_finite()
+            && point.iter().all(|value| value.is_finite()) {
+            return Some(point);
+        }
+    }
+    None
+}
+
 fn build_node_type_detail_drawings(
     parts: &[MaterialPart],
     start_index: usize,
@@ -2200,7 +2228,7 @@ fn build_node_type_detail_drawings(
     let mut successful_sheets = 0usize;
     let mut failed_sheets = 0usize;
     let mut processed_nodes = 0usize;
-    let mut total_balloons = 0usize;
+    let mut total_balloons = 0usize;\n    let mut verified_balloons = 0usize;
 
     for node in nodes.iter().skip(start_index).take(node_limit) {
         let node_type = node["код_типа"].as_str().unwrap_or("UNKNOWN").to_string();
@@ -2327,11 +2355,11 @@ fn build_node_type_detail_drawings(
             let mut balloons = Vec::new();
             if let (Some(view_id), Some(table_id)) = (view_id.as_deref(), table_id.as_deref()) {
                 for (index, part) in participants.iter().enumerate() {
-                    let Some(corner) = part.corner else {
+                    let Some(edge_point) = part_edge_point(part) else {
                         balloons.push(json!({
                             "деталь":part.body_name,
                             "марка":part.mark,
-                            "статус":"пропуск: для балки по оси не рассчитана подтверждённая точка ребра"
+                            "статус":"пропуск: геометрия не позволяет определить точку продольного ребра"
                         }));
                         continue;
                     };
@@ -2346,11 +2374,6 @@ fn build_node_type_detail_drawings(
                         }));
                         continue;
                     };
-                    let edge_point = [
-                        corner[0] + part.length / 2.0,
-                        corner[1],
-                        corner[2]
-                    ];
                     let at = if index % 2 == 0 { json!([-85.0, 65.0]) } else { json!([85.0, 65.0]) };
                     match commands::run("drawing.balloon.add", &json!({
                         "view": view_id,
@@ -2372,7 +2395,13 @@ fn build_node_type_detail_drawings(
                             } else {
                                 json!({"статус":"SolidCraft не вернул ID выноски"})
                             };
-                            if balloon_id.is_some() { total_balloons += 1; }
+                            if balloon_id.is_some() {
+                                total_balloons += 1;
+                                if inspection["status"].as_str() == Some("ok")
+                                    && inspection["row_status"].as_str() == Some("ok") {
+                                    verified_balloons += 1;
+                                }
+                            }
                             balloons.push(json!({
                                 "деталь":part.body_name,
                                 "марка":part.mark,
@@ -2408,6 +2437,13 @@ fn build_node_type_detail_drawings(
                 }),
                 Err(error) => json!({"статус":"примечание не добавлено","причина":error.to_string()})
             };
+            // Штатная read-only проверка листа: фиксирует потерянные ссылки,
+            // пустые поля, выноски без строки BOM, выход за лист и перекрытия видов.
+            let drawing_check = match commands::run("drawing.check", &json!({"sheet":sheet_name}).to_string()) {
+                Ok(raw) => serde_json::from_str::<Value>(&raw)
+                    .unwrap_or_else(|_| json!({"статус":"ответ проверки не является корректным JSON","ответ":raw})),
+                Err(error) => json!({"статус":"проверка листа недоступна","причина":error.to_string()})
+            };
 
             if let Some(object) = result.as_object_mut() {
                 object.insert("node_id".into(), node["node_id"].clone());
@@ -2419,6 +2455,7 @@ fn build_node_type_detail_drawings(
                 object.insert("размеры_участников".into(), json!(dimensions));
                 object.insert("нативная_ведомость".into(), parts_list);
                 object.insert("позиционные_выноски".into(), json!(balloons));
+                object.insert("проверка_чертежа".into(), drawing_check);
                 object.insert("примечание".into(), note_status);
                 object.insert("статус_узла".into(), json!("предварительный; требует проверки"));
             }
@@ -2435,13 +2472,15 @@ fn build_node_type_detail_drawings(
         "обработано_узлов": processed_nodes,
         "создано_листов": successful_sheets,
         "ошибок_и_пропусков": failed_sheets,
-        "позиционных_выносок_добавлено": total_balloons,
+        "позиционных_выносок_создано": total_balloons,
+        "позиционных_выносок_проверено_успешно": verified_balloons,
+        "позиционных_выносок_требуют_внимания": total_balloons.saturating_sub(verified_balloons),
         "начальный_индекс": start_index,
         "не_обработано_узлов_до_начала_пакета": start_index.min(total_candidates),
         "не_обработано_узлов_после_пакета": total_candidates.saturating_sub(start_index.saturating_add(node_limit)),
         "лимит_узлов_за_один_запуск": node_limit,
         "виды_на_узел": ["Изометрия", "Фасад", "Торцевой вид"],
-        "примечание": "Выноски связываются с нативной ведомостью SolidCraft и добавляются только для деталей с рассчитанной точкой ребра и подтверждённым путём размещения. Не поддержанные геометрические случаи отражаются как пропуски."
+        "примечание": "Выноски связываются с нативной ведомостью SolidCraft; для деталей по оси точка ребра берётся из середины оси frame.member с профилем bar и anchor=origin. Успешная выноска учитывается отдельно только при status=ok и row_status=ok. Каждый лист дополнительно проходит read-only drawing.check; найденные замечания сохраняются в его отчёте."
     }));
     created
 }
