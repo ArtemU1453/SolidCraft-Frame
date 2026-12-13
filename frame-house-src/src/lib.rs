@@ -564,7 +564,7 @@ impl Guest for Plugin {
         let fastener_family = p["fastener_catalog_family"].as_str().unwrap_or("socket_head_cap_screw");
         let fastener_catalog = inspect_fastener_catalog(inspect_catalog, fastener_family);
         let material_metadata = json!({
-            "schema": 2,
+            "schema": 3,
             "поштучная_ведомость": material_schedule["поштучная_ведомость"].clone(),
             "карта_раскроя": material_schedule["карта_раскроя"].clone(),
             "деталей_в_ведомости": material_schedule["деталей_в_ведомости"].clone(),
