@@ -47,6 +47,9 @@ impl Guest for Plugin {
         let rafter_spacing = number(&p, "rafter_spacing", 600.0)?;
         let rafter_width = number(&p, "rafter_width", 50.0)?;
         let rafter_height = number(&p, "rafter_height", 200.0)?;
+        let collar_ties_enabled = p["include_collar_ties"].as_bool().unwrap_or(true);
+        let collar_tie_width = number(&p, "collar_tie_width", 50.0)?;
+        let collar_tie_height = number(&p, "collar_tie_height", 150.0)?;
 
         if !(2000.0..=30000.0).contains(&width)
             || !(2000.0..=30000.0).contains(&depth)
@@ -62,6 +65,8 @@ impl Guest for Plugin {
             || !(300.0..=1000.0).contains(&rafter_spacing)
             || !(30.0..=100.0).contains(&rafter_width)
             || !(100.0..=300.0).contains(&rafter_height)
+            || !(30.0..=100.0).contains(&collar_tie_width)
+            || !(100.0..=250.0).contains(&collar_tie_height)
         {
             return Err(invalid("dimensions", "Один или несколько параметров выходят за допустимые пределы."));
         }
@@ -135,9 +140,13 @@ impl Guest for Plugin {
                 &mut count, &mut plates)?;
         }
         let mut roof_members = 0u32;
+        let mut collar_ties = 0u32;
         if roof_enabled {
-            roof_members = build_gable_roof(width, depth, wall_height, roof_overhang, roof_rise,
-                rafter_spacing, rafter_width, rafter_height)?;
+            let result = build_gable_roof(width, depth, wall_height, roof_overhang, roof_rise,
+                rafter_spacing, rafter_width, rafter_height, collar_ties_enabled,
+                collar_tie_width, collar_tie_height)?;
+            roof_members = result.0;
+            collar_ties = result.1;
             count += roof_members;
         }
 
@@ -190,7 +199,8 @@ impl Guest for Plugin {
             "межэтажное_перекрытие": interfloor_frame,
             "шаг_межэтажных_балок_мм": if interfloor_frame { interfloor_spacing } else { 0.0 },
             "двускатная_крыша": roof_enabled,
-            "стропильных_элементов": roof_members,
+            "элементов_крыши": roof_members,
+            "затяжек": collar_ties,
             "создано_тел": count,
             "вертикальных_стоек_и_коротышей": studs,
             "элементов_обвязки_и_подоконников": plates,
@@ -213,52 +223,78 @@ impl Guest for Plugin {
 
 fn build_gable_roof(
     width: f64, depth: f64, wall_height: f64, overhang: f64, rise: f64,
-    spacing: f64, rafter_width: f64, rafter_height: f64
-) -> Result<u32, PluginError> {
-    let sketch_name = "Траектории двускатной крыши";
-    commands::run("sketch.create", &json!({
-        "plane": "XY",
-        "name": sketch_name
-    }).to_string())?;
-    commands::run("sketch.options", &json!({
-        "sketch_3d": true
-    }).to_string())?;
-
+    spacing: f64, rafter_width: f64, rafter_height: f64,
+    collar_ties_enabled: bool, tie_width: f64, tie_height: f64
+) -> Result<(u32, u32), PluginError> {
     let ridge_x = width / 2.0;
     let ridge_z = wall_height + rise;
     let half_section = rafter_height / 2.0;
-    let mut members = 0u32;
     let positions = stud_positions(depth + 2.0 * overhang, rafter_width, spacing);
-    for (index, position) in positions.iter().enumerate() {
+
+    // Стропильные пары: отдельная балка на каждом скате и в каждом поперечном сечении.
+    let rafters_sketch = "Траектории стропил двускатной крыши";
+    commands::run("sketch.create", &json!({"plane":"XY","name":rafters_sketch}).to_string())?;
+    commands::run("sketch.options", &json!({"sketch_3d":true}).to_string())?;
+    for position in &positions {
         let y = position - overhang;
-        let left_points = json!({
-            "points": [
-                [-overhang, y, wall_height + half_section],
-                [ridge_x, y, ridge_z + half_section]
-            ]
-        });
-        commands::run("sketch.line3d", &left_points.to_string())?;
-        let right_points = json!({
-            "points": [
-                [ridge_x, y, ridge_z + half_section],
-                [width + overhang, y, wall_height + half_section]
-            ]
-        });
-        commands::run("sketch.line3d", &right_points.to_string())?;
-        members += 2;
-        let _ = index;
+        commands::run("sketch.line3d", &json!({"points":[
+            [-overhang, y, wall_height + half_section],
+            [ridge_x, y, ridge_z + half_section]
+        ]}).to_string())?;
+        commands::run("sketch.line3d", &json!({"points":[
+            [ridge_x, y, ridge_z + half_section],
+            [width + overhang, y, wall_height + half_section]
+        ]}).to_string())?;
     }
     commands::run("sketch.finish", "{}")?;
     commands::run("frame.member", &json!({
-        "sketch": sketch_name,
+        "sketch": rafters_sketch,
         "body_name": "Стропило",
-        "profile": {
-            "kind": "bar",
-            "width": rafter_width,
-            "height": rafter_height
-        }
+        "profile": {"kind":"bar","width":rafter_width,"height":rafter_height}
     }).to_string())?;
-    Ok(members)
+
+    // Коньковая доска идёт вдоль всей длины дома, включая торцевые свесы.
+    let ridge_sketch = "Траектория коньковой доски";
+    commands::run("sketch.create", &json!({"plane":"XY","name":ridge_sketch}).to_string())?;
+    commands::run("sketch.options", &json!({"sketch_3d":true}).to_string())?;
+    commands::run("sketch.line3d", &json!({"points":[
+        [ridge_x, -overhang, ridge_z + half_section],
+        [ridge_x, depth + overhang, ridge_z + half_section]
+    ]}).to_string())?;
+    commands::run("sketch.finish", "{}")?;
+    commands::run("frame.member", &json!({
+        "sketch": ridge_sketch,
+        "body_name": "Коньковая доска",
+        "profile": {"kind":"bar","width":rafter_width,"height":rafter_height}
+    }).to_string())?;
+
+    let mut tie_count = 0u32;
+    if collar_ties_enabled {
+        let ties_sketch = "Траектории затяжек крыши";
+        commands::run("sketch.create", &json!({"plane":"XY","name":ties_sketch}).to_string())?;
+        commands::run("sketch.options", &json!({"sketch_3d":true}).to_string())?;
+        let tie_fraction = 0.65;
+        let tie_z = wall_height + rise * tie_fraction + tie_height / 2.0;
+        let left_x = ridge_x * tie_fraction;
+        let right_x = width - left_x;
+        for position in &positions {
+            let y = position - overhang;
+            commands::run("sketch.line3d", &json!({"points":[
+                [left_x, y, tie_z],
+                [right_x, y, tie_z]
+            ]}).to_string())?;
+        }
+        commands::run("sketch.finish", "{}")?;
+        commands::run("frame.member", &json!({
+            "sketch": ties_sketch,
+            "body_name": "Затяжка",
+            "profile": {"kind":"bar","width":tie_width,"height":tie_height}
+        }).to_string())?;
+        tie_count = positions.len() as u32;
+    }
+
+    let total = (positions.len() as u32) * 2 + 1 + tie_count;
+    Ok((total, tie_count))
 }
 
 fn build_floor_frame(
