@@ -1,8 +1,8 @@
 {
   "id": "solidcraft-frame",
   "name": "Каркасное строительство",
-  "version": "0.7.0",
-  "description": "Каркасный дом с проёмами на всех стенах, каркасом пола, межэтажным перекрытием и параметрической двускатной крышей.",
+  "version": "0.8.0",
+  "description": "Каркасный дом с проёмами на всех стенах, полом, межэтажным перекрытием и двускатной крышей с коньковой доской и затяжками.",
   "capabilities": [
     "commands@0.2"
   ],
@@ -422,6 +422,28 @@
               "default": 200,
               "minimum": 100,
               "maximum": 300,
+              "unit": "мм"
+            },
+            "include_collar_ties": {
+              "type": "boolean",
+              "title": "Добавить затяжки крыши",
+              "description": "Горизонтальные связи между стропильными ногами.",
+              "default": true
+            },
+            "collar_tie_width": {
+              "type": "number",
+              "title": "Ширина затяжки",
+              "default": 50,
+              "minimum": 30,
+              "maximum": 100,
+              "unit": "мм"
+            },
+            "collar_tie_height": {
+              "type": "number",
+              "title": "Высота затяжки",
+              "default": 150,
+              "minimum": 100,
+              "maximum": 250,
               "unit": "мм"
             }
           },
