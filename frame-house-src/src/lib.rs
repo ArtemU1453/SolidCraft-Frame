@@ -26,6 +26,44 @@ fn record_material_member(name: &str, length: f64, width: f64, height: f64, star
         name: name.to_string(), length, width, height, corner: None, axis: Some([start, end])
     }));
 }
+fn classify_geometric_contact(a: &str, b: &str, approximate: bool) -> (&'static str, &'static str, &'static str) {
+    let (left, right) = if a <= b { (a, b) } else { (b, a) };
+    let has = |name: &str, token: &str| name.contains(token);
+    let result = if (has(left, "перемычка") && has(right, "опорная стойка"))
+        || (has(right, "перемычка") && has(left, "опорная стойка")) {
+        ("W-HEADER-JACK", "Перемычка — опорная стойка", "По именам деталей")
+    } else if (has(left, "подоконная доска") && (has(right, "стойка") || has(right, "короткие стойки")))
+        || (has(right, "подоконная доска") && (has(left, "стойка") || has(left, "короткие стойки"))) {
+        ("W-SILL-FRAME", "Подоконная доска — каркас проёма", "По именам деталей")
+    } else if (has(left, "Стропило") && has(right, "Коньковая доска"))
+        || (has(right, "Стропило") && has(left, "Коньковая доска")) {
+        ("R-RAFTER-RIDGE", "Стропило — коньковая доска", "По именам деталей; оболочка балки")
+    } else if (has(left, "Стропило") && has(right, "Затяжка"))
+        || (has(right, "Стропило") && has(left, "Затяжка")) {
+        ("R-RAFTER-TIE", "Стропило — затяжка", "По именам деталей; оболочка балки")
+    } else if (has(left, "Укосина стены") || has(right, "Укосина стены")) {
+        ("W-BRACE-FRAME", "Укосина — каркас стены", "По именам деталей; оболочка балки")
+    } else if (has(left, "распорка") && has(right, "балка"))
+        || (has(right, "распорка") && has(left, "балка")) {
+        ("F-BLOCK-JOIST", "Распорка — балка пола или перекрытия", "По именам деталей")
+    } else if (has(left, "Стропило") && (has(right, "обвязочная балка") || has(right, "верхняя обвязка")))
+        || (has(right, "Стропило") && (has(left, "обвязочная балка") || has(left, "верхняя обвязка"))) {
+        ("R-RAFTER-WALL", "Стропило — верхняя обвязка стены", "По именам деталей; оболочка балки")
+    } else if has(left, "стойка") && (has(right, "обвязочная балка") || has(right, "обвязка"))
+        || has(right, "стойка") && (has(left, "обвязочная балка") || has(left, "обвязка")) {
+        ("W-STUD-PLATE", "Стойка — обвязка стены", "По именам деталей")
+    } else if has(left, "стойка") && has(right, "стойка") {
+        ("W-STUD-PAIR", "Стойка — стойка", "По именам деталей")
+    } else {
+        ("UNCLASSIFIED", "Не классифицировано", "Недостаточно данных в именах деталей")
+    };
+    if approximate && result.0 != "UNCLASSIFIED" {
+        (result.0, result.1, "Предварительно: одна или обе детали представлены приближённой оболочкой")
+    } else {
+        result
+    }
+}
+
 fn geometry_contact_register_json(parts: &[MaterialPart]) -> Value {
     const TOLERANCE_MM: f64 = 0.1;
     const MAX_DETAILS: usize = 80;
@@ -65,8 +103,12 @@ fn geometry_contact_register_json(parts: &[MaterialPart]) -> Value {
                 point[axis]=if ab {(amax[axis]+bmin[axis])/2.0}else{(bmax[axis]+amin[axis])/2.0};
                 point[other[0]]=(lo0+hi0)/2.0; point[other[1]]=(lo1+hi1)/2.0;
                 let plane = ["X", "Y", "Z"][axis];
-                contacts.push(json!({"деталь_а":a.name,"деталь_б":b.name,"плоскость":plane,
-                    "координаты_мм":point,"площадь_контакта_оболочек_мм2":(hi0-lo0)*(hi1-lo1),
+                let (node_code, node_type, classification_basis) =
+                    classify_geometric_contact(&a.name, &b.name, approximate);
+                contacts.push(json!({"деталь_а":a.name,"деталь_б":b.name,"код_узла":node_code,
+                    "тип_узла":node_type,"основание_классификации":classification_basis,
+                    "плоскость":plane,"координаты_мм":point,
+                    "площадь_контакта_оболочек_мм2":(hi0-lo0)*(hi1-lo1),
                     "приближённая_геометрия":approximate}));
                 break;
             }
@@ -554,7 +596,7 @@ impl Guest for Plugin {
         let fastener_family = p["fastener_catalog_family"].as_str().unwrap_or("socket_head_cap_screw");
         let fastener_catalog = inspect_fastener_catalog(inspect_catalog, fastener_family);
         let material_metadata = json!({
-            "schema": 4,
+            "schema": 5,
             "поштучная_ведомость": material_schedule["поштучная_ведомость"].clone(),
             "карта_раскроя": material_schedule["карта_раскроя"].clone(),
             "деталей_в_ведомости": material_schedule["деталей_в_ведомости"].clone(),
