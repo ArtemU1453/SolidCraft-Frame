@@ -1994,6 +1994,15 @@ impl Guest for Plugin {
             (None, Vec::new(), Vec::new(), Vec::new())
         };
 
+        let wide_opening_warnings: Vec<Value> = [
+            ("Передняя дверь", door),
+            ("Задняя дверь", rear_door),
+            ("Левая дверь", left_door),
+            ("Правая дверь", right_door),
+        ].iter()
+            .filter_map(|(name, opening)| opening.filter(|item| item.width > 2000.0)
+                .map(|item| json!({"проём":name,"ширина_мм":item.width})))
+            .collect();
         Ok(json!({
             "результат": "Каркас четырёх стен создан",
             "ширина_дома_мм": width,
@@ -2022,11 +2031,7 @@ impl Guest for Plugin {
                 &material_parts, door_support_layers, stud_width * stud_depth
             ),
             "предупреждения_широких_проёмов": {
-                "проёмы_шире_2000мм": [
-                    ("Передняя дверь", door), ("Задняя дверь", rear_door),
-                    ("Левая дверь", left_door), ("Правая дверь", right_door)
-                ].iter().filter_map(|(name, opening)| opening.filter(|item| item.width > 2000.0)
-                    .map(|item| json!({"проём":name,"ширина_мм":item.width}))).collect::<Vec<Value>>(),
+                "проёмы_шире_2000мм": wide_opening_warnings,
                 "примечание": "Для проёмов шире 2000 мм текущая геометрия формирует обычную перемычку по существующей схеме. Сечение, число слоёв, опирание и несущая способность перемычки автоматически не рассчитываются. До строительства требуется отдельный конструктивный расчёт."
             },
             "ведомость_пиломатериалов": material_schedule,
