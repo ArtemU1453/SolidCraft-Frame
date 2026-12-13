@@ -26,11 +26,21 @@ jobs:
         run: |
           cargo build --release --target wasm32-unknown-unknown
           wasm-tools component new target/wasm32-unknown-unknown/release/frame_house_src.wasm -o ../frame-house/solidcraft-frame.wasm
-      - name: Опубликовать пакет плагина
+      - name: Проверить структуру WebAssembly component
+        run: wasm-tools component wit frame-house/solidcraft-frame.wasm > /tmp/solidcraft-frame.wit
+      - name: Создать установочный ZIP
+        run: |
+          mkdir -p dist
+          cd frame-house
+          zip -j ../dist/solidcraft-frame.zip plugin.json solidcraft-frame.wasm
+          cd ..
+          sha256sum dist/solidcraft-frame.zip > dist/ША256.txt
+      - name: Опубликовать готовый установочный пакет
         uses: actions/upload-artifact@v4
         with:
-          name: solidcraft-frame
+          name: solidcraft-frame-install
           path: |
-            frame-house/plugin.json
-            frame-house/solidcraft-frame.wasm
+            dist/solidcraft-frame.zip
+            dist/ША256.txt
           if-no-files-found: error
+          retention-days: 30
