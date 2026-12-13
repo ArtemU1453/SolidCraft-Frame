@@ -9,8 +9,27 @@ use std::collections::BTreeMap;
 
 #[derive(Clone)]
 struct MaterialPart {
-    name: String, length: f64, width: f64, height: f64,
+    name: String, role: &'static str, length: f64, width: f64, height: f64,
     corner: Option<[f64; 3]>, axis: Option<[[f64; 3]; 2]>,
+}
+fn infer_material_role(name: &str) -> &'static str {
+    if name.contains("коренная стойка") { "king_stud" }
+    else if name.contains("опорная стойка") { "jack_stud" }
+    else if name.contains("подоконная доска") { "sill" }
+    else if name.contains("перемычка") { "header" }
+    else if name.contains("короткие стойки") { "cripple_stud" }
+    else if name.contains("Укосина стены") { "brace" }
+    else if name.contains("Стропило") { "rafter" }
+    else if name.contains("Коньковая доска") { "ridge" }
+    else if name.contains("Затяжка") { "collar_tie" }
+    else if name.contains("распорка") { "blocking" }
+    else if name.contains("обвязочная балка") { "floor_rim" }
+    else if name.contains("нижняя обвязка") { "bottom_plate" }
+    else if name.contains("верхняя обвязка") { "top_plate" }
+    else if name.contains("фронтон") && name.contains("стойка") { "gable_stud" }
+    else if name.contains("— стойка ") { "wall_stud" }
+    else if name.contains("балка") { "floor_joist" }
+    else { "unclassified" }
 }
 thread_local! {
     static MATERIAL_PARTS: RefCell<Vec<MaterialPart>> = const { RefCell::new(Vec::new()) };
@@ -18,15 +37,15 @@ thread_local! {
 fn reset_material_parts() { MATERIAL_PARTS.with(|parts| parts.borrow_mut().clear()); }
 fn record_material_box(name: &str, length: f64, width: f64, height: f64, corner: [f64; 3]) {
     MATERIAL_PARTS.with(|parts| parts.borrow_mut().push(MaterialPart {
-        name: name.to_string(), length, width, height, corner: Some(corner), axis: None
+        name: name.to_string(), role: infer_material_role(name), length, width, height, corner: Some(corner), axis: None
     }));
 }
 fn record_material_member(name: &str, length: f64, width: f64, height: f64, start: [f64; 3], end: [f64; 3]) {
     MATERIAL_PARTS.with(|parts| parts.borrow_mut().push(MaterialPart {
-        name: name.to_string(), length, width, height, corner: None, axis: Some([start, end])
+        name: name.to_string(), role: infer_material_role(name), length, width, height, corner: None, axis: Some([start, end])
     }));
 }
-fn classify_geometric_contact(a: &str, b: &str, approximate: bool) -> (&'static str, &'static str, &'static str) {
+fn classify_by_names(a: &str, b: &str) -> (&'static str, &'static str, &'static str) {
     let (left, right) = if a <= b { (a, b) } else { (b, a) };
     let has = |name: &str, token: &str| name.contains(token);
     let result = if (has(left, "перемычка") && has(right, "опорная стойка"))
@@ -57,10 +76,43 @@ fn classify_geometric_contact(a: &str, b: &str, approximate: bool) -> (&'static 
     } else {
         ("UNCLASSIFIED", "Не классифицировано", "Недостаточно данных в именах деталей")
     };
-    if approximate && result.0 != "UNCLASSIFIED" {
-        (result.0, result.1, "Предварительно: одна или обе детали представлены приближённой оболочкой")
+    result
+}
+fn classify_geometric_contact(a: &MaterialPart, b: &MaterialPart, approximate: bool)
+    -> (&'static str, &'static str, &'static str, &'static str) {
+    let (left, right) = if a.role <= b.role { (a.role, b.role) } else { (b.role, a.role) };
+    let role_result = match (left, right) {
+        ("header", "jack_stud") => ("W-HEADER-JACK", "Перемычка — опорная стойка"),
+        ("cripple_stud" | "jack_stud" | "king_stud" | "wall_stud", "sill") =>
+            ("W-SILL-FRAME", "Подоконная доска — каркас проёма"),
+        ("rafter", "ridge") => ("R-RAFTER-RIDGE", "Стропило — коньковая доска"),
+        ("collar_tie", "rafter") => ("R-RAFTER-TIE", "Стропило — затяжка"),
+        ("brace", "bottom_plate" | "gable_stud" | "king_stud" | "top_plate" | "wall_stud") =>
+            ("W-BRACE-FRAME", "Укосина — каркас стены"),
+        ("blocking", "floor_joist" | "floor_rim") =>
+            ("F-BLOCK-JOIST", "Распорка — балка пола или перекрытия"),
+        ("floor_rim", "rafter") | ("rafter", "top_plate") =>
+            ("R-RAFTER-WALL", "Стропило — верхняя обвязка стены"),
+        ("bottom_plate", "wall_stud") | ("top_plate", "wall_stud") =>
+            ("W-STUD-PLATE", "Стойка — обвязка стены"),
+        ("jack_stud", "king_stud") | ("wall_stud", "wall_stud") =>
+            ("W-STUD-PAIR", "Пара стоек каркаса"),
+        _ => ("UNCLASSIFIED", "Не классифицировано"),
+    };
+    let (code, title, basis, confidence) = if role_result.0 != "UNCLASSIFIED" {
+        (role_result.0, role_result.1, "По семантическим ролям деталей", "средняя")
     } else {
-        result
+        let legacy = classify_by_names(&a.name, &b.name);
+        if legacy.0 == "UNCLASSIFIED" {
+            (legacy.0, legacy.1, legacy.2, "нет")
+        } else {
+            (legacy.0, legacy.1, "Резервная классификация по именам деталей", "низкая")
+        }
+    };
+    if approximate && code != "UNCLASSIFIED" {
+        (code, title, "Приближённая оболочка; требуется визуальная проверка", "низкая")
+    } else {
+        (code, title, basis, confidence)
     }
 }
 
@@ -88,7 +140,7 @@ fn geometry_contact_register_json(parts: &[MaterialPart]) -> Value {
         let approximate=aa||ba;
         if overlap.iter().all(|v|*v>TOLERANCE_MM) {
             let (node_code, node_type, classification_basis) =
-                classify_geometric_contact(&a.name, &b.name, approximate);
+                classify_geometric_contact(a, b, approximate);
             intersections.push(json!({"деталь_а":a.name,"деталь_б":b.name,
                 "код_узла":node_code,"тип_узла":node_type,
                 "основание_классификации":classification_basis,
@@ -120,33 +172,39 @@ fn geometry_contact_register_json(parts: &[MaterialPart]) -> Value {
             }
         }
     }}
-    let mut classified_counts: BTreeMap<String, u32> = BTreeMap::new();
+    let mut classified_counts: BTreeMap<String, (u32, u32, u32)> = BTreeMap::new();
     let mut unclassified_count = 0u32;
     for item in contacts.iter().chain(intersections.iter()) {
         let code = item["код_узла"].as_str().unwrap_or("UNCLASSIFIED");
         if code == "UNCLASSIFIED" {
             unclassified_count += 1;
         } else {
-            *classified_counts.entry(code.to_string()).or_insert(0) += 1;
+            let counts = classified_counts.entry(code.to_string()).or_insert((0, 0, 0));
+            counts.0 += 1;
+            match item["уверенность_классификации"].as_str().unwrap_or("нет") {
+                "средняя" => counts.1 += 1,
+                "низкая" => counts.2 += 1,
+                _ => {}
+            }
         }
     }
-    let classification_summary: Vec<Value> = classified_counts.iter().map(|(code, count)| {
+    let classification_summary: Vec<Value> = classified_counts.iter().map(|(code, counts)| {
         let title = contacts.iter().chain(intersections.iter())
             .find(|item| item["код_узла"].as_str() == Some(code.as_str()))
             .and_then(|item| item["тип_узла"].as_str()).unwrap_or("Неизвестный узел");
-        json!({"код_узла":code,"тип_узла":title,"количество_кандидатов":count})
+        json!({"код_узла":code,"тип_узла":title,"количество_кандидатов":counts.0,"уверенность_средняя":counts.1,"уверенность_низкая":counts.2})
     }).collect();
     let ct=contacts.len(); let it=intersections.len();
     let shown_contacts:Vec<Value>=contacts.into_iter().take(MAX_DETAILS).collect();
     let shown_intersections:Vec<Value>=intersections.into_iter().take(MAX_DETAILS).collect();
-    json!({"метод":"Точный AABB для solid.box; консервативная оболочка для frame.member",
+    json!({"метод":"Семантические роли деталей; точный AABB для solid.box и консервативная оболочка для frame.member",\n        "схема_ролей":1,
         "допуск_мм":TOLERANCE_MM,"всего_контактов_по_грани":ct,"всего_пересечений_оболочек":it,
         "контактов_показано":shown_contacts.len(),"пересечений_показано":shown_intersections.len(),
         "записей_контактов_не_поместилось":ct.saturating_sub(shown_contacts.len()),
         "записей_пересечений_не_поместилось":it.saturating_sub(shown_intersections.len()),
         "контакты":shown_contacts,"пересечения":shown_intersections,
         "сводка_классификации":classification_summary,"не_классифицировано":unclassified_count,
-        "предупреждение":"Для solid.box используются ограничивающие параллелепипеды. Для frame.member используется консервативная оболочка по оси и максимальному радиусу профиля: возможны ложные кандидаты. Пересечение оболочек требует визуальной проверки. Крепёж, пригодность узла и несущая способность не рассчитываются."
+        "предупреждение":"Роли назначаются при регистрации деталей по типизированным шаблонам имён; резервная классификация может опираться на имена. Для solid.box используются ограничивающие параллелепипеды. Для frame.member используется консервативная оболочка по оси и максимальному радиусу профиля: возможны ложные кандидаты. Пересечение оболочек требует визуальной проверки. Крепёж, пригодность узла и несущая способность не рассчитываются."
     })
 }
 fn connection_register_json(parts: &[MaterialPart]) -> Value {
@@ -224,7 +282,7 @@ fn material_schedule_json(stock_length: f64, saw_kerf: f64) -> Value {
             .or_insert_with(Vec::new).push((part.name.clone(),length));
         total_volume += part.length*part.width*part.height/1_000_000_000.0;
         total_length += length/1000.0;
-        rows.push(json!({"наименование":part.name,"длина_мм":(length*10.0).round()/10.0,
+        rows.push(json!({"наименование":part.name,"роль":part.role,"длина_мм":(length*10.0).round()/10.0,
             "ширина_сечения_мм":(w*10.0).round()/10.0,"высота_сечения_мм":(h*10.0).round()/10.0}));
         csv.push_str(&format!("{};{}x{};{};1\n",part.name.replace(';',","),
             (w*10.0).round()/10.0,(h*10.0).round()/10.0,(length*10.0).round()/10.0));
@@ -619,7 +677,7 @@ impl Guest for Plugin {
         let fastener_family = p["fastener_catalog_family"].as_str().unwrap_or("socket_head_cap_screw");
         let fastener_catalog = inspect_fastener_catalog(inspect_catalog, fastener_family);
         let material_metadata = json!({
-            "schema": 5,
+            "schema": 6,
             "поштучная_ведомость": material_schedule["поштучная_ведомость"].clone(),
             "карта_раскроя": material_schedule["карта_раскроя"].clone(),
             "деталей_в_ведомости": material_schedule["деталей_в_ведомости"].clone(),
