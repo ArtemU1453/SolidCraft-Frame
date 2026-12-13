@@ -2298,6 +2298,52 @@ fn build_node_type_detail_drawings(
             };
 
             let view_id = result.get("вид").and_then(extract_view_id);
+            let mut section_result = json!({
+                "статус": "разрез не создавался",
+                "причина": "разрез формируется только на листе фасада"
+            });
+            if direction == "front" {
+                if let Some(view_id) = view_id.as_deref() {
+                    let bounds: Vec<([f64; 3], [f64; 3])> = participants.iter().map(|part| part_bounds(part)).collect();
+                    let min_x = bounds.iter().map(|b| b.0[0]).fold(f64::INFINITY, f64::min);
+                    let max_x = bounds.iter().map(|b| b.1[0]).fold(f64::NEG_INFINITY, f64::max);
+                    let min_z = bounds.iter().map(|b| b.0[2]).fold(f64::INFINITY, f64::min);
+                    let max_z = bounds.iter().map(|b| b.1[2]).fold(f64::NEG_INFINITY, f64::max);
+                    // Для стандартного вида front координаты плоскости чертежа соответствуют X/Z модели.
+                    if [min_x, max_x, min_z, max_z].iter().all(|v| v.is_finite())
+                        && max_x - min_x > 1.0 && max_z - min_z > 1.0 {
+                        let z = (min_z + max_z) / 2.0;
+                        let section_args = json!({
+                            "parent": view_id,
+                            "line": {
+                                "kind": "full",
+                                "points": [[min_x - 50.0, z], [max_x + 50.0, z]],
+                                "arrows": "right"
+                            }
+                        });
+                        section_result = match commands::run("drawing.view.section", &section_args.to_string()) {
+                            Ok(raw) => json!({
+                                "статус": "команда создания разреза выполнена",
+                                "ответ": serde_json::from_str::<Value>(&raw).unwrap_or_else(|_| json!({"ответ": raw}))
+                            }),
+                            Err(error) => json!({
+                                "статус": "разрез не создан",
+                                "причина": error.to_string()
+                            })
+                        };
+                    } else {
+                        section_result = json!({
+                            "статус": "разрез пропущен",
+                            "причина": "недостаточные или некорректные габариты участников в плоскости фасада"
+                        });
+                    }
+                } else {
+                    section_result = json!({
+                        "статус": "разрез пропущен",
+                        "причина": "не получен идентификатор родительского вида"
+                    });
+                }
+            }
             let mut dimensions = Vec::new();
             if let Some(view_id) = view_id.as_deref() {
                 for body in &bodies {
@@ -2497,6 +2543,7 @@ fn build_node_type_detail_drawings(
                 object.insert("вид_листа".into(), json!(view_label));
                 object.insert("участники".into(), json!(marks));
                 object.insert("размеры_участников".into(), json!(dimensions));
+                object.insert("разрез".into(), section_result);
                 object.insert("нативная_ведомость".into(), parts_list);
                 object.insert("позиционные_выноски".into(), json!(balloons));
                 object.insert("проверка_чертежа".into(), drawing_check);
