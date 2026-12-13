@@ -144,7 +144,8 @@ fn geometry_contact_register_json(parts: &[MaterialPart]) -> Value {
         "контактов_показано":shown_contacts.len(),"пересечений_показано":shown_intersections.len(),
         "записей_контактов_не_поместилось":ct.saturating_sub(shown_contacts.len()),
         "записей_пересечений_не_поместилось":it.saturating_sub(shown_intersections.len()),
-        "контакты":shown_contacts,"пересечения":shown_intersections,\n        "сводка_классификации":classification_summary,"не_классифицировано":unclassified_count,
+        "контакты":shown_contacts,"пересечения":shown_intersections,
+        "сводка_классификации":classification_summary,"не_классифицировано":unclassified_count,
         "предупреждение":"Для solid.box используются ограничивающие параллелепипеды. Для frame.member используется консервативная оболочка по оси и максимальному радиусу профиля: возможны ложные кандидаты. Пересечение оболочек требует визуальной проверки. Крепёж, пригодность узла и несущая способность не рассчитываются."
     })
 }
