@@ -194,6 +194,30 @@ fn export_material_schedule(schedule: &Value) -> String {
         csv.push_str(&format!("Примечание каталога;{}\\r\\n", csv_escape(note)));
     }
 
+    csv.push_str("\\r\\nГЕОМЕТРИЧЕСКИЕ КАНДИДАТЫ НА СОЕДИНЕНИЯ\\r\\nДеталь А;Деталь Б;Плоскость контакта;X, мм;Y, мм;Z, мм;Площадь контакта, мм²\\r\\n");
+    let geometry = &schedule["геометрический_реестр_контактов"]["реестр"];
+    if let Some(contacts) = geometry["контакты"].as_array() {
+        for contact in contacts {
+            let coords = contact["координаты_мм"].as_array();
+            let coordinate = |index: usize| coords.and_then(|items| items.get(index))
+                .and_then(Value::as_f64).map(format_mm).unwrap_or_default();
+            let area = contact["площадь_контакта_мм2"].as_f64().map(format_mm).unwrap_or_default();
+            csv.push_str(&format!("{};{};{};{};{};{};{}\\r\\n",
+                csv_escape(contact["деталь_а"].as_str().unwrap_or("")),
+                csv_escape(contact["деталь_б"].as_str().unwrap_or("")),
+                csv_escape(contact["плоскость"].as_str().unwrap_or("")),
+                coordinate(0), coordinate(1), coordinate(2), area));
+        }
+    }
+    let total_contacts = geometry["всего_геометрических_контактов"].as_u64().unwrap_or(0);
+    let shown_contacts = geometry["записей_показано"].as_u64().unwrap_or(0);
+    let omitted_contacts = geometry["записей_не_поместилось"].as_u64().unwrap_or(0);
+    csv.push_str(&format!("ИТОГО геометрических кандидатов;{};Показано;{};Не помещено;{}\\r\\n",
+        total_contacts, shown_contacts, omitted_contacts));
+    if let Some(warning) = geometry["предупреждение"].as_str() {
+        csv.push_str(&format!("Ограничение реестра;{}\\r\\n", csv_escape(warning)));
+    }
+
     csv.push_str("Примечание: длины и сечения взяты из параметров созданных деталей; карта раскроя учитывает заданную ширину пропила, но не учитывает припуски на торцовку и сортность древесины.\\r\\n");
     csv
 }
