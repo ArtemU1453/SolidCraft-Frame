@@ -421,6 +421,48 @@ fn perimeter_wall_graph_json(width: f64, depth: f64, wall_height: f64, internal_
 }
 
 // C27: адресный реестр геометрических кандидатов опирания дверных перемычек.
+// C29: сводка геометрических пакетов опорных стоек дверей.
+fn door_support_layer_register(parts: &[MaterialPart], expected_layers: u32, expected_area_mm2: f64) -> Value {
+    let mut groups = BTreeMap::<String, Vec<&MaterialPart>>::new();
+    for part in parts.iter().filter(|part| part.role == "jack_stud" && part.name.contains("дверь")) {
+        let base = part.name.rsplit_once(" — слой ")
+            .map(|(name, _)| name.to_string())
+            .unwrap_or_else(|| part.name.clone());
+        groups.entry(base).or_default().push(part);
+    }
+    let mut entries = Vec::new();
+    for (name, mut layers) in groups {
+        layers.sort_by(|a, b| a.name.cmp(&b.name));
+        let area: f64 = layers.iter().map(|part| part.length * part.width).sum();
+        let heights: Vec<f64> = layers.iter().map(|part| part.height).collect();
+        let same_height = heights.iter().all(|height| (*height - heights[0]).abs() <= 0.1);
+        let count_ok = layers.len() == expected_layers as usize;
+        let area_ok = (area - expected_area_mm2).abs() <= expected_area_mm2.max(1.0) * 0.001;
+        entries.push(json!({
+            "опорная_стойка":name,
+            "слоёв_в_модели":layers.len(),
+            "ожидается_слоёв":expected_layers,
+            "суммарная_площадь_сечения_мм2":area,
+            "ожидаемая_площадь_сечения_мм2":expected_area_mm2,
+            "высота_слоёв_мм":heights,
+            "слои_одинаковой_высоты":same_height,
+            "состав":layers.iter().map(|part| json!({
+                "id":part.id,"марка":part.mark,"имя":part.name,
+                "размеры_мм":[part.length,part.width,part.height]
+            })).collect::<Vec<_>>(),
+            "статус":if count_ok && area_ok && same_height { "геометрическая_комплектация_согласована" } else { "требуется_проверка_комплектации" }
+        }));
+    }
+    json!({
+        "схема":1,
+        "групп_опор":entries.len(),
+        "ожидаемое_число_слоёв":expected_layers,
+        "ожидаемая_площадь_сечения_одной_опоры_мм2":expected_area_mm2,
+        "опоры":entries,
+        "ограничение":"Проверяется только комплектность геометрических тел и сумма площадей их сечений. Не подтверждаются совместная работа слоёв, крепёж, устойчивость, местное смятие или несущая способность."
+    })
+}
+
 fn door_header_support_register(parts: &[MaterialPart]) -> Value {
     let headers: Vec<&MaterialPart> = parts.iter()
         .filter(|part| part.role == "header" && part.name.contains("дверь"))
@@ -1731,6 +1773,9 @@ impl Guest for Plugin {
             "слоёв_дверной_перемычки": door_header_layers,
             "слоёв_опорных_стоек_дверей": door_support_layers,
             "реестр_опирания_дверных_перемычек": door_support_register,
+            "реестр_комплектации_слоёв_опорных_стоек": door_support_layer_register(
+                &material_parts, door_support_layers, stud_width * stud_depth
+            ),
             "предупреждения_широких_проёмов": {
                 "проёмы_шире_2000мм": [
                     ("Передняя дверь", door), ("Задняя дверь", rear_door),
@@ -3878,7 +3923,7 @@ fn read_opening(p: &Value, prefix: &str, is_door: bool) -> Result<Option<Opening
 fn build_side_wall_openings(
     label: &str, length: f64, height: f64, sw: f64, sd: f64, spacing: f64,
     top_count: u32, corner_posts: bool, origin: [f64; 3],
-    door: Option<Opening>, window: Option<Opening>, door_header_height: f64, door_header_layers: u32,
+    door: Option<Opening>, window: Option<Opening>, door_header_height: f64, door_header_layers: u32, door_support_layers: u32,
     count: &mut u32, studs: &mut u32, plates: &mut u32, headers: &mut u32
 ) -> Result<(), PluginError> {
     let stud_height = height - (top_count as f64 + 1.0) * sw;
