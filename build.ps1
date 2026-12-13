@@ -1,0 +1,25 @@
+$ErrorActionPreference = "Stop"
+$Root = Split-Path -Parent $MyInvocation.MyCommand.Path
+$Source = Join-Path $Root "frame-house-src"
+$Package = Join-Path $Root "frame-house"
+$Dist = Join-Path $Root "dist"
+
+if (-not (Get-Command cargo -ErrorAction SilentlyContinue)) { throw "Не найден Rust/Cargo." }
+if (-not (Get-Command wasm-tools -ErrorAction SilentlyContinue)) { throw "Не найден wasm-tools. Установите: cargo install wasm-tools" }
+if (-not (Get-Command solidcraft-cli -ErrorAction SilentlyContinue)) { throw "Не найден solidcraft-cli. Установите CLI из комплекта SolidCraft." }
+
+New-Item -ItemType Directory -Force -Path $Dist | Out-Null
+Push-Location $Source
+try {
+    cargo build --release --target wasm32-unknown-unknown
+    $Module = Join-Path $Source "target/wasm32-unknown-unknown/release/frame_house_src.wasm"
+    wasm-tools component new $Module -o (Join-Path $Package "solidcraft-frame.wasm")
+} finally {
+    Pop-Location
+}
+
+solidcraft-cli plugin check $Package
+$Zip = Join-Path $Dist "solidcraft-frame.zip"
+if (Test-Path $Zip) { Remove-Item $Zip -Force }
+Compress-Archive -Path (Join-Path $Package "plugin.json"),(Join-Path $Package "solidcraft-frame.wasm") -DestinationPath $Zip
+Write-Host "Готовый архив: $Zip"
