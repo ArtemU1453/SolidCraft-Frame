@@ -1268,7 +1268,14 @@ fn native_schedule_columns() -> Value {
         schedule_table_column("length_mm", "Длина, мм", "length_mm", 25.0, "right"),
         schedule_table_column("assembly_id", "Сборка", "assembly_id", 24.0, "centre"),
         schedule_table_column("subassembly_id", "Подсборка", "subassembly_id", 30.0, "centre"),
-        schedule_table_column("quantity", "Кол-во", "quantity", 18.0, "right")
+        schedule_table_column("count", "Кол-во", "count", 18.0, "right"),
+        // Служебная колонка участвует в фильтре страниц, но не печатается.
+        {
+            "name": "schedule_page",
+            "heading": "Страница спецификации",
+            "content": [{"field": {"source": "row", "key": "schedule_page"}}],
+            "printed": false
+        }
     ])
 }
 fn build_material_schedule_drawings(schedule: &Value, native_bom_ready: bool) -> Vec<Value> {
