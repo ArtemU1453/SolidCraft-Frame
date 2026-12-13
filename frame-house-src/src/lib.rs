@@ -19,9 +19,10 @@ fn record_material_part(name: &str, length: f64, width: f64, height: f64) {
         name: name.to_string(), length, width, height
     }));
 }
-fn material_schedule_json() -> Value {
+fn material_schedule_json(stock_length: f64, saw_kerf: f64) -> Value {
     let parts = MATERIAL_PARTS.with(|items| items.borrow().clone());
     let mut groups: BTreeMap<(u64,u64,u64),u32> = BTreeMap::new();
+    let mut cuts_by_section: BTreeMap<(u64,u64),Vec<(String,f64)>> = BTreeMap::new();
     let mut rows = Vec::new();
     let mut csv = String::from("Наименование;Сечение, мм;Длина, мм;Количество\n");
     let mut total_volume = 0.0;
@@ -33,6 +34,8 @@ fn material_schedule_json() -> Value {
         let (w,h) = (section[0],section[1]);
         let key = ((length*10.0).round() as u64,(w*10.0).round() as u64,(h*10.0).round() as u64);
         *groups.entry(key).or_insert(0) += 1;
+        *cuts_by_section.entry(((w*10.0).round() as u64,(h*10.0).round() as u64))
+            .or_insert_with(Vec::new).push((part.name.clone(),length));
         total_volume += part.length*part.width*part.height/1_000_000_000.0;
         total_length += length/1000.0;
         rows.push(json!({"наименование":part.name,"длина_мм":(length*10.0).round()/10.0,
@@ -45,10 +48,72 @@ fn material_schedule_json() -> Value {
         json!({"сечение_мм":format!("{}×{}",width,height),"длина_мм":length,"количество":qty,
             "суммарная_длина_м":(length*qty as f64/1000.0*100.0).round()/100.0})
     }).collect();
-    json!({"деталей_в_ведомости":parts.len(),
+
+    // First-fit decreasing: детали одного сечения раскладываются по стандартным заготовкам.
+    let mut cutting_sections = Vec::new();
+    let mut total_bars = 0u32;
+    let mut total_offcut = 0.0;
+    let mut oversized = Vec::new();
+    for ((w,h), mut items) in cuts_by_section {
+        items.sort_by(|a,b| b.1.total_cmp(&a.1));
+        let mut bars: Vec<Vec<(String,f64)>> = Vec::new();
+        let mut used: Vec<f64> = Vec::new();
+        for (name,length) in items {
+            if length > stock_length {
+                oversized.push(json!({"деталь":name,"длина_мм":length,"длина_заготовки_мм":stock_length}));
+                continue;
+            }
+            let target = used.iter().position(|u| {
+                let kerf = if *u > 0.0 { saw_kerf } else { 0.0 };
+                *u + kerf + length <= stock_length + 0.001
+            });
+            if let Some(index) = target {
+                used[index] += saw_kerf + length;
+                bars[index].push((name,length));
+            } else {
+                used.push(length);
+                bars.push(vec![(name,length)]);
+            }
+        }
+        let mut bar_rows = Vec::new();
+        for (index, bar) in bars.iter().enumerate() {
+            let cuts: Vec<Value> = bar.iter().map(|(name,length)| json!({
+                "деталь":name,"длина_мм":(length*10.0).round()/10.0
+            })).collect();
+            let leftover = (stock_length - used[index]).max(0.0);
+            total_offcut += leftover;
+            bar_rows.push(json!({
+                "номер":index+1,
+                "раскрой":cuts,
+                "использовано_мм":(used[index]*10.0).round()/10.0,
+                "остаток_мм":(leftover*10.0).round()/10.0
+            }));
+        }
+        total_bars += bars.len() as u32;
+        cutting_sections.push(json!({
+            "сечение_мм":format!("{}×{}",w as f64/10.0,h as f64/10.0),
+            "количество_заготовок":bars.len(),
+            "заготовки":bar_rows
+        }));
+    }
+
+    json!({
+        "деталей_в_ведомости":parts.len(),
         "суммарная_длина_пиломатериала_м":(total_length*100.0).round()/100.0,
         "ориентировочный_объём_м3":(total_volume*1000.0).round()/1000.0,
-        "группировка_по_сечению_и_длине":grouped,"поштучная_ведомость":rows,"csv":csv})
+        "группировка_по_сечению_и_длине":grouped,
+        "поштучная_ведомость":rows,
+        "csv":csv,
+        "карта_раскроя":{
+            "длина_заготовки_мм":stock_length,
+            "ширина_пропила_мм":saw_kerf,
+            "алгоритм":"First Fit Decreasing",
+            "всего_заготовок":total_bars,
+            "суммарный_остаток_мм":(total_offcut*10.0).round()/10.0,
+            "по_сечениям":cutting_sections,
+            "детали_длиннее_заготовки":oversized
+        }
+    })
 }
 
 struct Plugin;
@@ -101,6 +166,8 @@ impl Guest for Plugin {
         let brace_width = number(&p, "brace_width", 40.0)?;
         let brace_height = number(&p, "brace_height", 100.0)?;
         let brace_bay_width = number(&p, "brace_bay_width", 1800.0)?;
+        let stock_length = number(&p, "stock_length", 6000.0)?;
+        let saw_kerf = number(&p, "saw_kerf", 3.0)?;
 
         if !(2000.0..=30000.0).contains(&width)
             || !(2000.0..=30000.0).contains(&depth)
@@ -121,6 +188,8 @@ impl Guest for Plugin {
             || !(30.0..=100.0).contains(&brace_width)
             || !(80.0..=200.0).contains(&brace_height)
             || !(1200.0..=3000.0).contains(&brace_bay_width)
+            || !(2000.0..=12000.0).contains(&stock_length)
+            || !(1.0..=8.0).contains(&saw_kerf)
         {
             return Err(invalid("dimensions", "Один или несколько параметров выходят за допустимые пределы."));
         }
@@ -272,7 +341,7 @@ impl Guest for Plugin {
             "фронтонных_стоек": gable_studs,
             "укосин_стен": wall_braces,
             "создано_тел": count,
-            "ведомость_пиломатериалов": material_schedule_json(),
+            "ведомость_пиломатериалов": material_schedule_json(stock_length, saw_kerf),
             "вертикальных_стоек_и_коротышей": studs,
             "элементов_обвязки_и_подоконников": plates,
             "перемычек": headers,
