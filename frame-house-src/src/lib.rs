@@ -8,6 +8,15 @@ use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Clone)]
+struct FrameMemberPath {
+    curve_id: String,
+    body_name: String,
+    length: f64,
+    start: [f64; 3],
+    end: [f64; 3],
+}
+
+#[derive(Clone)]
 struct MaterialPart {
     id: String, mark: String, name: String, body_name: String, role: &'static str,
     length: f64, width: f64, height: f64,
@@ -51,8 +60,24 @@ fn record_material_member(name: &str, body_name: &str, role: &'static str, lengt
     }));
 }
 
-// frame.member возвращает created_bodies непосредственно в ответе команды.
-// Не подменяем этот результат косвенным сравнением двух списков тел.
+// sketch.line3d возвращает ID кривой. Именуем каждую балку по этому ID,
+// чтобы порядок created_bodies никогда не влиял на ведомость.
+fn add_frame_line(sketch: &str, start: [f64; 3], end: [f64; 3]) -> Result<String, PluginError> {
+    let raw = commands::run("sketch.line3d", &json!({
+        "sketch": sketch,
+        "points": [start, end]
+    }).to_string())?;
+    let value: Value = serde_json::from_str(&raw)
+        .map_err(|e| invalid("sketch.line3d", format!("Не удалось прочитать ID линии эскиза: {e}")))?;
+    let curves = value["curves"].as_array()
+        .ok_or_else(|| invalid("sketch.line3d", "SolidCraft не вернул массив ID созданных кривых."))?;
+    if curves.len() != 1 {
+        return Err(invalid("sketch.line3d", format!("Ожидалась одна линия, SolidCraft вернул кривых: {}.", curves.len())));
+    }
+    curves[0].as_str().filter(|id| !id.is_empty()).map(str::to_string)
+        .ok_or_else(|| invalid("sketch.line3d", "SolidCraft вернул пустой или некорректный ID линии."))
+}
+
 fn created_bodies_from_reply(raw: &str, expected: usize) -> Result<Vec<String>, PluginError> {
     let value: Value = serde_json::from_str(raw)
         .map_err(|e| invalid("frame.member", format!("Не удалось разобрать список созданных тел: {e}")))?;
@@ -64,6 +89,37 @@ fn created_bodies_from_reply(raw: &str, expected: usize) -> Result<Vec<String>, 
     }
     Ok(result)
 }
+fn build_named_frame_members(
+    sketch: &str,
+    base_name: &str,
+    profile: Value,
+    members: &[FrameMemberPath]
+) -> Result<(), PluginError> {
+    if members.is_empty() { return Ok(()); }
+    let lines: Vec<String> = members.iter().map(|member| member.curve_id.clone()).collect();
+    let names: BTreeMap<String, String> = members.iter()
+        .map(|member| (member.curve_id.clone(), member.body_name.clone()))
+        .collect();
+    let reply = commands::run("frame.member", &json!({
+        "sketch": sketch,
+        "lines": lines,
+        "body_name": base_name,
+        "names": names,
+        "profile": profile
+    }).to_string())?;
+    let created = created_bodies_from_reply(&reply, members.len())?;
+    let expected: BTreeSet<String> = members.iter().map(|member| member.body_name.clone()).collect();
+    let actual: BTreeSet<String> = created.into_iter().collect();
+    if actual.len() != members.len() || actual != expected {
+        return Err(invalid("frame.member", format!(
+            "SolidCraft создал тела с именами, отличающимися от назначенных по ID линий. Ожидались: {}; получены: {}. Ведомость не будет привязана к неверным телам.",
+            expected.into_iter().collect::<Vec<_>>().join(", "),
+            actual.into_iter().collect::<Vec<_>>().join(", ")
+        )));
+    }
+    Ok(())
+}
+
 fn current_body_names() -> Result<Vec<String>, PluginError> {
     let raw = commands::run("inspect.measure", r#"{"names_only":true}"#)?;
     let value: Value = serde_json::from_str(&raw)
@@ -1335,7 +1391,7 @@ fn build_wall_bracing(
     commands::run("sketch.options", &json!({"sketch_3d":true}).to_string())?;
 
     let mut created = 0u32;
-    let mut brace_members: Vec<(f64, [f64; 3], [f64; 3])> = Vec::new();
+    let mut brace_members: Vec<FrameMemberPath> = Vec::new();
     let wall_top = wall_height - sw / 2.0;
     let wall_bottom = sw / 2.0;
 
@@ -1366,11 +1422,18 @@ fn build_wall_bracing(
                     ([fixed, bay_start + offset, wall_bottom],
                      [fixed, bay_end + offset, wall_top])
                 };
-                commands::run("sketch.line3d", &json!({"points":[p1,p2]}).to_string())?;
+                let curve_id = add_frame_line(sketch, p1, p2)?;
                 let dx = p2[0] - p1[0];
                 let dy = p2[1] - p1[1];
                 let dz = p2[2] - p1[2];
-                brace_members.push(((dx*dx + dy*dy + dz*dz).sqrt(), p1, p2));
+                let index = brace_members.len() + 1;
+                brace_members.push(FrameMemberPath {
+                    curve_id,
+                    body_name: format!("Укосина стены {index}"),
+                    length: (dx*dx + dy*dy + dz*dz).sqrt(),
+                    start: p1,
+                    end: p2
+                });
                 created += 1;
                 break;
             }
@@ -1381,15 +1444,15 @@ fn build_wall_bracing(
 
     if created > 0 {
         commands::run("sketch.finish", "{}")?;
-        let member_reply = commands::run("frame.member", &json!({
-            "sketch": sketch,
-            "body_name": "Укосина стены",
-            "profile": {"kind":"bar","width":brace_width,"height":brace_height}
-        }).to_string())?;
-        let created_names = created_bodies_from_reply(&member_reply, brace_members.len())?;
-        for (index, (length, start, end)) in brace_members.iter().enumerate() {
-            let body_name = created_names.get(index).map(String::as_str).unwrap_or("");
-            record_material_member(&format!("Укосина стены {}", index + 1), body_name, "brace", *length, brace_width, brace_height, *start, *end);
+        build_named_frame_members(
+            sketch,
+            "Укосина стены",
+            json!({"kind":"bar","width":brace_width,"height":brace_height}),
+            &brace_members
+        )?;
+        for member in &brace_members {
+            record_material_member(&member.body_name, &member.body_name, "brace", member.length,
+                brace_width, brace_height, member.start, member.end);
         }
     } else {
         commands::run("sketch.finish", "{}")?;
@@ -1435,52 +1498,65 @@ fn build_gable_roof(
     let rafters_sketch = "Траектории стропил двускатной крыши";
     commands::run("sketch.create", &json!({"plane":"XY","name":rafters_sketch}).to_string())?;
     commands::run("sketch.options", &json!({"sketch_3d":true}).to_string())?;
-    for position in &positions {
-        let y = position - overhang;
-        commands::run("sketch.line3d", &json!({"points":[
-            [-overhang, y, wall_height + half_section],
-            [ridge_x, y, ridge_z + half_section]
-        ]}).to_string())?;
-        commands::run("sketch.line3d", &json!({"points":[
-            [ridge_x, y, ridge_z + half_section],
-            [width + overhang, y, wall_height + half_section]
-        ]}).to_string())?;
-    }
-    commands::run("sketch.finish", "{}")?;
-    let rafter_reply = commands::run("frame.member", &json!({
-        "sketch": rafters_sketch,
-        "body_name": "Стропило",
-        "profile": {"kind":"bar","width":rafter_width,"height":rafter_height}
-    }).to_string())?;
-    let rafter_body_names = created_bodies_from_reply(&rafter_reply, positions.len() * 2)?;
     let rafter_length = ((ridge_x + overhang).powi(2) + rise.powi(2)).sqrt();
+    let mut rafter_members: Vec<FrameMemberPath> = Vec::with_capacity(positions.len() * 2);
     for (index, position) in positions.iter().enumerate() {
         let y = position - overhang;
-        let left_name = rafter_body_names.get(index * 2).map(String::as_str).unwrap_or("");
-        let right_name = rafter_body_names.get(index * 2 + 1).map(String::as_str).unwrap_or("");
-        record_material_member(&format!("Стропило левого ската {}", index + 1), left_name, "rafter", rafter_length, rafter_width, rafter_height,
-            [-overhang, y, wall_height + half_section], [ridge_x, y, ridge_z + half_section]);
-        record_material_member(&format!("Стропило правого ската {}", index + 1), right_name, "rafter", rafter_length, rafter_width, rafter_height,
-            [ridge_x, y, ridge_z + half_section], [width + overhang, y, wall_height + half_section]);
+        let left_start = [-overhang, y, wall_height + half_section];
+        let ridge_point = [ridge_x, y, ridge_z + half_section];
+        let right_end = [width + overhang, y, wall_height + half_section];
+        let left_curve = add_frame_line(rafters_sketch, left_start, ridge_point)?;
+        let right_curve = add_frame_line(rafters_sketch, ridge_point, right_end)?;
+        rafter_members.push(FrameMemberPath {
+            curve_id: left_curve,
+            body_name: format!("Стропило левого ската {}", index + 1),
+            length: rafter_length,
+            start: left_start,
+            end: ridge_point
+        });
+        rafter_members.push(FrameMemberPath {
+            curve_id: right_curve,
+            body_name: format!("Стропило правого ската {}", index + 1),
+            length: rafter_length,
+            start: ridge_point,
+            end: right_end
+        });
+    }
+    commands::run("sketch.finish", "{}")?;
+    build_named_frame_members(
+        rafters_sketch,
+        "Стропило",
+        json!({"kind":"bar","width":rafter_width,"height":rafter_height}),
+        &rafter_members
+    )?;
+    for member in &rafter_members {
+        record_material_member(&member.body_name, &member.body_name, "rafter", member.length,
+            rafter_width, rafter_height, member.start, member.end);
     }
 
     // Коньковая доска идёт вдоль всей длины дома, включая торцевые свесы.
     let ridge_sketch = "Траектория коньковой доски";
     commands::run("sketch.create", &json!({"plane":"XY","name":ridge_sketch}).to_string())?;
     commands::run("sketch.options", &json!({"sketch_3d":true}).to_string())?;
-    commands::run("sketch.line3d", &json!({"points":[
-        [ridge_x, -overhang, ridge_z + half_section],
-        [ridge_x, depth + overhang, ridge_z + half_section]
-    ]}).to_string())?;
+    let ridge_start = [ridge_x, -overhang, ridge_z + half_section];
+    let ridge_end = [ridge_x, depth + overhang, ridge_z + half_section];
+    let ridge_curve = add_frame_line(ridge_sketch, ridge_start, ridge_end)?;
     commands::run("sketch.finish", "{}")?;
-    let ridge_reply = commands::run("frame.member", &json!({
-        "sketch": ridge_sketch,
-        "body_name": "Коньковая доска",
-        "profile": {"kind":"bar","width":rafter_width,"height":rafter_height}
-    }).to_string())?;
-    let ridge_names = created_bodies_from_reply(&ridge_reply, 1)?;
-    record_material_member("Коньковая доска", ridge_names.first().map(String::as_str).unwrap_or(""), "ridge", depth + 2.0 * overhang, rafter_width, rafter_height,
-        [ridge_x, -overhang, ridge_z + half_section], [ridge_x, depth + overhang, ridge_z + half_section]);
+    let ridge_member = FrameMemberPath {
+        curve_id: ridge_curve,
+        body_name: "Коньковая доска".to_string(),
+        length: depth + 2.0 * overhang,
+        start: ridge_start,
+        end: ridge_end
+    };
+    build_named_frame_members(
+        ridge_sketch,
+        "Коньковая доска",
+        json!({"kind":"bar","width":rafter_width,"height":rafter_height}),
+        std::slice::from_ref(&ridge_member)
+    )?;
+    record_material_member(&ridge_member.body_name, &ridge_member.body_name, "ridge", ridge_member.length,
+        rafter_width, rafter_height, ridge_member.start, ridge_member.end);
 
     let mut tie_count = 0u32;
     if collar_ties_enabled {
@@ -1491,26 +1567,32 @@ fn build_gable_roof(
         let tie_z = wall_height + rise * tie_fraction + tie_height / 2.0;
         let left_x = ridge_x * tie_fraction;
         let right_x = width - left_x;
-        for position in &positions {
-            let y = position - overhang;
-            commands::run("sketch.line3d", &json!({"points":[
-                [left_x, y, tie_z],
-                [right_x, y, tie_z]
-            ]}).to_string())?;
-        }
-        commands::run("sketch.finish", "{}")?;
-        let ties_reply = commands::run("frame.member", &json!({
-            "sketch": ties_sketch,
-            "body_name": "Затяжка",
-            "profile": {"kind":"bar","width":tie_width,"height":tie_height}
-        }).to_string())?;
-        let tie_body_names = created_bodies_from_reply(&ties_reply, positions.len())?;
-        tie_count = positions.len() as u32;
         let tie_length = width * (1.0 - 0.65);
+        let mut tie_members: Vec<FrameMemberPath> = Vec::with_capacity(positions.len());
         for (index, position) in positions.iter().enumerate() {
             let y = position - overhang;
-            record_material_member(&format!("Затяжка {}", index + 1), tie_body_names.get(index).map(String::as_str).unwrap_or(""), "collar_tie", tie_length, tie_width, tie_height,
-                [left_x, y, tie_z], [right_x, y, tie_z]);
+            let start = [left_x, y, tie_z];
+            let end = [right_x, y, tie_z];
+            let curve_id = add_frame_line(ties_sketch, start, end)?;
+            tie_members.push(FrameMemberPath {
+                curve_id,
+                body_name: format!("Затяжка {}", index + 1),
+                length: tie_length,
+                start,
+                end
+            });
+        }
+        commands::run("sketch.finish", "{}")?;
+        build_named_frame_members(
+            ties_sketch,
+            "Затяжка",
+            json!({"kind":"bar","width":tie_width,"height":tie_height}),
+            &tie_members
+        )?;
+        tie_count = tie_members.len() as u32;
+        for member in &tie_members {
+            record_material_member(&member.body_name, &member.body_name, "collar_tie", member.length,
+                tie_width, tie_height, member.start, member.end);
         }
     }
 
