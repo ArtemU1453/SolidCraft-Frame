@@ -1159,7 +1159,6 @@ impl Guest for Plugin {
         reset_material_parts();
         let p: Value = serde_json::from_str(&params)
             .map_err(|e| invalid("params", format!("Не удалось прочитать параметры: {e}")))?;
-        let initial_body_names = current_body_names()?;
 
         let width = number(&p, "width", 8000.0)?;
         let depth = number(&p, "depth", 6000.0)?;
@@ -1219,6 +1218,11 @@ impl Guest for Plugin {
         let stock_length = number(&p, "stock_length", 6000.0)?;
         let saw_kerf = number(&p, "saw_kerf", 3.0)?;
         let create_general_drawing = p["create_general_drawing"].as_bool().unwrap_or(true);
+        let preflight_only = p["preflight_only"].as_bool().unwrap_or(false);
+        let host_call_budget = integer(&p, "host_call_budget", 2000)?;
+        if !(100..=10000).contains(&host_call_budget) {
+            return Err(invalid("host_call_budget", "Бюджет обращений должен быть от 100 до 10000."));
+        }
 
         if !(2000.0..=30000.0).contains(&width)
             || !(2000.0..=30000.0).contains(&depth)
@@ -1299,6 +1303,65 @@ impl Guest for Plugin {
                 }
             }
         }
+
+        // C22: предварительная оценка до первого создания тела. Это диапазон,
+        // а не счётчик фактических host calls: стоимость зависит от реализации SolidCraft.
+        let side_length_estimate = depth - 2.0 * stud_depth;
+        let mut estimated_members = 2.0 * ((width / spacing).ceil() + 1.0)
+            + 2.0 * ((side_length_estimate / spacing).ceil() + 1.0)
+            + 4.0 * (top_plates as f64 + 1.0)
+            + if corner_posts { 8.0 } else { 0.0 };
+        let opening_count = [
+            door, window, rear_door, rear_window,
+            read_opening(&p, "left_door", true)?, read_opening(&p, "left_window", false)?,
+            read_opening(&p, "right_door", true)?, read_opening(&p, "right_window", false)?
+        ].iter().filter(|item| item.is_some()).count() as f64;
+        estimated_members += opening_count * 6.0;
+        if floor_frame { estimated_members += (width / floor_spacing).ceil() + 3.0; }
+        if interfloor_frame { estimated_members += (width / interfloor_spacing).ceil() + 3.0; }
+        if roof_enabled {
+            let rafter_pairs = (width / rafter_spacing).ceil() + 1.0;
+            estimated_members += rafter_pairs * 2.0;
+            if collar_ties_enabled { estimated_members += rafter_pairs; }
+            estimated_members += 2.0 * ((width / spacing).ceil() + 1.0);
+        }
+        if wall_bracing_enabled { estimated_members += 4.0; }
+        for wall in &internal_walls {
+            let length = (wall.end[0] - wall.start[0]).abs().max((wall.end[1] - wall.start[1]).abs());
+            estimated_members += (length / spacing).ceil() + 2.0 + top_plates as f64 + 1.0;
+        }
+        let estimated_bodies_low = estimated_members.floor().max(1.0) as u64;
+        let estimated_bodies_high = (estimated_members.ceil() * 1.25 + 12.0).ceil() as u64;
+        let component_enabled = p["create_component_assembly"].as_bool().unwrap_or(false);
+        let exact_enabled = p["run_exact_geometry_checks"].as_bool().unwrap_or(false);
+        let drawings_enabled = create_general_drawing;
+        let estimated_calls_low = estimated_bodies_low + 12
+            + if component_enabled { estimated_bodies_low * 3 + 12 } else { 0 }
+            + if exact_enabled { 8 } else { 0 }
+            + if drawings_enabled { 20 } else { 0 };
+        let estimated_calls_high = estimated_bodies_high * 2 + 30
+            + if component_enabled { estimated_bodies_high * 4 + 20 } else { 0 }
+            + if exact_enabled { 20 } else { 0 }
+            + if drawings_enabled { 100 } else { 0 };
+        let budget_exceeded = estimated_calls_high > host_call_budget as u64;
+        let preflight_report = json!({
+            "статус": if budget_exceeded { "оценка_выше_бюджета" } else { "оценка_в_пределах_бюджета" },
+            "режим": "предварительная_оценка_без_создания_геометрии",
+            "оценка_количества_тел": {"от": estimated_bodies_low, "до": estimated_bodies_high},
+            "оценка_host_calls": {"от": estimated_calls_low, "до": estimated_calls_high},
+            "бюджет_host_calls": host_call_budget,
+            "верхняя_оценка_превышает_бюджет": budget_exceeded,
+            "учтено": {
+                "каркас_пола": floor_frame, "межэтажное_перекрытие": interfloor_frame,
+                "двускатная_крыша": roof_enabled, "укосины": wall_bracing_enabled,
+                "внутренние_перегородки": internal_walls.len(),
+                "точные_геометрические_проверки": exact_enabled,
+                "компоненты_solidcraft": component_enabled, "чертежи": drawings_enabled
+            },
+            "предупреждение": "Оценка ориентировочная и не является гарантией лимита. Фактическое число обращений зависит от количества деталей, проёмов, узлов и внутренней реализации команд SolidCraft."
+        });
+        if preflight_only { return Ok(preflight_report.to_string()); }
+        let initial_body_names = current_body_names()?;
 
         let mut count = 0u32;
         let mut studs = 0u32;
@@ -1596,6 +1659,7 @@ impl Guest for Plugin {
             "фронтонных_стоек": gable_studs,
             "укосин_стен": wall_braces,
             "создано_тел": count,
+            "предварительная_оценка_нагрузки": preflight_report,
             "ведомость_пиломатериалов": material_schedule,
             "реестр_крепёжных_узлов": material_schedule["реестр_крепёжных_узлов"].clone(),
             "ведомость_монтажных_узлов": joint_schedule,
