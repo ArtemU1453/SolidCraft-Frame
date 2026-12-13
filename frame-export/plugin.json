@@ -1,14 +1,15 @@
 {
   "id": "solidcraft-frame-export",
   "name": "Экспорт ведомости каркаса",
-  "version": "1.0.0",
-  "description": "Экспортирует список тел открытой модели SolidCraft в CSV: названия, мировые габариты и измеренный объём.",
+  "version": "1.1.0",
+  "description": "Экспортирует точную ведомость деталей и карту раскроя каркасного дома из метаданных документа; для прочих моделей сохраняет экспорт геометрических габаритов.",
   "capabilities": [
     "formats@0.2"
   ],
   "runtime": {
     "module": "solidcraft-frame-export.wasm",
     "commands": [
+      "document.metadata",
       "inspect.measure"
     ],
     "entries": [
