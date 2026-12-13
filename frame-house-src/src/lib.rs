@@ -2322,10 +2322,41 @@ fn build_node_type_detail_drawings(
                             }
                         });
                         section_result = match commands::run("drawing.view.section", &section_args.to_string()) {
-                            Ok(raw) => json!({
-                                "статус": "команда создания разреза выполнена",
-                                "ответ": serde_json::from_str::<Value>(&raw).unwrap_or_else(|_| json!({"ответ": raw}))
-                            }),
+                            Ok(raw) => {
+                                let created: Value = serde_json::from_str(&raw)
+                                    .unwrap_or_else(|_| json!({"ответ": raw}));
+                                if let Some(section_view_id) = extract_view_id(&created) {
+                                    match commands::run("drawing.view.inspect", &json!({
+                                        "view": section_view_id
+                                    }).to_string()) {
+                                        Ok(inspect_raw) => {
+                                            let inspected: Value = serde_json::from_str(&inspect_raw)
+                                                .unwrap_or_else(|_| json!({"ответ": inspect_raw}));
+                                            let kind_ok = inspected.get("kind").and_then(Value::as_str) == Some("section");
+                                            let parent_ok = inspected.get("parent").and_then(Value::as_str) == Some(view_id.as_str());
+                                            json!({
+                                                "статус": if kind_ok && parent_ok { "разрез создан и проверен по типу и родительскому виду" } else { "разрез создан, но проверка типа или родительского вида требует внимания" },
+                                                "id_вида_разреза": section_view_id,
+                                                "тип_верен": kind_ok,
+                                                "родительский_вид_верен": parent_ok,
+                                                "создание": created,
+                                                "проверка": inspected
+                                            })
+                                        },
+                                        Err(error) => json!({
+                                            "статус": "разрез создан, но inspect-проверка не выполнена",
+                                            "id_вида_разреза": section_view_id,
+                                            "создание": created,
+                                            "причина_проверки": error.to_string()
+                                        })
+                                    }
+                                } else {
+                                    json!({
+                                        "статус": "команда разреза вернула ответ без распознанного ID вида",
+                                        "создание": created
+                                    })
+                                }
+                            },
                             Err(error) => json!({
                                 "статус": "разрез не создан",
                                 "причина": error.to_string()
