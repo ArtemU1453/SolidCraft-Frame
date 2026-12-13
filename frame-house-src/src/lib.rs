@@ -190,8 +190,14 @@ fn assembly_joint_schedule_json() -> Value {
     let braces = count(&|name| name.starts_with("Укосина стены "));
     let rafters = count(&|name| name.starts_with("Стропило "));
     let ties = count(&|name| name.starts_with("Затяжка "));
-    let floor_joists = count(&|name| name.starts_with("Пол первого этажа — балка "));
-    let ridge = count(&|name| name == "Коньковая доска");
+    let floor_joists = count(&|name| {
+        name.starts_with("Пол первого этажа — балка ")
+            || name.starts_with("Межэтажное перекрытие — балка ")
+    });
+    let floor_blocking = count(&|name| {
+        name.starts_with("Пол первого этажа — распорка ")
+            || name.starts_with("Межэтажное перекрытие — распорка ")
+    });
 
     let mut joints = Vec::new();
     let mut add = |code: &str, title: &str, quantity: u32, note: &str| {
@@ -214,16 +220,16 @@ fn assembly_joint_schedule_json() -> Value {
         "Два торцевых соединения на каждую подоконную доску.");
     add("B-BRACE-END", "Укосина — каркас стены", braces.saturating_mul(2),
         "Два конца каждой укосины; тип узла и крепёж не рассчитаны.");
-    add("R-RAFTER-SEAT", "Стропило — опорная зона стены", rafters.saturating_mul(2),
-        "Две опорные зоны на стропило; узел опирания и удержание от отрыва требуют расчёта.");
+    add("R-RAFTER-SEAT", "Стропило — опорная зона стены", rafters,
+        "Одна опорная зона у стены на каждое стропило; узел опирания и удержание от отрыва требуют расчёта.");
     add("R-RAFTER-RIDGE", "Стропило — коньковая доска", rafters,
         "Одна коньковая зона на каждое стропило; геометрическая оценка, не расчёт крепежа.");
     add("R-TIE-END", "Затяжка — стропильная пара", ties.saturating_mul(2),
         "Два конца на затяжку; растягивающее усилие и соединение не проверяются.");
-    add("F-JOIST-END", "Лага пола — периметральная балка", floor_joists.saturating_mul(2),
-        "Две опорные зоны на лагу; подвесы/опирание и крепёж не назначены.");
-    add("R-RIDGE-END", "Коньковая доска — торцевое завершение", if ridge > 0 { 2 } else { 0 },
-        "Условные два торцевых узла; конструктивное решение определяется проектом.");
+    add("F-JOIST-END", "Лага пола или межэтажного перекрытия — периметральная балка", floor_joists.saturating_mul(2),
+        "Две опорные зоны на каждую внутреннюю лагу; подвесы/опирание и крепёж не назначены.");
+    add("F-BLOCK-END", "Распорка — соседняя лага", floor_blocking.saturating_mul(2),
+        "Два торцевых соединения на распорку; способ крепления не назначен.");
 
     let total: u32 = joints.iter()
         .map(|joint| joint["количество_соединений"].as_u64().unwrap_or(0) as u32)
@@ -457,6 +463,7 @@ impl Guest for Plugin {
             "деталей_в_ведомости": material_schedule["деталей_в_ведомости"].clone(),
             "суммарная_длина_пиломатериала_м": material_schedule["суммарная_длина_пиломатериала_м"].clone(),
             "ориентировочный_объём_м3": material_schedule["ориентировочный_объём_м3"].clone(),
+            "реестр_крепёжных_узлов": material_schedule["реестр_крепёжных_узлов"].clone(),
             "ведомость_монтажных_узлов": joint_schedule.clone()
         });
         let metadata_saved = if material_metadata.to_string().len() <= 60 * 1024 {
