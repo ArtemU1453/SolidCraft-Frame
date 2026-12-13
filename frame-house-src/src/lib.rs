@@ -155,9 +155,9 @@ fn node_type_for_parts(a: &MaterialPart, b: &MaterialPart) -> Option<(&'static s
 // линиями сечений досок и не заменяют точную проверку геометрии тел.
 #[derive(Clone)]
 struct WallAxisDefinition {
-    id: &'static str,
-    name: &'static str,
-    wall_type: &'static str,
+    id: String,
+    name: String,
+    wall_type: String,
     start: [f64; 3],
     end: [f64; 3],
     height: f64,
@@ -256,18 +256,20 @@ fn wall_axis_graph_json(walls: &[WallAxisDefinition]) -> Value {
 
 // Для текущего генератора задаётся прямоугольный периметр четырьмя сегментами.
 // Универсальный построитель графа отделён от этой конкретной схемы.
-fn perimeter_wall_graph_json(width: f64, depth: f64, wall_height: f64) -> Value {
+fn perimeter_wall_graph_json(width: f64, depth: f64, wall_height: f64, internal_walls: &[WallAxisDefinition]) -> Value {
     let walls = vec![
-        WallAxisDefinition { id: "W1", name: "Передняя стена", wall_type: "наружная",
+        WallAxisDefinition { id: "W1".to_string(), name: "Передняя стена".to_string(), wall_type: "наружная".to_string(),
             start: [0.0, 0.0, 0.0], end: [width, 0.0, 0.0], height: wall_height },
-        WallAxisDefinition { id: "W2", name: "Задняя стена", wall_type: "наружная",
+        WallAxisDefinition { id: "W2".to_string(), name: "Задняя стена".to_string(), wall_type: "наружная".to_string(),
             start: [0.0, depth, 0.0], end: [width, depth, 0.0], height: wall_height },
-        WallAxisDefinition { id: "W3", name: "Левая стена", wall_type: "наружная",
+        WallAxisDefinition { id: "W3".to_string(), name: "Левая стена".to_string(), wall_type: "наружная".to_string(),
             start: [0.0, 0.0, 0.0], end: [0.0, depth, 0.0], height: wall_height },
-        WallAxisDefinition { id: "W4", name: "Правая стена", wall_type: "наружная",
+        WallAxisDefinition { id: "W4".to_string(), name: "Правая стена".to_string(), wall_type: "наружная".to_string(),
             start: [width, 0.0, 0.0], end: [width, depth, 0.0], height: wall_height }
     ];
-    wall_axis_graph_json(&walls)
+    let mut all_walls = walls;
+    all_walls.extend_from_slice(internal_walls);
+    wall_axis_graph_json(&all_walls)
 }
 
 fn assembly_node_registry_json(parts: &[MaterialPart]) -> Value {
@@ -1014,6 +1016,36 @@ impl Guest for Plugin {
         let width = number(&p, "width", 8000.0)?;
         let depth = number(&p, "depth", 6000.0)?;
         let wall_height = number(&p, "wall_height", 2700.0)?;
+        let mut internal_walls = Vec::<WallAxisDefinition>::new();
+        if let Some(items) = p["internal_walls"].as_array() {
+            if items.len() > 40 {
+                return Err(invalid("internal_walls", "Допускается не более 40 внутренних перегородок."));
+            }
+            let mut ids = BTreeSet::<String>::new();
+            for (index, item) in items.iter().enumerate() {
+                let id = item["id"].as_str().unwrap_or("").trim().to_string();
+                let name = item["name"].as_str().unwrap_or("").trim().to_string();
+                let x1 = item["x1"].as_f64().ok_or_else(|| invalid("internal_walls", format!("У перегородки {} отсутствует числовая координата x1.", index + 1)))?;
+                let y1 = item["y1"].as_f64().ok_or_else(|| invalid("internal_walls", format!("У перегородки {} отсутствует числовая координата y1.", index + 1)))?;
+                let x2 = item["x2"].as_f64().ok_or_else(|| invalid("internal_walls", format!("У перегородки {} отсутствует числовая координата x2.", index + 1)))?;
+                let y2 = item["y2"].as_f64().ok_or_else(|| invalid("internal_walls", format!("У перегородки {} отсутствует числовая координата y2.", index + 1)))?;
+                let height = item["height"].as_f64().unwrap_or(wall_height);
+                if id.is_empty() || name.is_empty() || !ids.insert(id.clone()) {
+                    return Err(invalid("internal_walls", format!("У перегородки {} должен быть уникальный ID и непустое название.", index + 1)));
+                }
+                if ![x1, y1, x2, y2, height].iter().all(|v| v.is_finite())
+                    || x1 < 0.0 || x1 > width || x2 < 0.0 || x2 > width
+                    || y1 < 0.0 || y1 > depth || y2 < 0.0 || y2 > depth
+                    || height <= 0.0 || height > wall_height
+                    || ((x2 - x1).powi(2) + (y2 - y1).powi(2)) < 1.0 {
+                    return Err(invalid("internal_walls", format!("Перегородка {} должна иметь ненулевую длину, находиться внутри габаритов здания и иметь высоту от 1 мм до высоты наружной стены.", id)));
+                }
+                internal_walls.push(WallAxisDefinition {
+                    id, name, wall_type: "внутренняя".to_string(),
+                    start: [x1, y1, 0.0], end: [x2, y2, 0.0], height
+                });
+            }
+        }
         let stud_width = number(&p, "stud_width", 50.0)?;
         let stud_depth = number(&p, "stud_depth", 150.0)?;
         let spacing = number(&p, "stud_spacing", 600.0)?;
@@ -1238,7 +1270,7 @@ impl Guest for Plugin {
         });
         let material_schedule = material_schedule_json(stock_length, saw_kerf);
         let joint_schedule = assembly_joint_schedule_json();
-        let wall_graph = perimeter_wall_graph_json(width, depth, wall_height);
+        let wall_graph = perimeter_wall_graph_json(width, depth, wall_height, &internal_walls);
         let inspect_catalog = p["inspect_fastener_catalog"].as_bool().unwrap_or(true);
         let fastener_family = p["fastener_catalog_family"].as_str().unwrap_or("socket_head_cap_screw");
         let fastener_catalog = inspect_fastener_catalog(inspect_catalog, fastener_family);
