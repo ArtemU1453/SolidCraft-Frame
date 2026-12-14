@@ -4391,13 +4391,13 @@ fn build_shed_slope_wall_with_openings(
             let left_king = o.left - sw;
             let right_king = o.right();
             for (side, pos) in [("левая", left_king), ("правая", right_king)] {
-                let top_left = local_top(pos - sw / 2.0) - top_count as f64 * sw;
-                let top_right = local_top(pos + sw / 2.0) - top_count as f64 * sw;
+                let top_left = local_top(pos) - top_count as f64 * sw;
+                let top_right = local_top(pos + sw) - top_count as f64 * sw;
                 if top_left <= 2.0 * sw || top_right <= 2.0 * sw {
                     return Err(invalid("shed_roof", format!("Проём «{tag}» слишком близко к низкой части ската.")));
                 }
                 make_slope_cut_stud(&format!("{tag} — {side} коренная стойка"), "king_stud",
-                    along_x, pos, sw, sd, sw, top_left, top_right, origin)?;
+                    along_x, pos + sw / 2.0, sw, sd, sw, top_left, top_right, origin)?;
                 *count += 1; *studs += 1;
             }
 
