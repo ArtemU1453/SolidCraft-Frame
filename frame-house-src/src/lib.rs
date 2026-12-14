@@ -1539,7 +1539,7 @@ impl Guest for Plugin {
         let rafter_spacing = number(&p, "rafter_spacing", 600.0)?;
         let rafter_width = number(&p, "rafter_width", 50.0)?;
         let rafter_height = number(&p, "rafter_height", 200.0)?;
-        let collar_ties_enabled = p["include_collar_ties"].as_bool().unwrap_or(true);
+        let collar_ties_enabled = p["include_collar_ties"].as_bool().unwrap_or(false);
         let collar_tie_width = number(&p, "collar_tie_width", 50.0)?;
         let collar_tie_height = number(&p, "collar_tie_height", 150.0)?;
         let wall_bracing_enabled = p["include_wall_bracing"].as_bool().unwrap_or(true);
