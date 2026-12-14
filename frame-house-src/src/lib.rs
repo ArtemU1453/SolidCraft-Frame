@@ -1318,7 +1318,7 @@ fn material_schedule_json(stock_length: f64, saw_kerf: f64) -> Value {
     let mut groups: BTreeMap<(u64,u64,u64),u32> = BTreeMap::new();
     let mut cuts_by_section: BTreeMap<(u64,u64),Vec<(String,f64)>> = BTreeMap::new();
     let mut rows = Vec::new();
-    let mut csv = String::from("ID сборки;Сборка;ID подсборки;Подсборка;Марка;ID детали;Наименование;Сечение, мм;Длина, мм;Количество\n");
+    let mut csv = String::from("ID сборки;Сборка;ID подсборки;Подсборка;Марка;ID детали;Наименование;Ширина сечения, мм;Высота сечения, мм;Длина, мм;Количество\n");
     let mut total_volume = 0.0;
     let mut total_length = 0.0;
     for part in &parts {
