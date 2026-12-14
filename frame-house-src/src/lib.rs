@@ -1819,12 +1819,23 @@ impl Guest for Plugin {
         let right_wall_height = if shed_roof_enabled && shed_roof_direction == "по ширине X" {
             wall_height + shed_roof_rise
         } else { wall_height };
-        build_side_wall_openings("Левая стена", side_length, left_wall_height, stud_width, stud_depth, spacing,
-            top_plates, corner_posts, [0.0, stud_depth, 0.0], left_door, left_window, door_header_height, door_header_depth, door_header_layers, door_support_layers,
-            &mut count, &mut studs, &mut plates, &mut headers)?;
-        build_side_wall_openings("Правая стена", side_length, right_wall_height, stud_width, stud_depth, spacing,
-            top_plates, corner_posts, [width - stud_depth, stud_depth, 0.0], right_door, right_window, door_header_height, door_header_depth, door_header_layers, door_support_layers,
-            &mut count, &mut studs, &mut plates, &mut headers)?;
+        if shed_roof_enabled && shed_roof_direction == "по глубине Y"
+            && left_door.is_none() && left_window.is_none()
+            && right_door.is_none() && right_window.is_none() {
+            build_shed_slope_wall("Левая стена", side_length, false, [0.0, stud_depth, 0.0],
+                wall_height, shed_roof_rise, stud_width, stud_depth, spacing,
+                top_plates, &mut count, &mut studs, &mut plates)?;
+            build_shed_slope_wall("Правая стена", side_length, false, [width - stud_depth, stud_depth, 0.0],
+                wall_height, shed_roof_rise, stud_width, stud_depth, spacing,
+                top_plates, &mut count, &mut studs, &mut plates)?;
+        } else {
+            build_side_wall_openings("Левая стена", side_length, left_wall_height, stud_width, stud_depth, spacing,
+                top_plates, corner_posts, [0.0, stud_depth, 0.0], left_door, left_window, door_header_height, door_header_depth, door_header_layers, door_support_layers,
+                &mut count, &mut studs, &mut plates, &mut headers)?;
+            build_side_wall_openings("Правая стена", side_length, right_wall_height, stud_width, stud_depth, spacing,
+                top_plates, corner_posts, [width - stud_depth, stud_depth, 0.0], right_door, right_window, door_header_height, door_header_depth, door_header_layers, door_support_layers,
+                &mut count, &mut studs, &mut plates, &mut headers)?;
+        }
 
         // C17: физический каркас простых внутренних перегородок.
         // Поддерживаются только оси, параллельные X или Y; диагональные стены
@@ -4173,6 +4184,87 @@ fn build_gable_roof(
 
     let total = (positions.len() as u32) * 2 + 1 + tie_count;
     Ok((total, tie_count))
+}
+
+fn build_shed_slope_wall(
+    label: &str, length: f64, along_x: bool, origin: [f64; 3],
+    base_height: f64, rise: f64, sw: f64, sd: f64, spacing: f64,
+    top_count: u32, count: &mut u32, studs: &mut u32, plates: &mut u32
+) -> Result<(), PluginError> {
+    // Продольная стена под односкатной крышей: высота стоек меняется
+    // линейно от низкого торца к высокому, верхняя обвязка повторяет скат.
+    let bottom_length = length;
+    let (bottom_l, bottom_w) = if along_x { (bottom_length, sd) } else { (sd, bottom_length) };
+    make_box_role(&format!("{label} — нижняя обвязка"), "bottom_plate",
+        bottom_l, bottom_w, sw, origin)?;
+    *count += 1;
+    *plates += 1;
+
+    let positions = stud_positions(length, sw, spacing);
+    for (index, position) in positions.iter().enumerate() {
+        let t = (*position / length).clamp(0.0, 1.0);
+        let local_top = base_height + rise * t;
+        let stud_height = local_top - (top_count as f64 + 1.0) * sw;
+        if stud_height <= 0.0 {
+            return Err(invalid("shed_roof", format!(
+                "Недостаточная высота стены «{label}» для стойки и верхней обвязки."
+            )));
+        }
+        let corner = if along_x {
+            [origin[0] + position - sw / 2.0, origin[1], origin[2] + sw]
+        } else {
+            [origin[0], origin[1] + position - sw / 2.0, origin[2] + sw]
+        };
+        let (l, w) = if along_x { (sw, sd) } else { (sd, sw) };
+        make_box_role(&format!("{label} — стойка {}", index + 1), "wall_stud",
+            l, w, stud_height, corner)?;
+        *count += 1;
+        *studs += 1;
+    }
+
+    let sketch = format!("Траектории верхней обвязки — {label}");
+    commands::run("sketch.create", &json!({"plane":"XY","name":sketch}).to_string())?;
+    commands::run("sketch.options", &json!({"sketch_3d":true}).to_string())?;
+    let mut members = Vec::with_capacity(top_count as usize);
+    let slope = rise / length;
+    let normal_len = (1.0 + slope * slope).sqrt();
+    let (nx, nz) = if along_x {
+        (-slope / normal_len, 1.0 / normal_len)
+    } else {
+        (-slope / normal_len, 1.0 / normal_len)
+    };
+    for layer in 0..top_count {
+        let offset = (layer as f64 + 0.5) * sw;
+        let (start, end) = if along_x {
+            ([origin[0] + nx * offset, origin[1] + sd / 2.0,
+              origin[2] + base_height - offset * nz],
+             [origin[0] + length + nx * offset, origin[1] + sd / 2.0,
+              origin[2] + base_height + rise - offset * nz])
+        } else {
+            ([origin[0] + sd / 2.0, origin[1] + nx * offset,
+              origin[2] + base_height - offset * nz],
+             [origin[0] + sd / 2.0, origin[1] + length + nx * offset,
+              origin[2] + base_height + rise - offset * nz])
+        };
+        let curve_id = add_frame_line(&sketch, start, end)?;
+        let name = format!("{label} — верхняя обвязка {}", layer + 1);
+        members.push(FrameMemberPath {
+            curve_id, body_name: name.clone(), display_name: name,
+            length: (length * length + rise * rise).sqrt(), start, end
+        });
+    }
+    commands::run("sketch.finish", "{}")?;
+    build_named_frame_members(
+        &sketch, "Верхняя обвязка односкатной стены",
+        json!({"kind":"bar","width":sd,"height":sw}), &members
+    )?;
+    for member in &members {
+        record_material_member(&member.display_name, &member.body_name, "top_plate",
+            member.length, sd, sw, member.start, member.end);
+    }
+    *count += top_count;
+    *plates += top_count;
+    Ok(())
 }
 
 fn build_floor_frame(
