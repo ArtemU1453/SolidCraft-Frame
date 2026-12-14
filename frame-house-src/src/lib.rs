@@ -1659,6 +1659,7 @@ impl Guest for Plugin {
         let stud_top = wall_height - top_plates as f64 * stud_width;
         for (name, opening) in [("передняя дверь", door), ("переднее окно", window), ("задняя дверь", rear_door), ("заднее окно", rear_window)] {
             if let Some(o) = opening {
+                validate_opening_dimensions(name, o)?;
                 if o.width < 2.0 * stud_width || o.left < 2.0 * stud_width
                     || o.right() > width - 2.0 * stud_width
                     || o.top() + if o.is_door { door_header_height } else { stud_width } > stud_top
@@ -1672,6 +1673,31 @@ impl Guest for Plugin {
             if let (Some(d), Some(w)) = (d, w) {
                 if d.left < w.right() + 2.0 * stud_width && w.left < d.right() + 2.0 * stud_width {
                     return Err(invalid("openings", "Дверной и оконный проёмы одной стены пересекаются или расположены слишком близко."));
+                }
+            }
+        }
+
+        let side_length = depth - 2.0 * stud_depth;
+        let left_door = read_opening(&p, "left_door", true)?;
+        let left_window = read_opening(&p, "left_window", false)?;
+        let right_door = read_opening(&p, "right_door", true)?;
+        let right_window = read_opening(&p, "right_window", false)?;
+        for (name, opening) in [("левая дверь", left_door), ("левое окно", left_window),
+            ("правая дверь", right_door), ("правое окно", right_window)] {
+            if let Some(o) = opening {
+                validate_opening_dimensions(name, o)?;
+                if o.width < 2.0 * stud_width || o.left < 2.0 * stud_width
+                    || o.right() > side_length - 2.0 * stud_width
+                    || o.top() + if o.is_door { door_header_height } else { stud_width } > stud_top
+                    || (!o.is_door && o.bottom < 2.0 * stud_width) {
+                    return Err(invalid(name, format!("Проём «{name}» не помещается в боковую стену или слишком мал для выбранного сечения стоек.")));
+                }
+            }
+        }
+        for (d, w) in [(left_door, left_window), (right_door, right_window)] {
+            if let (Some(d), Some(w)) = (d, w) {
+                if d.left < w.right() + 2.0 * stud_width && w.left < d.right() + 2.0 * stud_width {
+                    return Err(invalid("side_openings", "Дверной и оконный проёмы одной боковой стены пересекаются или расположены слишком близко."));
                 }
             }
         }
@@ -1802,29 +1828,6 @@ impl Guest for Plugin {
                 &mut count, &mut studs, &mut plates, &mut headers)?;
         }
 
-        let side_length = depth - 2.0 * stud_depth;
-        let left_door = read_opening(&p, "left_door", true)?;
-        let left_window = read_opening(&p, "left_window", false)?;
-        let right_door = read_opening(&p, "right_door", true)?;
-        let right_window = read_opening(&p, "right_window", false)?;
-        for (name, opening) in [("левая дверь", left_door), ("левое окно", left_window),
-            ("правая дверь", right_door), ("правое окно", right_window)] {
-            if let Some(o) = opening {
-                if o.width < 2.0 * stud_width || o.left < 2.0 * stud_width
-                    || o.right() > side_length - 2.0 * stud_width
-                    || o.top() + if o.is_door { door_header_height } else { stud_width } > stud_top
-                    || (!o.is_door && o.bottom < 2.0 * stud_width) {
-                    return Err(invalid(name, format!("Проём «{name}» не помещается в боковую стену или слишком мал для выбранного сечения стоек.")));
-                }
-            }
-        }
-        for (d, w) in [(left_door, left_window), (right_door, right_window)] {
-            if let (Some(d), Some(w)) = (d, w) {
-                if d.left < w.right() + 2.0 * stud_width && w.left < d.right() + 2.0 * stud_width {
-                    return Err(invalid("side_openings", "Дверной и оконный проёмы одной боковой стены пересекаются или расположены слишком близко."));
-                }
-            }
-        }
         let left_wall_height = wall_height;
         let right_wall_height = if shed_roof_enabled && shed_roof_direction == "по ширине X" {
             wall_height + shed_roof_rise
@@ -4324,7 +4327,7 @@ fn build_shed_slope_wall_with_openings(
         let in_opening = [door, window].iter().flatten()
             .any(|o| left < o.right() + sw && right > o.left - sw);
         if in_opening { continue; }
-        let h = local_top(*position) - (top_count as f64 + 1.0) * sw;
+        let h = local_top(left) - (top_count as f64 + 1.0) * sw;
         if h <= 0.0 {
             return Err(invalid("shed_roof", format!("Недостаточная высота стойки стены «{label}».")));
         }
@@ -4339,7 +4342,7 @@ fn build_shed_slope_wall_with_openings(
             let left_king = o.left - sw;
             let right_king = o.right();
             for (side, pos) in [("левая", left_king), ("правая", right_king)] {
-                let h = local_top(pos + sw / 2.0) - (top_count as f64 + 1.0) * sw;
+                let h = local_top(pos - sw / 2.0) - (top_count as f64 + 1.0) * sw;
                 if h <= sw {
                     return Err(invalid("shed_roof", format!("Проём «{tag}» слишком близко к низкой части ската.")));
                 }
@@ -4413,7 +4416,7 @@ fn build_shed_slope_wall_with_openings(
             let mut p = o.left + spacing;
             let mut cripple_index = 1u32;
             while p < o.right() - sw / 2.0 {
-                let h = local_top(p) - top_count as f64 * sw - (o.top() + header_height);
+                let h = local_top(p - sw / 2.0) - top_count as f64 * sw - (o.top() + header_height);
                 if h >= sw {
                     box_at(&format!("{tag} — короткая стойка над перемычкой {cripple_index}"),
                         "cripple_stud", p - sw / 2.0, sw, sd, h, o.top() + header_height)?;
@@ -4679,6 +4682,15 @@ fn add_cripples(
     Ok(())
 }
 
+
+fn validate_opening_dimensions(name: &str, o: Opening) -> Result<(), PluginError> {
+    if ![o.left, o.width, o.bottom, o.height].iter().all(|v| v.is_finite())
+        || o.left < 0.0 || o.width <= 0.0 || o.bottom < 0.0 || o.height <= 0.0
+        || (o.is_door && o.bottom.abs() > 0.001) {
+        return Err(invalid(name, format!("Проём «{name}» содержит отрицательные, нулевые или некорректные размеры/координаты.")));
+    }
+    Ok(())
+}
 
 fn read_opening(p: &Value, prefix: &str, is_door: bool) -> Result<Option<Opening>, PluginError> {
     let enabled_key = format!("{prefix}_enabled");
