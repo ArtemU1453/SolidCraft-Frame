@@ -1,7 +1,7 @@
 {
   "id": "solidcraft-frame",
   "name": "Каркасное строительство",
-  "version": "2.13.43",
+  "version": "2.13.44",
   "description": "Параметрическое проектирование каркасных домов, отдельные компоненты деталей, нативные спецификации BOM, чертежи и ведомости.",
   "capabilities": [
     "commands@0.2"
@@ -51,21 +51,21 @@
             "width": {
               "type": "number",
               "title": "Ширина дома",
-              "description": "Наружный размер по оси X.",
+              "description": "Габарит дома по оси X.",
               "default": 8000,
               "minimum": 2000,
               "maximum": 30000,
-              "unit": "мм",
+              "unit": "mm",
               "x-solidcraft-section": "Габариты дома"
             },
             "depth": {
               "type": "number",
               "title": "Глубина дома",
-              "description": "Наружный размер по оси Y.",
+              "description": "Габарит дома по оси Y.",
               "default": 6000,
               "minimum": 2000,
               "maximum": 30000,
-              "unit": "мм"
+              "unit": "mm"
             },
             "wall_height": {
               "type": "number",
@@ -73,7 +73,8 @@
               "default": 2700,
               "minimum": 1800,
               "maximum": 6000,
-              "unit": "мм"
+              "unit": "mm",
+              "description": "Высота наружных стен от уровня пола до верхней обвязки."
             },
             "stud_width": {
               "type": "number",
@@ -81,8 +82,9 @@
               "default": 50,
               "minimum": 30,
               "maximum": 100,
-              "unit": "мм",
-              "x-solidcraft-section": "Основной каркас"
+              "unit": "mm",
+              "x-solidcraft-section": "Основной каркас",
+              "description": "Размер стойки в плоскости стены."
             },
             "stud_depth": {
               "type": "number",
@@ -90,16 +92,17 @@
               "default": 150,
               "minimum": 80,
               "maximum": 250,
-              "unit": "мм"
+              "unit": "mm",
+              "description": "Толщина каркасной стены."
             },
             "stud_spacing": {
               "type": "number",
               "title": "Шаг стоек",
-              "description": "Расстояние между осями рядовых стоек.",
+              "description": "Расстояние между осями соседних стоек.",
               "default": 600,
               "minimum": 300,
               "maximum": 1000,
-              "unit": "мм"
+              "unit": "mm"
             },
             "top_plates": {
               "type": "integer",
@@ -125,7 +128,7 @@
               "default": 900,
               "minimum": 600,
               "maximum": 6000,
-              "unit": "мм",
+              "unit": "mm",
               "description": "Ширина дверного или гаражного проёма. Для широких пролётов требуется отдельный расчёт перемычки.",
               "x-solidcraft-visible-when": {
                 "field": "front_door_enabled",
@@ -138,7 +141,7 @@
               "default": 2100,
               "minimum": 1700,
               "maximum": 2800,
-              "unit": "мм",
+              "unit": "mm",
               "x-solidcraft-visible-when": {
                 "field": "front_door_enabled",
                 "eq": true
@@ -150,7 +153,7 @@
               "default": 900,
               "minimum": 100,
               "maximum": 20000,
-              "unit": "мм",
+              "unit": "mm",
               "x-solidcraft-visible-when": {
                 "field": "front_door_enabled",
                 "eq": true
@@ -167,7 +170,7 @@
               "default": 1200,
               "minimum": 500,
               "maximum": 3000,
-              "unit": "мм",
+              "unit": "mm",
               "x-solidcraft-visible-when": {
                 "field": "front_window_enabled",
                 "eq": true
@@ -179,7 +182,7 @@
               "default": 1200,
               "minimum": 500,
               "maximum": 2200,
-              "unit": "мм",
+              "unit": "mm",
               "x-solidcraft-visible-when": {
                 "field": "front_window_enabled",
                 "eq": true
@@ -191,7 +194,7 @@
               "default": 900,
               "minimum": 300,
               "maximum": 1800,
-              "unit": "мм",
+              "unit": "mm",
               "x-solidcraft-visible-when": {
                 "field": "front_window_enabled",
                 "eq": true
@@ -203,7 +206,7 @@
               "default": 3000,
               "minimum": 100,
               "maximum": 20000,
-              "unit": "мм",
+              "unit": "mm",
               "x-solidcraft-visible-when": {
                 "field": "front_window_enabled",
                 "eq": true
@@ -221,7 +224,7 @@
               "default": 900,
               "minimum": 600,
               "maximum": 6000,
-              "unit": "мм",
+              "unit": "mm",
               "description": "Ширина дверного или гаражного проёма. Для широких пролётов требуется отдельный расчёт перемычки.",
               "x-solidcraft-visible-when": {
                 "field": "rear_door_enabled",
@@ -234,7 +237,7 @@
               "default": 2100,
               "minimum": 1700,
               "maximum": 2800,
-              "unit": "мм",
+              "unit": "mm",
               "x-solidcraft-visible-when": {
                 "field": "rear_door_enabled",
                 "eq": true
@@ -246,7 +249,7 @@
               "default": 900,
               "minimum": 100,
               "maximum": 20000,
-              "unit": "мм",
+              "unit": "mm",
               "x-solidcraft-visible-when": {
                 "field": "rear_door_enabled",
                 "eq": true
@@ -263,7 +266,7 @@
               "default": 1200,
               "minimum": 500,
               "maximum": 3000,
-              "unit": "мм",
+              "unit": "mm",
               "x-solidcraft-visible-when": {
                 "field": "rear_window_enabled",
                 "eq": true
@@ -275,7 +278,7 @@
               "default": 1200,
               "minimum": 500,
               "maximum": 2200,
-              "unit": "мм",
+              "unit": "mm",
               "x-solidcraft-visible-when": {
                 "field": "rear_window_enabled",
                 "eq": true
@@ -287,7 +290,7 @@
               "default": 900,
               "minimum": 300,
               "maximum": 1800,
-              "unit": "мм",
+              "unit": "mm",
               "x-solidcraft-visible-when": {
                 "field": "rear_window_enabled",
                 "eq": true
@@ -299,7 +302,7 @@
               "default": 3000,
               "minimum": 100,
               "maximum": 20000,
-              "unit": "мм",
+              "unit": "mm",
               "x-solidcraft-visible-when": {
                 "field": "rear_window_enabled",
                 "eq": true
@@ -317,7 +320,7 @@
               "default": 900,
               "minimum": 600,
               "maximum": 6000,
-              "unit": "мм",
+              "unit": "mm",
               "description": "Ширина дверного или гаражного проёма. Для широких пролётов требуется отдельный расчёт перемычки.",
               "x-solidcraft-visible-when": {
                 "field": "left_door_enabled",
@@ -330,7 +333,7 @@
               "default": 2100,
               "minimum": 1700,
               "maximum": 2800,
-              "unit": "мм",
+              "unit": "mm",
               "x-solidcraft-visible-when": {
                 "field": "left_door_enabled",
                 "eq": true
@@ -342,7 +345,7 @@
               "default": 900,
               "minimum": 100,
               "maximum": 20000,
-              "unit": "мм",
+              "unit": "mm",
               "x-solidcraft-visible-when": {
                 "field": "left_door_enabled",
                 "eq": true
@@ -359,7 +362,7 @@
               "default": 1200,
               "minimum": 500,
               "maximum": 3000,
-              "unit": "мм",
+              "unit": "mm",
               "x-solidcraft-visible-when": {
                 "field": "left_window_enabled",
                 "eq": true
@@ -371,7 +374,7 @@
               "default": 1200,
               "minimum": 500,
               "maximum": 2200,
-              "unit": "мм",
+              "unit": "mm",
               "x-solidcraft-visible-when": {
                 "field": "left_window_enabled",
                 "eq": true
@@ -383,7 +386,7 @@
               "default": 900,
               "minimum": 300,
               "maximum": 1800,
-              "unit": "мм",
+              "unit": "mm",
               "x-solidcraft-visible-when": {
                 "field": "left_window_enabled",
                 "eq": true
@@ -395,7 +398,7 @@
               "default": 3000,
               "minimum": 100,
               "maximum": 20000,
-              "unit": "мм",
+              "unit": "mm",
               "x-solidcraft-visible-when": {
                 "field": "left_window_enabled",
                 "eq": true
@@ -413,7 +416,7 @@
               "default": 900,
               "minimum": 600,
               "maximum": 6000,
-              "unit": "мм",
+              "unit": "mm",
               "description": "Ширина дверного или гаражного проёма. Для широких пролётов требуется отдельный расчёт перемычки.",
               "x-solidcraft-visible-when": {
                 "field": "right_door_enabled",
@@ -426,7 +429,7 @@
               "default": 2100,
               "minimum": 1700,
               "maximum": 2800,
-              "unit": "мм",
+              "unit": "mm",
               "x-solidcraft-visible-when": {
                 "field": "right_door_enabled",
                 "eq": true
@@ -438,7 +441,7 @@
               "default": 900,
               "minimum": 100,
               "maximum": 20000,
-              "unit": "мм",
+              "unit": "mm",
               "x-solidcraft-visible-when": {
                 "field": "right_door_enabled",
                 "eq": true
@@ -455,7 +458,7 @@
               "default": 1200,
               "minimum": 500,
               "maximum": 3000,
-              "unit": "мм",
+              "unit": "mm",
               "x-solidcraft-visible-when": {
                 "field": "right_window_enabled",
                 "eq": true
@@ -467,7 +470,7 @@
               "default": 1200,
               "minimum": 500,
               "maximum": 2200,
-              "unit": "мм",
+              "unit": "mm",
               "x-solidcraft-visible-when": {
                 "field": "right_window_enabled",
                 "eq": true
@@ -479,7 +482,7 @@
               "default": 900,
               "minimum": 300,
               "maximum": 1800,
-              "unit": "мм",
+              "unit": "mm",
               "x-solidcraft-visible-when": {
                 "field": "right_window_enabled",
                 "eq": true
@@ -491,7 +494,7 @@
               "default": 3000,
               "minimum": 100,
               "maximum": 20000,
-              "unit": "мм",
+              "unit": "mm",
               "x-solidcraft-visible-when": {
                 "field": "right_window_enabled",
                 "eq": true
@@ -504,7 +507,7 @@
               "default": 50,
               "minimum": 50,
               "maximum": 600,
-              "unit": "мм",
+              "unit": "mm",
               "x-solidcraft-section": "Расширенные параметры проёмов",
               "x-solidcraft-visible-when": {
                 "all": [
@@ -620,7 +623,7 @@
               "default": 600,
               "minimum": 300,
               "maximum": 1000,
-              "unit": "мм",
+              "unit": "mm",
               "x-solidcraft-visible-when": {
                 "field": "include_floor_frame",
                 "eq": true
@@ -642,7 +645,7 @@
               "default": 600,
               "minimum": 300,
               "maximum": 1000,
-              "unit": "мм",
+              "unit": "mm",
               "x-solidcraft-visible-when": {
                 "all": [
                   {
@@ -675,7 +678,7 @@
               "default": 300,
               "minimum": 0,
               "maximum": 1000,
-              "unit": "мм",
+              "unit": "mm",
               "x-solidcraft-visible-when": {
                 "any": [
                   {
@@ -695,7 +698,7 @@
               "default": 1800,
               "minimum": 300,
               "maximum": 6000,
-              "unit": "мм",
+              "unit": "mm",
               "x-solidcraft-visible-when": {
                 "field": "include_gable_roof",
                 "eq": true
@@ -722,7 +725,7 @@
               "default": 1200,
               "minimum": 300,
               "maximum": 6000,
-              "unit": "мм",
+              "unit": "mm",
               "x-solidcraft-visible-when": {
                 "field": "include_shed_roof",
                 "eq": true
@@ -734,7 +737,7 @@
               "default": 600,
               "minimum": 300,
               "maximum": 1000,
-              "unit": "мм",
+              "unit": "mm",
               "x-solidcraft-visible-when": {
                 "any": [
                   {
@@ -754,7 +757,7 @@
               "default": 50,
               "minimum": 30,
               "maximum": 100,
-              "unit": "мм",
+              "unit": "mm",
               "x-solidcraft-visible-when": {
                 "any": [
                   {
@@ -774,7 +777,7 @@
               "default": 200,
               "minimum": 100,
               "maximum": 300,
-              "unit": "мм",
+              "unit": "mm",
               "x-solidcraft-visible-when": {
                 "any": [
                   {
@@ -801,7 +804,7 @@
               "default": 50,
               "minimum": 30,
               "maximum": 100,
-              "unit": "мм",
+              "unit": "mm",
               "x-solidcraft-visible-when": {
                 "field": "include_collar_ties",
                 "eq": true
@@ -813,7 +816,7 @@
               "default": 150,
               "minimum": 100,
               "maximum": 250,
-              "unit": "мм",
+              "unit": "mm",
               "x-solidcraft-visible-when": {
                 "field": "include_collar_ties",
                 "eq": true
@@ -831,7 +834,7 @@
               "default": 40,
               "minimum": 30,
               "maximum": 100,
-              "unit": "мм",
+              "unit": "mm",
               "x-solidcraft-visible-when": {
                 "field": "include_wall_bracing",
                 "eq": true
@@ -843,7 +846,7 @@
               "default": 100,
               "minimum": 80,
               "maximum": 200,
-              "unit": "мм",
+              "unit": "mm",
               "x-solidcraft-visible-when": {
                 "field": "include_wall_bracing",
                 "eq": true
@@ -855,7 +858,7 @@
               "default": 1800,
               "minimum": 1200,
               "maximum": 3000,
-              "unit": "мм",
+              "unit": "mm",
               "x-solidcraft-visible-when": {
                 "field": "include_wall_bracing",
                 "eq": true
@@ -868,7 +871,7 @@
               "default": 6000,
               "minimum": 2000,
               "maximum": 12000,
-              "unit": "мм",
+              "unit": "mm",
               "x-solidcraft-section": "Ведомости и чертежи"
             },
             "saw_kerf": {
@@ -878,7 +881,7 @@
               "default": 3,
               "minimum": 1,
               "maximum": 8,
-              "unit": "мм"
+              "unit": "mm"
             },
             "create_general_drawing": {
               "type": "boolean",
