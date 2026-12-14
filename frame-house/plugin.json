@@ -983,7 +983,6 @@
                   "y2"
                 ]
               },
-              "x-solidcraft-section": "Дополнительные настройки",
               "x-solidcraft-visible-when": {
                 "field": "show_advanced_options",
                 "eq": true
