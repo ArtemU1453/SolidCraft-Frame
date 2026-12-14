@@ -1496,6 +1496,7 @@ struct Opening {
     bottom: f64,
     height: f64,
     is_door: bool,
+    full_height_studs: u32,
 }
 
 impl Opening {
@@ -1551,6 +1552,11 @@ impl Guest for Plugin {
         let door_header_depth = number(&p, "door_header_depth", stud_depth)?;
         let door_header_layers = integer(&p, "door_header_layers", 1)?;
         let door_support_layers = integer(&p, "door_support_layers", 1)?;
+        let ultimate_wind_speed_mph = number(&p, "ultimate_wind_speed_mph", 110.0)?;
+        let wind_exposure = p["wind_exposure"].as_str().unwrap_or("B");
+        if !(50.0..180.0).contains(&ultimate_wind_speed_mph) || !["B", "C"].contains(&wind_exposure) {
+            return Err(invalid("wind_design", "Для таблицы R602.7.5 укажите скорость ветра 50–180 mph и категорию экспозиции B или C."));
+        }
         let spacing = number(&p, "stud_spacing", 600.0)?;
         let top_plates = integer(&p, "top_plates", 2)?;
         let corner_posts = p["include_corner_posts"].as_bool().unwrap_or(true);
@@ -1630,6 +1636,7 @@ impl Guest for Plugin {
                 bottom: 0.0,
                 height: number(&p, "front_door_height", 2100.0)?,
                 is_door: true,
+                full_height_studs: 1,
             })
         } else { None };
 
@@ -1640,24 +1647,32 @@ impl Guest for Plugin {
                 bottom: number(&p, "front_window_sill", 900.0)?,
                 height: number(&p, "front_window_height", 1200.0)?,
                 is_door: false,
+                full_height_studs: 1,
             })
         } else { None };
 
         let rear_door = if p["rear_door_enabled"].as_bool().unwrap_or(false) {
             Some(Opening { left: number(&p, "rear_door_offset", 900.0)?,
                 width: number(&p, "rear_door_width", 900.0)?, bottom: 0.0,
-                height: number(&p, "rear_door_height", 2100.0)?, is_door: true })
+                height: number(&p, "rear_door_height", 2100.0)?, is_door: true, full_height_studs: 1 })
         } else { None };
         let rear_window = if p["rear_window_enabled"].as_bool().unwrap_or(false) {
             Some(Opening { left: number(&p, "rear_window_offset", 3000.0)?,
                 width: number(&p, "rear_window_width", 1200.0)?,
                 bottom: number(&p, "rear_window_sill", 900.0)?,
-                height: number(&p, "rear_window_height", 1200.0)?, is_door: false })
+                height: number(&p, "rear_window_height", 1200.0)?, is_door: false, full_height_studs: 1 })
         } else { None };
 
+        let door = door.map(|mut o| { o.full_height_studs = required_full_height_studs(o.width, ultimate_wind_speed_mph, wind_exposure).unwrap_or(1); o });
+        let window = window.map(|mut o| { o.full_height_studs = required_full_height_studs(o.width, ultimate_wind_speed_mph, wind_exposure).unwrap_or(1); o });
+        let rear_door = rear_door.map(|mut o| { o.full_height_studs = required_full_height_studs(o.width, ultimate_wind_speed_mph, wind_exposure).unwrap_or(1); o });
+        let rear_window = rear_window.map(|mut o| { o.full_height_studs = required_full_height_studs(o.width, ultimate_wind_speed_mph, wind_exposure).unwrap_or(1); o });
         let stud_top = wall_height - top_plates as f64 * stud_width;
         for (name, opening) in [("передняя дверь", door), ("переднее окно", window), ("задняя дверь", rear_door), ("заднее окно", rear_window)] {
             if let Some(o) = opening {
+                if required_full_height_studs(o.width, ultimate_wind_speed_mph, wind_exposure).is_none() {
+                    return Err(invalid(name, format!("Пролёт проёма «{name}» или ветровые условия выходят за область Table R602.7.5. Требуется отдельный расчёт конструктора; генерация остановлена, чтобы не назначать недостаточное число полноразмерных стоек.")));
+                }
                 validate_opening_dimensions(name, o)?;
                 if o.width < 2.0 * stud_width || o.left < 2.0 * stud_width || o.top() < 2.0 * stud_width
                     || o.right() > width - 2.0 * stud_width
@@ -4238,15 +4253,17 @@ fn build_shed_slope_wall_with_openings(
             let tag = format!("{label} — {kind}");
             let left_king = o.left - 2.0 * sw;
             let right_king = o.right() + sw;
-            for (side, pos) in [("левая", left_king), ("правая", right_king)] {
-                let top_left = local_top(pos) - top_count as f64 * sw;
-                let top_right = local_top(pos + sw) - top_count as f64 * sw;
-                if top_left <= 2.0 * sw || top_right <= 2.0 * sw {
-                    return Err(invalid("shed_roof", format!("Проём «{tag}» слишком близко к низкой части ската.")));
+            for index in 0..o.full_height_studs {
+                for (side, pos) in [("левая", left_king - index as f64 * sw), ("правая", right_king + index as f64 * sw)] {
+                    let top_left = local_top(pos) - top_count as f64 * sw;
+                    let top_right = local_top(pos + sw) - top_count as f64 * sw;
+                    if top_left <= 2.0 * sw || top_right <= 2.0 * sw {
+                        return Err(invalid("shed_roof", format!("Проём «{tag}» слишком близко к низкой части ската.")));
+                    }
+                    make_slope_cut_stud(&format!("{tag} — {side} полноразмерная стойка {}", index + 1), "king_stud",
+                        along_x, pos + sw / 2.0, sw, sd, sw, top_left, top_right, origin)?;
+                    *count += 1; *studs += 1;
                 }
-                make_slope_cut_stud(&format!("{tag} — {side} коренная стойка"), "king_stud",
-                    along_x, pos + sw / 2.0, sw, sd, sw, top_left, top_right, origin)?;
-                *count += 1; *studs += 1;
             }
 
             let header_height = if o.is_door { door_header_height } else { sw };
@@ -4493,7 +4510,7 @@ fn build_front_wall(
         let left = *x - sw / 2.0;
         let right = *x + sw / 2.0;
         let inside_opening = [door, window].iter().flatten()
-            .any(|o| left < o.right() + sw && right > o.left - sw);
+            .any(|o| left < o.right() + (o.full_height_studs as f64 + 1.0) * sw && right > o.left - (o.full_height_studs as f64 + 1.0) * sw);
         if !inside_opening {
             make_box_role(&format!("{wall_label} — стойка {}", i + 1), "wall_stud", sw, sd, stud_height,
                 [origin[0] + left, origin[1], origin[2] + sw])?;
@@ -4522,11 +4539,13 @@ fn add_opening_frame(
     let left_king = o.left - 2.0 * sw;
     let right_king = o.right() + sw;
 
-    make_box_role(&format!("{label} — левая коренная стойка"), "king_stud", sw, sd, stud_height,
-        [origin[0] + left_king, origin[1], origin[2] + sw])?;
-    make_box_role(&format!("{label} — правая коренная стойка"), "king_stud", sw, sd, stud_height,
-        [origin[0] + right_king, origin[1], origin[2] + sw])?;
-    *count += 2; *studs += 2;
+    for index in 0..o.full_height_studs {
+        make_box_role(&format!("{label} — левая полноразмерная стойка {}", index + 1), "king_stud", sw, sd, stud_height,
+            [origin[0] + left_king - index as f64 * sw, origin[1], origin[2] + sw])?;
+        make_box_role(&format!("{label} — правая полноразмерная стойка {}", index + 1), "king_stud", sw, sd, stud_height,
+            [origin[0] + right_king + index as f64 * sw, origin[1], origin[2] + sw])?;
+    }
+    *count += 2 * o.full_height_studs; *studs += 2 * o.full_height_studs;
 
     let header_z = origin[2] + o.top();
     let jack_height = o.top() - sw;
@@ -4585,6 +4604,23 @@ fn add_cripples(
 }
 
 
+fn required_full_height_studs(span_mm: f64, wind_mph: f64, exposure: &str) -> Option<u32> {
+    // IRC 2021 Table R602.7.5. Между табличными пролётами применяется
+    // значение для следующего большего пролёта. За пределами таблицы — расчёт.
+    let feet = span_mm / 304.8;
+    let thresholds = [4.0, 6.0, 8.0, 10.0, 12.0, 14.0, 16.0, 18.0];
+    let idx = thresholds.iter().position(|limit| feet <= *limit)?;
+    let high_wind_column = match exposure {
+        "B" if wind_mph <= 115.0 => false,
+        "B" if wind_mph < 140.0 => true,
+        "C" if wind_mph < 130.0 => true,
+        _ => return None,
+    };
+    let high = [1, 2, 2, 3, 3, 3, 4, 4];
+    let low = [1, 1, 1, 2, 2, 2, 2, 2];
+    Some(if high_wind_column { high[idx] } else { low[idx] })
+}
+
 fn validate_opening_dimensions(name: &str, o: Opening) -> Result<(), PluginError> {
     if ![o.left, o.width, o.bottom, o.height].iter().all(|v| v.is_finite())
         || o.left < 0.0 || o.width <= 0.0 || o.bottom < 0.0 || o.height <= 0.0
@@ -4607,6 +4643,7 @@ fn read_opening(p: &Value, prefix: &str, is_door: bool) -> Result<Option<Opening
         bottom: if is_door { 0.0 } else { number(p, &sill_key, 900.0)? },
         height: number(p, &height_key, if is_door { 2100.0 } else { 1200.0 })?,
         is_door,
+        full_height_studs: 1,
     }))
 }
 
@@ -4654,10 +4691,12 @@ fn build_side_wall_openings(
             let right_jack = o.right();
             let left_king = o.left - 2.0 * sw;
             let right_king = o.right() + sw;
-            for (name, role, y) in [("левая коренная стойка", "king_stud", left_king), ("правая коренная стойка", "king_stud", right_king)] {
-                make_box_role(&format!("{tag} — {name}"), role, sd, sw, stud_height,
-                    [origin[0], origin[1] + y, origin[2] + sw])?;
-                *count += 1; *studs += 1;
+            for index in 0..o.full_height_studs {
+                for (name, y) in [("левая полноразмерная стойка", left_king - index as f64 * sw), ("правая полноразмерная стойка", right_king + index as f64 * sw)] {
+                    make_box_role(&format!("{tag} — {name} {}", index + 1), "king_stud", sd, sw, stud_height,
+                        [origin[0], origin[1] + y, origin[2] + sw])?;
+                    *count += 1; *studs += 1;
+                }
             }
             let header_height = if o.is_door { door_header_height } else { sw };
             let header_layers = if o.is_door { door_header_layers } else { 1 };
