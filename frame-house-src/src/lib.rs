@@ -1675,7 +1675,8 @@ impl Guest for Plugin {
                 }
                 validate_opening_dimensions(name, o)?;
                 if o.width < 2.0 * stud_width || o.left < 2.0 * stud_width || o.top() < 2.0 * stud_width
-                    || o.right() > width - 2.0 * stud_width
+                    || o.left < (o.full_height_studs as f64 + 1.0) * stud_width
+                    || o.right() > width - o.full_height_studs as f64 * stud_width
                     || o.top() + if o.is_door { door_header_height } else { stud_width } > stud_top
                     || (!o.is_door && o.bottom < 2.0 * stud_width)
                 {
@@ -1692,16 +1693,22 @@ impl Guest for Plugin {
         }
 
         let side_length = depth - 2.0 * stud_depth;
-        let left_door = read_opening(&p, "left_door", true)?;
-        let left_window = read_opening(&p, "left_window", false)?;
-        let right_door = read_opening(&p, "right_door", true)?;
-        let right_window = read_opening(&p, "right_window", false)?;
+        let assign_full_height = |opening: Option<Opening>| -> Option<Opening> {
+            opening.map(|mut o| { o.full_height_studs = required_full_height_studs(o.width, ultimate_wind_speed_mph, wind_exposure).unwrap_or(1); o })
+        };
+        let left_door = assign_full_height(read_opening(&p, "left_door", true)?);
+        let left_window = assign_full_height(read_opening(&p, "left_window", false)?);
+        let right_door = assign_full_height(read_opening(&p, "right_door", true)?);
+        let right_window = assign_full_height(read_opening(&p, "right_window", false)?);
         for (name, opening) in [("левая дверь", left_door), ("левое окно", left_window),
             ("правая дверь", right_door), ("правое окно", right_window)] {
             if let Some(o) = opening {
+                if required_full_height_studs(o.width, ultimate_wind_speed_mph, wind_exposure).is_none() {
+                    return Err(invalid(name, format!("Пролёт проёма «{name}» или ветровые условия выходят за область Table R602.7.5. Требуется отдельный расчёт конструктора.")));
+                }
                 validate_opening_dimensions(name, o)?;
-                if o.width < 2.0 * stud_width || o.left < 2.0 * stud_width || o.top() < 2.0 * stud_width
-                    || o.right() > side_length - 2.0 * stud_width
+                if o.width < 2.0 * stud_width || o.left < (o.full_height_studs as f64 + 1.0) * stud_width || o.top() < 2.0 * stud_width
+                    || o.right() > side_length - o.full_height_studs as f64 * stud_width
                     || o.top() + if o.is_door { door_header_height } else { stud_width } > stud_top
                     || (!o.is_door && o.bottom < 2.0 * stud_width) {
                     return Err(invalid(name, format!("Проём «{name}» не помещается в боковую стену или слишком мал для выбранного сечения стоек.")));
@@ -4698,9 +4705,9 @@ fn build_side_wall_openings(
                     *count += 1; *studs += 1;
                 }
             }
-            let header_height = if o.is_door { door_header_height } else { sw };
-            let header_layers = if o.is_door { door_header_layers } else { 1 };
-            let support_layers = if o.is_door { door_support_layers } else { 1 };
+            let header_height = door_header_height;
+            let header_layers = door_header_layers;
+            let support_layers = door_support_layers;
             let jack_height = o.top() - sw;
             let support_depth = sd / support_layers as f64;
             for layer in 0..support_layers {
