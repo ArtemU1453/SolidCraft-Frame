@@ -1776,11 +1776,19 @@ impl Guest for Plugin {
             count += roof_members;
         }
 
-        build_front_wall("Передняя стена", width, wall_height, stud_width, stud_depth, spacing, top_plates,
+        // При односкатной крыше торцевая высокая опорная стена должна
+        // доходить до отметки верхнего края ската. Низкая сторона остаётся
+        // на базовой отметке wall_height.
+        let front_wall_height = wall_height;
+        let rear_wall_height = if shed_roof_enabled && shed_roof_direction == "по глубине Y" {
+            wall_height + shed_roof_rise
+        } else { wall_height };
+
+        build_front_wall("Передняя стена", width, front_wall_height, stud_width, stud_depth, spacing, top_plates,
             corner_posts, [0.0, 0.0, 0.0], door, window, door_header_height, door_header_depth, door_header_layers, door_support_layers,
             &mut count, &mut studs, &mut plates, &mut headers)?;
 
-        build_front_wall("Задняя стена", width, wall_height, stud_width, stud_depth, spacing, top_plates,
+        build_front_wall("Задняя стена", width, rear_wall_height, stud_width, stud_depth, spacing, top_plates,
             corner_posts, [0.0, depth - stud_depth, 0.0], rear_door, rear_window, door_header_height, door_header_depth, door_header_layers, door_support_layers,
             &mut count, &mut studs, &mut plates, &mut headers)?;
 
@@ -1807,10 +1815,14 @@ impl Guest for Plugin {
                 }
             }
         }
-        build_side_wall_openings("Левая стена", side_length, wall_height, stud_width, stud_depth, spacing,
+        let left_wall_height = wall_height;
+        let right_wall_height = if shed_roof_enabled && shed_roof_direction == "по ширине X" {
+            wall_height + shed_roof_rise
+        } else { wall_height };
+        build_side_wall_openings("Левая стена", side_length, left_wall_height, stud_width, stud_depth, spacing,
             top_plates, corner_posts, [0.0, stud_depth, 0.0], left_door, left_window, door_header_height, door_header_depth, door_header_layers, door_support_layers,
             &mut count, &mut studs, &mut plates, &mut headers)?;
-        build_side_wall_openings("Правая стена", side_length, wall_height, stud_width, stud_depth, spacing,
+        build_side_wall_openings("Правая стена", side_length, right_wall_height, stud_width, stud_depth, spacing,
             top_plates, corner_posts, [width - stud_depth, stud_depth, 0.0], right_door, right_window, door_header_height, door_header_depth, door_header_layers, door_support_layers,
             &mut count, &mut studs, &mut plates, &mut headers)?;
 
