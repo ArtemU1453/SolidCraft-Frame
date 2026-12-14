@@ -4220,7 +4220,7 @@ fn build_shed_slope_wall_with_openings(
         let left = *position - sw / 2.0;
         let right = *position + sw / 2.0;
         let in_opening = [door, window].iter().flatten()
-            .any(|o| left < o.right() + sw && right > o.left - sw);
+            .any(|o| left < o.right() + 2.0 * sw && right > o.left - 2.0 * sw);
         if in_opening { continue; }
         let h = local_top(left) - (top_count as f64 + 1.0) * sw;
         if h <= 0.0 {
@@ -4236,8 +4236,8 @@ fn build_shed_slope_wall_with_openings(
     for (kind, opening) in [("дверь", door), ("окно", window)] {
         if let Some(o) = opening {
             let tag = format!("{label} — {kind}");
-            let left_king = o.left - sw;
-            let right_king = o.right();
+            let left_king = o.left - 2.0 * sw;
+            let right_king = o.right() + sw;
             for (side, pos) in [("левая", left_king), ("правая", right_king)] {
                 let top_left = local_top(pos) - top_count as f64 * sw;
                 let top_right = local_top(pos + sw) - top_count as f64 * sw;
@@ -4261,34 +4261,35 @@ fn build_shed_slope_wall_with_openings(
                 if along_x {
                     make_box_role(&format!("{tag} — левая опорная стойка — слой {}", layer + 1),
                         "jack_stud", sw, layer_depth, jack_height,
-                        [origin[0] + o.left, origin[1] + layer as f64 * layer_depth, origin[2] + sw])?;
+                        [origin[0] + o.left - sw, origin[1] + layer as f64 * layer_depth, origin[2] + sw])?;
                     make_box_role(&format!("{tag} — правая опорная стойка — слой {}", layer + 1),
                         "jack_stud", sw, layer_depth, jack_height,
-                        [origin[0] + o.right() - sw, origin[1] + layer as f64 * layer_depth, origin[2] + sw])?;
+                        [origin[0] + o.right(), origin[1] + layer as f64 * layer_depth, origin[2] + sw])?;
                 } else {
                     make_box_role(&format!("{tag} — левая опорная стойка — слой {}", layer + 1),
                         "jack_stud", layer_depth, sw, jack_height,
-                        [origin[0] + layer as f64 * layer_depth, origin[1] + o.left, origin[2] + sw])?;
+                        [origin[0] + layer as f64 * layer_depth, origin[1] + o.left - sw, origin[2] + sw])?;
                     make_box_role(&format!("{tag} — правая опорная стойка — слой {}", layer + 1),
                         "jack_stud", layer_depth, sw, jack_height,
-                        [origin[0] + layer as f64 * layer_depth, origin[1] + o.right() - sw, origin[2] + sw])?;
+                        [origin[0] + layer as f64 * layer_depth, origin[1] + o.right(), origin[2] + sw])?;
                 }
                 *count += 2; *studs += 2;
             }
 
             let effective_depth = if o.is_door { door_header_depth } else { sd };
             let ply_depth = effective_depth / header_layers as f64;
+            let header_length = o.width + 2.0 * sw;
             for layer in 0..header_layers {
                 if along_x {
                     make_box_role(&format!("{tag} — перемычка — слой {}", layer + 1),
-                        "header", o.width, ply_depth, header_height,
-                        [origin[0] + o.left, origin[1] + (sd - effective_depth) / 2.0 + layer as f64 * ply_depth,
+                        "header", header_length, ply_depth, header_height,
+                        [origin[0] + o.left - sw, origin[1] + (sd - effective_depth) / 2.0 + layer as f64 * ply_depth,
                          origin[2] + o.top()])?;
                 } else {
                     make_box_role(&format!("{tag} — перемычка — слой {}", layer + 1),
-                        "header", ply_depth, o.width, header_height,
+                        "header", ply_depth, header_length, header_height,
                         [origin[0] + (sd - effective_depth) / 2.0 + layer as f64 * ply_depth,
-                         origin[1] + o.left, origin[2] + o.top()])?;
+                         origin[1] + o.left - sw, origin[2] + o.top()])?;
                 }
                 *count += 1; *headers += 1;
             }
@@ -4516,10 +4517,10 @@ fn add_opening_frame(
     spacing: f64, origin: [f64; 3], header_height: f64, header_depth: f64, header_layers: u32, support_layers: u32,
     count: &mut u32, studs: &mut u32, plates: &mut u32, headers: &mut u32
 ) -> Result<(), PluginError> {
-    let left_king = o.left - sw;
-    let left_jack = o.left;
-    let right_jack = o.right() - sw;
-    let right_king = o.right();
+    let left_jack = o.left - sw;
+    let right_jack = o.right();
+    let left_king = o.left - 2.0 * sw;
+    let right_king = o.right() + sw;
 
     make_box_role(&format!("{label} — левая коренная стойка"), "king_stud", sw, sd, stud_height,
         [origin[0] + left_king, origin[1], origin[2] + sw])?;
@@ -4541,8 +4542,9 @@ fn add_opening_frame(
 
     let ply_depth = header_depth / header_layers as f64;
     let header_y = origin[1] + (sd - header_depth) / 2.0;
+    let header_length = o.width + 2.0 * sw;
     for layer in 0..header_layers {
-        make_box_role(&format!("{label} — перемычка — слой {}", layer + 1), "header", o.width, ply_depth, header_height,
+        make_box_role(&format!("{label} — перемычка — слой {}", layer + 1), "header", header_length, ply_depth, header_height,
             [origin[0] + left_jack, header_y + layer as f64 * ply_depth, header_z])?;
         *count += 1; *headers += 1;
     }
@@ -4650,8 +4652,8 @@ fn build_side_wall_openings(
             let tag = format!("{label} — {kind}");
             let left_king = o.left - sw;
             let right_king = o.right();
-            let left_jack = o.left;
-            let right_jack = o.right() - sw;
+            let left_jack = o.left - sw;
+            let right_jack = o.right();
             for (name, role, y) in [("левая коренная стойка", "king_stud", left_king), ("правая коренная стойка", "king_stud", right_king)] {
                 make_box_role(&format!("{tag} — {name}"), role, sd, sw, stud_height,
                     [origin[0], origin[1] + y, origin[2] + sw])?;
@@ -4672,9 +4674,10 @@ fn build_side_wall_openings(
             }
             let effective_header_depth = if o.is_door { door_header_depth } else { sd };
             let ply_depth = effective_header_depth / header_layers as f64;
+            let header_length = o.width + 2.0 * sw;
             let header_x = origin[0] + (sd - effective_header_depth) / 2.0;
             for layer in 0..header_layers {
-                make_box_role(&format!("{tag} — перемычка — слой {}", layer + 1), "header", ply_depth, o.width, header_height,
+                make_box_role(&format!("{tag} — перемычка — слой {}", layer + 1), "header", ply_depth, header_length, header_height,
                     [header_x + layer as f64 * ply_depth, origin[1] + left_jack, origin[2] + o.top()])?;
                 *count += 1; *headers += 1;
             }
