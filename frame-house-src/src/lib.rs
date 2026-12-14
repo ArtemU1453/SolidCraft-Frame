@@ -4283,6 +4283,53 @@ fn build_shed_slope_wall(
 }
 
 
+fn make_slope_cut_stud(
+    name: &str, role: &'static str, along_x: bool, position: f64,
+    sw: f64, sd: f64, z_bottom: f64, z_top_left: f64, z_top_right: f64,
+    origin: [f64; 3]
+) -> Result<(), PluginError> {
+    if z_top_left <= z_bottom || z_top_right <= z_bottom {
+        return Err(invalid("shed_roof", format!("Недостаточная высота наклонной стойки «{name}».")));
+    }
+    let left = position - sw / 2.0;
+    let right = position + sw / 2.0;
+    let sketch_name = format!("Профиль — {name}");
+    let plane = if along_x {
+        json!({"origin":[0.0,origin[1],0.0],"x_dir":[1.0,0.0,0.0],"y_dir":[0.0,0.0,-1.0]})
+    } else {
+        json!({"origin":[origin[0],0.0,0.0],"x_dir":[0.0,1.0,0.0],"y_dir":[0.0,0.0,1.0]})
+    };
+    let points = if along_x {
+        json!([
+            [origin[0]+left, -(origin[2]+z_bottom)],
+            [origin[0]+right, -(origin[2]+z_bottom)],
+            [origin[0]+right, -(origin[2]+z_top_right)],
+            [origin[0]+left, -(origin[2]+z_top_left)]
+        ])
+    } else {
+        json!([
+            [origin[1]+left, origin[2]+z_bottom],
+            [origin[1]+right, origin[2]+z_bottom],
+            [origin[1]+right, origin[2]+z_top_right],
+            [origin[1]+left, origin[2]+z_top_left]
+        ])
+    };
+    commands::run("sketch.create", &json!({"plane":plane,"name":sketch_name}).to_string())?;
+    commands::run("sketch.line", &json!({"points":points,"closed":true,"sketch":sketch_name}).to_string())?;
+    commands::run("sketch.finish", &json!({"sketch":sketch_name}).to_string())?;
+    commands::run("solid.extrude", &json!({
+        "sketch":sketch_name,"profiles":"all","distance":sd,
+        "direction":"positive","operation":"new","body_name":name
+    }).to_string())?;
+    let (length,width,corner) = if along_x {
+        (sw,sd,[origin[0]+left,origin[1],origin[2]+z_bottom])
+    } else {
+        (sd,sw,[origin[0],origin[1]+left,origin[2]+z_bottom])
+    };
+    record_material_box(name,role,length,width,z_top_left.max(z_top_right)-z_bottom,corner);
+    Ok(())
+}
+
 fn build_shed_slope_wall_with_openings(
     label: &str, length: f64, along_x: bool, origin: [f64; 3],
     base_height: f64, rise: f64, sw: f64, sd: f64, spacing: f64,
@@ -4331,8 +4378,10 @@ fn build_shed_slope_wall_with_openings(
         if h <= 0.0 {
             return Err(invalid("shed_roof", format!("Недостаточная высота стойки стены «{label}».")));
         }
-        box_at(&format!("{label} — стойка {}", index + 1), "wall_stud",
-            left, sw, sd, h, sw)?;
+        let top_left = local_top(left) - top_count as f64 * sw;
+        let top_right = local_top(right) - top_count as f64 * sw;
+        make_slope_cut_stud(&format!("{label} — стойка {}", index + 1), "wall_stud",
+            along_x, *position, sw, sd, sw, top_left, top_right, origin)?;
         *count += 1; *studs += 1;
     }
 
@@ -4342,12 +4391,13 @@ fn build_shed_slope_wall_with_openings(
             let left_king = o.left - sw;
             let right_king = o.right();
             for (side, pos) in [("левая", left_king), ("правая", right_king)] {
-                let h = local_top(pos - sw / 2.0) - (top_count as f64 + 1.0) * sw;
-                if h <= sw {
+                let top_left = local_top(pos - sw / 2.0) - top_count as f64 * sw;
+                let top_right = local_top(pos + sw / 2.0) - top_count as f64 * sw;
+                if top_left <= 2.0 * sw || top_right <= 2.0 * sw {
                     return Err(invalid("shed_roof", format!("Проём «{tag}» слишком близко к низкой части ската.")));
                 }
-                box_at(&format!("{tag} — {side} коренная стойка"), "king_stud",
-                    pos, sw, sd, h, sw)?;
+                make_slope_cut_stud(&format!("{tag} — {side} коренная стойка"), "king_stud",
+                    along_x, pos, sw, sd, sw, top_left, top_right, origin)?;
                 *count += 1; *studs += 1;
             }
 
@@ -4416,10 +4466,12 @@ fn build_shed_slope_wall_with_openings(
             let mut p = o.left + spacing;
             let mut cripple_index = 1u32;
             while p < o.right() - sw / 2.0 {
-                let h = local_top(p - sw / 2.0) - top_count as f64 * sw - (o.top() + header_height);
-                if h >= sw {
-                    box_at(&format!("{tag} — короткая стойка над перемычкой {cripple_index}"),
-                        "cripple_stud", p - sw / 2.0, sw, sd, h, o.top() + header_height)?;
+                let top_left = local_top(p - sw / 2.0) - top_count as f64 * sw;
+                let top_right = local_top(p + sw / 2.0) - top_count as f64 * sw;
+                let z_bottom = o.top() + header_height;
+                if top_left - z_bottom >= sw && top_right - z_bottom >= sw {
+                    make_slope_cut_stud(&format!("{tag} — короткая стойка над перемычкой {cripple_index}"),
+                        "cripple_stud", along_x, p, sw, sd, z_bottom, top_left, top_right, origin)?;
                     *count += 1; *studs += 1;
                     cripple_index += 1;
                 }
