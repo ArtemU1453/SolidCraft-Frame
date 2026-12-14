@@ -1660,7 +1660,7 @@ impl Guest for Plugin {
         for (name, opening) in [("передняя дверь", door), ("переднее окно", window), ("задняя дверь", rear_door), ("заднее окно", rear_window)] {
             if let Some(o) = opening {
                 validate_opening_dimensions(name, o)?;
-                if o.width < 2.0 * stud_width || o.left < 2.0 * stud_width
+                if o.width < 2.0 * stud_width || o.left < 2.0 * stud_width || o.top() < 2.0 * stud_width
                     || o.right() > width - 2.0 * stud_width
                     || o.top() + if o.is_door { door_header_height } else { stud_width } > stud_top
                     || (!o.is_door && o.bottom < 2.0 * stud_width)
@@ -1686,7 +1686,7 @@ impl Guest for Plugin {
             ("правая дверь", right_door), ("правое окно", right_window)] {
             if let Some(o) = opening {
                 validate_opening_dimensions(name, o)?;
-                if o.width < 2.0 * stud_width || o.left < 2.0 * stud_width
+                if o.width < 2.0 * stud_width || o.left < 2.0 * stud_width || o.top() < 2.0 * stud_width
                     || o.right() > side_length - 2.0 * stud_width
                     || o.top() + if o.is_door { door_header_height } else { stud_width } > stud_top
                     || (!o.is_door && o.bottom < 2.0 * stud_width) {
