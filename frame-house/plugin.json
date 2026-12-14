@@ -1,7 +1,7 @@
 {
   "id": "solidcraft-frame",
   "name": "Каркасное строительство",
-  "version": "2.13.66",
+  "version": "2.13.67",
   "description": "Параметрическое проектирование каркасных домов: геометрия основания, стен, проёмов и кровли.",
   "capabilities": [
     "commands@0.2"
@@ -146,7 +146,7 @@
             },
             "front_door_height": {
               "type": "number",
-              "title": "Высота дверного проёма",
+              "title": "Высота чернового дверного проёма",
               "default": 2100,
               "minimum": 1700,
               "maximum": 2800,
@@ -187,7 +187,7 @@
             },
             "front_window_height": {
               "type": "number",
-              "title": "Высота оконного проёма",
+              "title": "Высота чернового оконного проёма",
               "default": 1200,
               "minimum": 500,
               "maximum": 2200,
@@ -242,7 +242,7 @@
             },
             "rear_door_height": {
               "type": "number",
-              "title": "Высота заднего дверного проёма",
+              "title": "Высота чернового дверного проёма",
               "default": 2100,
               "minimum": 1700,
               "maximum": 2800,
@@ -283,7 +283,7 @@
             },
             "rear_window_height": {
               "type": "number",
-              "title": "Высота заднего оконного проёма",
+              "title": "Высота чернового оконного проёма",
               "default": 1200,
               "minimum": 500,
               "maximum": 2200,
@@ -338,7 +338,7 @@
             },
             "left_door_height": {
               "type": "number",
-              "title": "Высота двери на левой стене",
+              "title": "Высота чернового дверного проёма",
               "default": 2100,
               "minimum": 1700,
               "maximum": 2800,
@@ -379,7 +379,7 @@
             },
             "left_window_height": {
               "type": "number",
-              "title": "Высота окна на левой стене",
+              "title": "Высота чернового оконного проёма",
               "default": 1200,
               "minimum": 500,
               "maximum": 2200,
@@ -434,7 +434,7 @@
             },
             "right_door_height": {
               "type": "number",
-              "title": "Высота двери на правой стене",
+              "title": "Высота чернового дверного проёма",
               "default": 2100,
               "minimum": 1700,
               "maximum": 2800,
@@ -475,7 +475,7 @@
             },
             "right_window_height": {
               "type": "number",
-              "title": "Высота окна на правой стене",
+              "title": "Высота чернового оконного проёма",
               "default": 1200,
               "minimum": 500,
               "maximum": 2200,
