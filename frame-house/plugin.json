@@ -39,7 +39,9 @@
       "drawing.check",
       "component.create",
       "component.list",
-      "browser.reparent"
+      "browser.reparent",
+      "sketch.line",
+      "solid.extrude"
     ],
     "entries": [
       {
