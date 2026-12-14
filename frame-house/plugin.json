@@ -1,7 +1,7 @@
 {
   "id": "solidcraft-frame",
   "name": "Каркасное строительство",
-  "version": "2.13.67",
+  "version": "2.13.68",
   "description": "Параметрическое проектирование каркасных домов: геометрия основания, стен, проёмов и кровли.",
   "capabilities": [
     "commands@0.2"
@@ -531,7 +531,15 @@
                         "eq": true
                       },
                       {
+                        "field": "front_window_enabled",
+                        "eq": true
+                      },
+                      {
                         "field": "rear_door_enabled",
+                        "eq": true
+                      },
+                      {
+                        "field": "rear_window_enabled",
                         "eq": true
                       },
                       {
@@ -539,7 +547,15 @@
                         "eq": true
                       },
                       {
+                        "field": "left_window_enabled",
+                        "eq": true
+                      },
+                      {
                         "field": "right_door_enabled",
+                        "eq": true
+                      },
+                      {
+                        "field": "right_window_enabled",
                         "eq": true
                       }
                     ]
@@ -567,7 +583,15 @@
                         "eq": true
                       },
                       {
+                        "field": "front_window_enabled",
+                        "eq": true
+                      },
+                      {
                         "field": "rear_door_enabled",
+                        "eq": true
+                      },
+                      {
+                        "field": "rear_window_enabled",
                         "eq": true
                       },
                       {
@@ -575,7 +599,15 @@
                         "eq": true
                       },
                       {
+                        "field": "left_window_enabled",
+                        "eq": true
+                      },
+                      {
                         "field": "right_door_enabled",
+                        "eq": true
+                      },
+                      {
+                        "field": "right_window_enabled",
                         "eq": true
                       }
                     ]
@@ -585,8 +617,8 @@
             },
             "door_support_layers": {
               "type": "integer",
-              "title": "Слоёв опорных стоек дверей",
-              "description": "Разделяет каждую опорную стойку под концом дверной перемычки на отдельные геометрические слои по толщине стены. Не увеличивает суммарное сечение и не подтверждает несущую способность.",
+              "title": "Количество слоёв опорных стоек",
+              "description": "Геометрическое разделение опорной стойки по толщине стены. Не заменяет проверку сечения и креплений.",
               "default": 1,
               "minimum": 1,
               "maximum": 4,
@@ -603,7 +635,15 @@
                         "eq": true
                       },
                       {
+                        "field": "front_window_enabled",
+                        "eq": true
+                      },
+                      {
                         "field": "rear_door_enabled",
+                        "eq": true
+                      },
+                      {
+                        "field": "rear_window_enabled",
                         "eq": true
                       },
                       {
@@ -611,7 +651,15 @@
                         "eq": true
                       },
                       {
+                        "field": "left_window_enabled",
+                        "eq": true
+                      },
+                      {
                         "field": "right_door_enabled",
+                        "eq": true
+                      },
+                      {
+                        "field": "right_window_enabled",
                         "eq": true
                       }
                     ]
@@ -972,8 +1020,40 @@
                     "eq": true
                   },
                   {
-                    "field": "front_door_enabled",
-                    "eq": true
+                    "any": [
+                      {
+                        "field": "front_door_enabled",
+                        "eq": true
+                      },
+                      {
+                        "field": "front_window_enabled",
+                        "eq": true
+                      },
+                      {
+                        "field": "rear_door_enabled",
+                        "eq": true
+                      },
+                      {
+                        "field": "rear_window_enabled",
+                        "eq": true
+                      },
+                      {
+                        "field": "left_door_enabled",
+                        "eq": true
+                      },
+                      {
+                        "field": "left_window_enabled",
+                        "eq": true
+                      },
+                      {
+                        "field": "right_door_enabled",
+                        "eq": true
+                      },
+                      {
+                        "field": "right_window_enabled",
+                        "eq": true
+                      }
+                    ]
                   }
                 ]
               }
