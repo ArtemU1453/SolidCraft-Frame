@@ -3924,7 +3924,8 @@ fn build_gable_end_studs(
     for (side, y) in [("Передний фронтон", 0.0), ("Задний фронтон", depth - sd)] {
         for (index, center) in stud_positions(width, sw, spacing).iter().enumerate() {
             let roof_line = wall_height + rise * (1.0 - (center - ridge_x).abs() / ridge_x);
-            let top = roof_line - rafter_height / 2.0;
+            // Стойка фронтона доходит до нижней плоскости стропила.
+            let top = roof_line;
             let height = top - wall_height;
             if height >= sw {
                 make_box_role(&format!("{side} — стойка {}", index + 1), "gable_stud", sw, sd, height,
@@ -3944,44 +3945,52 @@ fn build_shed_roof(
     spacing: f64, rafter_width: f64, rafter_height: f64, direction: &str
 ) -> Result<u32, PluginError> {
     let half_section = rafter_height / 2.0;
-    let (positions, rafter_length) = if direction == "по ширине X" {
-        (stud_positions(depth + 2.0 * overhang, rafter_width, spacing),
-         ((width + 2.0 * overhang).powi(2) + rise.powi(2)).sqrt())
+    let (positions, span) = if direction == "по ширине X" {
+        (stud_positions(depth + 2.0 * overhang, rafter_width, spacing), width)
     } else {
-        (stud_positions(width + 2.0 * overhang, rafter_width, spacing),
-         ((depth + 2.0 * overhang).powi(2) + rise.powi(2)).sqrt())
+        (stud_positions(width + 2.0 * overhang, rafter_width, spacing), depth)
     };
+    // Ось продолжается через свесы. Сечение смещается по нормали к оси,
+    // поэтому нижняя грань стропила остаётся на проектной плоскости ската.
+    let slope = rise / span;
+    let normal_len = (1.0 + slope * slope).sqrt();
+    let normal_x = if direction == "по ширине X" { -slope / normal_len } else { 0.0 };
+    let normal_y = if direction == "по глубине Y" { -slope / normal_len } else { 0.0 };
+    let normal_z = 1.0 / normal_len;
+    let extended_span = span + 2.0 * overhang;
+    let extended_rise = rise * (1.0 + 2.0 * overhang / span);
+    let rafter_length = (extended_span.powi(2) + extended_rise.powi(2)).sqrt();
     let sketch = "Траектории стропил односкатной крыши";
     commands::run("sketch.create", &json!({"plane":"XY","name":sketch}).to_string())?;
     commands::run("sketch.options", &json!({"sketch_3d":true}).to_string())?;
     let mut members: Vec<FrameMemberPath> = Vec::with_capacity(positions.len());
     for (index, position) in positions.iter().enumerate() {
-        let (start, end) = if direction == "по ширине X" {
+        let (base_start, base_end) = if direction == "по ширине X" {
             let y = position - overhang;
-            ([-overhang, y, wall_height + half_section],
-             [width + overhang, y, wall_height + rise + half_section])
+            ([-overhang, y, wall_height - rise * overhang / width],
+             [width + overhang, y, wall_height + rise + rise * overhang / width])
         } else {
             let x = position - overhang;
-            ([x, -overhang, wall_height + half_section],
-             [x, depth + overhang, wall_height + rise + half_section])
+            ([x, -overhang, wall_height - rise * overhang / depth],
+             [x, depth + overhang, wall_height + rise + rise * overhang / depth])
         };
+        let start = [base_start[0] + normal_x * half_section,
+                     base_start[1] + normal_y * half_section,
+                     base_start[2] + normal_z * half_section];
+        let end = [base_end[0] + normal_x * half_section,
+                   base_end[1] + normal_y * half_section,
+                   base_end[2] + normal_z * half_section];
         let curve_id = add_frame_line(sketch, start, end)?;
         let name = format!("Стропило односкатной крыши {}", index + 1);
         members.push(FrameMemberPath {
-            curve_id,
-            body_name: name.clone(),
-            display_name: name,
-            length: rafter_length,
-            start,
-            end
+            curve_id, body_name: name.clone(), display_name: name,
+            length: rafter_length, start, end
         });
     }
     commands::run("sketch.finish", "{}")?;
     build_named_frame_members(
-        sketch,
-        "Стропило односкатной крыши",
-        json!({"kind":"bar","width":rafter_width,"height":rafter_height}),
-        &members
+        sketch, "Стропило односкатной крыши",
+        json!({"kind":"bar","width":rafter_width,"height":rafter_height}), &members
     )?;
     for member in &members {
         record_material_member(&member.display_name, &member.body_name, "rafter", member.length,
@@ -4000,34 +4009,44 @@ fn build_gable_roof(
     let half_section = rafter_height / 2.0;
     let positions = stud_positions(depth + 2.0 * overhang, rafter_width, spacing);
 
-    // Стропильные пары: отдельная балка на каждом скате и в каждом поперечном сечении.
+    // Свесы продолжают плоскость скатов. Центр профиля смещён по нормали,
+    // а левое и правое стропила подходят к коньку с разных сторон.
+    let slope = rise / ridge_x;
+    let normal_len = (1.0 + slope * slope).sqrt();
+    let left_normal = [-slope / normal_len, 1.0 / normal_len];
+    let right_normal = [slope / normal_len, 1.0 / normal_len];
+    let eave_drop = rise * overhang / ridge_x;
+    let rafter_length = ((ridge_x + overhang).powi(2) + (rise + eave_drop).powi(2)).sqrt();
     let rafters_sketch = "Траектории стропил двускатной крыши";
     commands::run("sketch.create", &json!({"plane":"XY","name":rafters_sketch}).to_string())?;
     commands::run("sketch.options", &json!({"sketch_3d":true}).to_string())?;
-    let rafter_length = ((ridge_x + overhang).powi(2) + rise.powi(2)).sqrt();
     let mut rafter_members: Vec<FrameMemberPath> = Vec::with_capacity(positions.len() * 2);
     for (index, position) in positions.iter().enumerate() {
         let y = position - overhang;
-        let left_start = [-overhang, y, wall_height + half_section];
-        let ridge_point = [ridge_x, y, ridge_z + half_section];
-        let right_end = [width + overhang, y, wall_height + half_section];
-        let left_curve = add_frame_line(rafters_sketch, left_start, ridge_point)?;
-        let right_curve = add_frame_line(rafters_sketch, ridge_point, right_end)?;
+        let left_base = [-overhang, y, wall_height - eave_drop];
+        let ridge_base = [ridge_x, y, ridge_z];
+        let right_base = [width + overhang, y, wall_height - eave_drop];
+        let left_start = [left_base[0] + left_normal[0] * half_section, y,
+            left_base[2] + left_normal[1] * half_section];
+        let ridge_left = [ridge_base[0] + left_normal[0] * half_section, y,
+            ridge_base[2] + left_normal[1] * half_section];
+        let ridge_right = [ridge_base[0] + right_normal[0] * half_section, y,
+            ridge_base[2] + right_normal[1] * half_section];
+        let right_end = [right_base[0] + right_normal[0] * half_section, y,
+            right_base[2] + right_normal[1] * half_section];
+        let left_curve = add_frame_line(rafters_sketch, left_start, ridge_left)?;
+        let right_curve = add_frame_line(rafters_sketch, ridge_right, right_end)?;
         rafter_members.push(FrameMemberPath {
             curve_id: left_curve,
             body_name: format!("Стропило левого ската {}", index + 1),
             display_name: format!("Стропило левого ската {}", index + 1),
-            length: rafter_length,
-            start: left_start,
-            end: ridge_point
+            length: rafter_length, start: left_start, end: ridge_left
         });
         rafter_members.push(FrameMemberPath {
             curve_id: right_curve,
             body_name: format!("Стропило правого ската {}", index + 1),
             display_name: format!("Стропило правого ската {}", index + 1),
-            length: rafter_length,
-            start: ridge_point,
-            end: right_end
+            length: rafter_length, start: ridge_right, end: right_end
         });
     }
     commands::run("sketch.finish", "{}")?;
