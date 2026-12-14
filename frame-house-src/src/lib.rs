@@ -1727,10 +1727,21 @@ impl Guest for Plugin {
             // Фронтонные стойки распределяются по ширине дома на двух торцах.
             estimated_members += 2.0 * ((width / spacing).ceil() + 1.0);
         }
+        let mut slope_cut_member_estimate = 0.0_f64;
         if shed_roof_enabled {
             let roof_length = if shed_roof_direction == "по ширине X" { depth } else { width };
             let rafter_count = stud_positions(roof_length + 2.0 * roof_overhang, rafter_width, rafter_spacing).len() as f64;
             estimated_members += rafter_count;
+            let slope_wall_length = if shed_roof_direction == "по ширине X" { width } else { side_length_estimate };
+            slope_cut_member_estimate = 2.0 * stud_positions(slope_wall_length, stud_width, spacing).len() as f64;
+            let slope_openings: Vec<Opening> = if shed_roof_direction == "по ширине X" {
+                [door, window, rear_door, rear_window].iter().filter_map(|o| *o).collect()
+            } else {
+                [left_door, left_window, right_door, right_window].iter().filter_map(|o| *o).collect()
+            };
+            for opening in slope_openings {
+                slope_cut_member_estimate += 2.0 + (opening.width / spacing).ceil();
+            }
         }
         if wall_bracing_enabled { estimated_members += 4.0; }
         for wall in &internal_walls {
@@ -1742,11 +1753,15 @@ impl Guest for Plugin {
         let component_enabled = p["create_component_assembly"].as_bool().unwrap_or(false);
         let exact_enabled = p["run_exact_geometry_checks"].as_bool().unwrap_or(false);
         let drawings_enabled = create_general_drawing;
-        let estimated_calls_low = estimated_bodies_low + 12
+        // Наклонные стойки строятся эскизным профилем: четыре host-вызова
+        // вместо одного solid.box. Разницу учитываем в оценке нагрузки.
+        let slope_calls_low = (slope_cut_member_estimate.ceil() as u64) * 3;
+        let slope_calls_high = (slope_cut_member_estimate.ceil() as u64) * 2;
+        let estimated_calls_low = estimated_bodies_low + 12 + slope_calls_low
             + if component_enabled { estimated_bodies_low * 3 + 12 } else { 0 }
             + if exact_enabled { 8 } else { 0 }
             + if drawings_enabled { 20 } else { 0 };
-        let estimated_calls_high = estimated_bodies_high * 2 + 30
+        let estimated_calls_high = estimated_bodies_high * 2 + 30 + slope_calls_high
             + if component_enabled { estimated_bodies_high * 4 + 20 } else { 0 }
             + if exact_enabled { 20 } else { 0 }
             + if drawings_enabled { 100 } else { 0 };
