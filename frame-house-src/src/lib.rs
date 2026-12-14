@@ -1664,14 +1664,19 @@ impl Guest for Plugin {
         if floor_frame { estimated_members += (width / floor_spacing).ceil() + 3.0; }
         if interfloor_frame { estimated_members += (width / interfloor_spacing).ceil() + 3.0; }
         if roof_enabled {
-            let rafter_pairs = (width / rafter_spacing).ceil() + 1.0;
+            // Число пар стропил соответствует фактическим позициям вдоль конька (ось Y).
+            let rafter_pairs = stud_positions(depth + 2.0 * roof_overhang, rafter_width, rafter_spacing).len() as f64;
             estimated_members += rafter_pairs * 2.0;
+            // Коньковая доска — отдельная деталь.
+            estimated_members += 1.0;
             if collar_ties_enabled { estimated_members += rafter_pairs; }
+            // Фронтонные стойки распределяются по ширине дома на двух торцах.
             estimated_members += 2.0 * ((width / spacing).ceil() + 1.0);
         }
         if shed_roof_enabled {
             let roof_length = if shed_roof_direction == "по ширине X" { depth } else { width };
-            estimated_members += (roof_length / rafter_spacing).ceil() + 1.0;
+            let rafter_count = stud_positions(roof_length + 2.0 * roof_overhang, rafter_width, rafter_spacing).len() as f64;
+            estimated_members += rafter_count;
         }
         if wall_bracing_enabled { estimated_members += 4.0; }
         for wall in &internal_walls {
