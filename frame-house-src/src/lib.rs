@@ -4419,7 +4419,7 @@ fn build_shed_slope_wall_with_openings(
             let mut p = o.left + spacing;
             let mut cripple_index = 1u32;
             while p < o.right() - sw / 2.0 {
-                let h = local_top(p) - (top_count as f64 + 1.0) * sw - (o.top() + header_height);
+                let h = local_top(p) - top_count as f64 * sw - (o.top() + header_height);
                 if h >= sw {
                     box_at(&format!("{tag} — короткая стойка над перемычкой {cripple_index}"),
                         "cripple_stud", p - sw / 2.0, sw, sd, h, o.top() + header_height)?;
