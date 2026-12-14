@@ -1,7 +1,7 @@
 {
   "id": "solidcraft-frame",
   "name": "Каркасное строительство",
-  "version": "2.13.65",
+  "version": "2.13.66",
   "description": "Параметрическое проектирование каркасных домов: геометрия основания, стен, проёмов и кровли.",
   "capabilities": [
     "commands@0.2"
@@ -133,7 +133,7 @@
             },
             "front_door_width": {
               "type": "number",
-              "title": "Ширина дверного проёма",
+              "title": "Ширина чернового дверного проёма",
               "default": 900,
               "minimum": 600,
               "maximum": 6000,
@@ -175,7 +175,7 @@
             },
             "front_window_width": {
               "type": "number",
-              "title": "Ширина оконного проёма",
+              "title": "Ширина чернового оконного проёма",
               "default": 1200,
               "minimum": 500,
               "maximum": 3000,
@@ -229,7 +229,7 @@
             },
             "rear_door_width": {
               "type": "number",
-              "title": "Ширина заднего дверного проёма",
+              "title": "Ширина чернового дверного проёма",
               "default": 900,
               "minimum": 600,
               "maximum": 6000,
@@ -271,7 +271,7 @@
             },
             "rear_window_width": {
               "type": "number",
-              "title": "Ширина заднего оконного проёма",
+              "title": "Ширина чернового оконного проёма",
               "default": 1200,
               "minimum": 500,
               "maximum": 3000,
@@ -325,7 +325,7 @@
             },
             "left_door_width": {
               "type": "number",
-              "title": "Ширина двери на левой стене",
+              "title": "Ширина чернового дверного проёма",
               "default": 900,
               "minimum": 600,
               "maximum": 6000,
@@ -367,7 +367,7 @@
             },
             "left_window_width": {
               "type": "number",
-              "title": "Ширина окна на левой стене",
+              "title": "Ширина чернового оконного проёма",
               "default": 1200,
               "minimum": 500,
               "maximum": 3000,
@@ -421,7 +421,7 @@
             },
             "right_door_width": {
               "type": "number",
-              "title": "Ширина двери на правой стене",
+              "title": "Ширина чернового дверного проёма",
               "default": 900,
               "minimum": 600,
               "maximum": 6000,
@@ -463,7 +463,7 @@
             },
             "right_window_width": {
               "type": "number",
-              "title": "Ширина окна на правой стене",
+              "title": "Ширина чернового оконного проёма",
               "default": 1200,
               "minimum": 500,
               "maximum": 3000,
