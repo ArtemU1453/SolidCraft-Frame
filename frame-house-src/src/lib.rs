@@ -1532,6 +1532,9 @@ impl Guest for Plugin {
         let interfloor_spacing = number(&p, "interfloor_joist_spacing", 600.0)?;
         let roof_enabled = p["include_gable_roof"].as_bool().unwrap_or(false);
         let shed_roof_enabled = p["include_shed_roof"].as_bool().unwrap_or(false);
+        if roof_enabled && shed_roof_enabled {
+            return Err(invalid("include_shed_roof", "Выберите один тип крыши: двускатную или односкатную. Одновременная генерация двух типов не поддерживается."));
+        }
         let shed_roof_rise = number(&p, "shed_roof_rise", 1200.0)?;
         let shed_roof_direction = p["shed_roof_direction"].as_str().unwrap_or("по ширине X").to_string();
         let roof_overhang = number(&p, "roof_overhang", 300.0)?;
