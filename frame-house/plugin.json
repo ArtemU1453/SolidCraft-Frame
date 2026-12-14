@@ -1109,5 +1109,8 @@
       "deadline_ms": 10000,
       "host_calls": 2000
     }
+  },
+  "updates": {
+    "github": "ArtemU1453/SolidCraft-Frame"
   }
 }
