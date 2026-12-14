@@ -1749,8 +1749,8 @@ impl Guest for Plugin {
         }
         let estimated_bodies_low = estimated_members.floor().max(1.0) as u64;
         let estimated_bodies_high = (estimated_members.ceil() * 1.25 + 12.0).ceil() as u64;
-        let component_enabled = p["create_component_assembly"].as_bool().unwrap_or(false);
-        let exact_enabled = p["run_exact_geometry_checks"].as_bool().unwrap_or(false);
+        let component_enabled = false;
+        let exact_enabled = false;
         let drawings_enabled = false;
         // Наклонные стойки строятся эскизным профилем: четыре host-вызова
         // вместо одного solid.box. Разницу учитываем в оценке нагрузки.
@@ -1913,7 +1913,7 @@ impl Guest for Plugin {
         }
 
         let material_parts = MATERIAL_PARTS.with(|items| items.borrow().clone());
-        let run_exact_checks = p["run_exact_geometry_checks"].as_bool().unwrap_or(false);
+        let run_exact_checks = false;
         let mut geometric_register = geometry_contact_register_json(&material_parts);
         let exact_interference = if run_exact_checks {
             exact_interference_json(&initial_body_names, &material_parts)
@@ -1971,9 +1971,7 @@ impl Guest for Plugin {
         let wall_graph = perimeter_wall_graph_json(width, depth, wall_height, &internal_walls);
         let wall_joint_register = wall_joint_work_register(&wall_graph);
         let wall_joint_detail_register = wall_joint_detail_packages(&wall_graph);
-        let inspect_catalog = p["inspect_fastener_catalog"].as_bool().unwrap_or(false);
-        let fastener_family = p["fastener_catalog_family"].as_str().unwrap_or("socket_head_cap_screw");
-        let fastener_catalog = inspect_fastener_catalog(inspect_catalog, fastener_family);
+        let fastener_catalog = json!({"проверка":"Функция отключена на текущем этапе"});
         let mut material_metadata = json!({
             "schema": 19,
             "реестр_опирания_дверных_перемычек": door_support_register.clone(),
@@ -2045,7 +2043,7 @@ impl Guest for Plugin {
         };
 
         let material_parts = MATERIAL_PARTS.with(|items| items.borrow().clone());
-        let create_component_assembly = p["create_component_assembly"].as_bool().unwrap_or(false);
+        let create_component_assembly = false;
         let component_assembly = if create_component_assembly {
             build_solidcraft_components(&material_parts)
         } else {
