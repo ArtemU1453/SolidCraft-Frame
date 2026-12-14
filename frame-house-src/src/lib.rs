@@ -888,12 +888,20 @@ fn record_material_box(name: &str, role: &'static str, length: f64, width: f64, 
     }));
 }
 fn record_material_member(name: &str, body_name: &str, role: &'static str, length: f64, width: f64, height: f64, start: [f64; 3], end: [f64; 3]) {
+    let dx = end[0] - start[0];
+    let dy = end[1] - start[1];
+    let dz = end[2] - start[2];
+    let axis_length = (dx * dx + dy * dy + dz * dz).sqrt();
+    // Для frame.member длина заготовки — длина осевой линии, а не
+    // максимальный габарит профиля. Переданный размер остаётся резервом
+    // только на случай некорректной/нулевой оси.
+    let cut_length = if axis_length.is_finite() && axis_length > 0.0 { axis_length } else { length };
     let (id, mark) = material_identity(name, role);
     let (assembly_id, assembly_name, subassembly_id, subassembly_name) = material_assembly(name, role);
     MATERIAL_PARTS.with(|parts| parts.borrow_mut().push(MaterialPart {
         id, mark, name: name.to_string(), body_name: body_name.to_string(), role,
         assembly_id, assembly_name, subassembly_id, subassembly_name,
-        length, width, height, corner: None, axis: Some([start, end])
+        length: cut_length, width, height, corner: None, axis: Some([start, end])
     }));
 }
 
@@ -1281,6 +1289,29 @@ fn connection_register_json(parts: &[MaterialPart]) -> Value {
     })
 }
 
+// Возвращает длину заготовки и два размера сечения для ведомости.
+ // У frame.member осевая длина хранится отдельно от профиля; у solid.box
+ // заготовкой считается наибольший габарит, два остальных образуют сечение.
+fn material_cut_dimensions(part: &MaterialPart) -> (f64, f64, f64) {
+    if part.axis.is_some() {
+        let mut section = [part.width, part.height];
+        section.sort_by(|a, b| a.total_cmp(b));
+        (part.length, section[0], section[1])
+    } else {
+        let dimensions = [part.length, part.width, part.height];
+        let length_index = dimensions.iter().enumerate()
+            .max_by(|a, b| a.1.total_cmp(b.1))
+            .map(|(index, _)| index)
+            .unwrap_or(0);
+        let length = dimensions[length_index];
+        let mut section = dimensions.iter().enumerate()
+            .filter_map(|(index, value)| if index != length_index { Some(*value) } else { None })
+            .collect::<Vec<_>>();
+        section.sort_by(|a, b| a.total_cmp(b));
+        (length, section[0], section[1])
+    }
+}
+
 fn material_schedule_json(stock_length: f64, saw_kerf: f64) -> Value {
     let parts = MATERIAL_PARTS.with(|items| items.borrow().clone());
     let connection_register = connection_register_json(&parts);
@@ -1291,10 +1322,7 @@ fn material_schedule_json(stock_length: f64, saw_kerf: f64) -> Value {
     let mut total_volume = 0.0;
     let mut total_length = 0.0;
     for part in &parts {
-        let length = part.length.max(part.width).max(part.height);
-        let mut section = [part.length, part.width, part.height];
-        section.sort_by(|a,b| a.total_cmp(b));
-        let (w,h) = (section[0],section[1]);
+        let (length, w, h) = material_cut_dimensions(part);
         let key = ((length*10.0).round() as u64,(w*10.0).round() as u64,(h*10.0).round() as u64);
         *groups.entry(key).or_insert(0) += 1;
         cuts_by_section.entry(((w*10.0).round() as u64,(h*10.0).round() as u64))
@@ -2510,18 +2538,16 @@ fn build_material_schedule_drawings(schedule: &Value, component_assembly: &Value
                 "--------------------------------------------------------------------------".to_string()
             ];
             for (index, part) in chunk.iter().enumerate() {
-                page_length_m += part.length.max(part.width).max(part.height) / 1000.0;
-                page_volume_m3 += part.length * part.width * part.height / 1_000_000_000.0;
-                let mut section = [part.width, part.height];
-                section.sort_by(|a, b| a.total_cmp(b));
-                let length = part.length;
+                let (length, section_width, section_height) = material_cut_dimensions(part);
+                page_length_m += length / 1000.0;
+                page_volume_m3 += length * section_width * section_height / 1_000_000_000.0;
                 lines.push(format!(
                     "{:02} | {} | {} | {}×{} | {}",
                     page_index * 20 + index + 1,
                     part.mark,
                     part.name.replace('|', "/"),
-                    schedule_mm(section[0]),
-                    schedule_mm(section[1]),
+                    schedule_mm(section_width),
+                    schedule_mm(section_height),
                     schedule_mm(length)
                 ));
             }
