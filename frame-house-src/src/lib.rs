@@ -1552,9 +1552,11 @@ impl Guest for Plugin {
         let door_header_depth = number(&p, "door_header_depth", stud_depth)?;
         let door_header_layers = integer(&p, "door_header_layers", 1)?;
         let door_support_layers = integer(&p, "door_support_layers", 1)?;
-        let ultimate_wind_speed_mph = number(&p, "ultimate_wind_speed_mph", 110.0)?;
+        // Пользователь вводит скорость в м/с; таблица IRC R602.7.5 использует mph.
+        let ultimate_wind_speed_ms = number(&p, "ultimate_wind_speed_ms", 49.2)?;
+        let ultimate_wind_speed_mph = ultimate_wind_speed_ms * 2.236_936_292_054_4;
         let wind_exposure = p["wind_exposure"].as_str().unwrap_or("B");
-        if !(50.0..180.0).contains(&ultimate_wind_speed_mph) || !["B", "C"].contains(&wind_exposure) {
+        if !(22.4..80.5).contains(&ultimate_wind_speed_ms) || !["B", "C"].contains(&wind_exposure) {
             return Err(invalid("wind_design", "Для таблицы R602.7.5 укажите скорость ветра 50–180 mph и категорию экспозиции B или C."));
         }
         let spacing = number(&p, "stud_spacing", 600.0)?;
