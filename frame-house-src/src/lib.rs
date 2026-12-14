@@ -1784,15 +1784,15 @@ impl Guest for Plugin {
             wall_height + shed_roof_rise
         } else { wall_height };
 
-        if shed_roof_enabled && shed_roof_direction == "по ширине X"
-            && door.is_none() && window.is_none()
-            && rear_door.is_none() && rear_window.is_none() {
-            build_shed_slope_wall("Передняя стена", width, true, [0.0, 0.0, 0.0],
-                wall_height, shed_roof_rise, stud_width, stud_depth, spacing,
-                top_plates, &mut count, &mut studs, &mut plates)?;
-            build_shed_slope_wall("Задняя стена", width, true, [0.0, depth - stud_depth, 0.0],
-                wall_height, shed_roof_rise, stud_width, stud_depth, spacing,
-                top_plates, &mut count, &mut studs, &mut plates)?;
+        if shed_roof_enabled && shed_roof_direction == "по ширине X" {
+            build_shed_slope_wall_with_openings("Передняя стена", width, true, [0.0, 0.0, 0.0],
+                wall_height, shed_roof_rise, stud_width, stud_depth, spacing, top_plates, corner_posts,
+                door, window, door_header_height, door_header_depth, door_header_layers, door_support_layers,
+                &mut count, &mut studs, &mut plates, &mut headers)?;
+            build_shed_slope_wall_with_openings("Задняя стена", width, true, [0.0, depth - stud_depth, 0.0],
+                wall_height, shed_roof_rise, stud_width, stud_depth, spacing, top_plates, corner_posts,
+                rear_door, rear_window, door_header_height, door_header_depth, door_header_layers, door_support_layers,
+                &mut count, &mut studs, &mut plates, &mut headers)?;
         } else {
             build_front_wall("Передняя стена", width, front_wall_height, stud_width, stud_depth, spacing, top_plates,
                 corner_posts, [0.0, 0.0, 0.0], door, window, door_header_height, door_header_depth, door_header_layers, door_support_layers,
@@ -1829,17 +1829,17 @@ impl Guest for Plugin {
         let right_wall_height = if shed_roof_enabled && shed_roof_direction == "по ширине X" {
             wall_height + shed_roof_rise
         } else { wall_height };
-        if shed_roof_enabled && shed_roof_direction == "по глубине Y"
-            && left_door.is_none() && left_window.is_none()
-            && right_door.is_none() && right_window.is_none() {
+        if shed_roof_enabled && shed_roof_direction == "по глубине Y" {
             let side_start_height = wall_height + shed_roof_rise * stud_depth / depth;
             let side_rise = shed_roof_rise * side_length / depth;
-            build_shed_slope_wall("Левая стена", side_length, false, [0.0, stud_depth, 0.0],
-                side_start_height, side_rise, stud_width, stud_depth, spacing,
-                top_plates, &mut count, &mut studs, &mut plates)?;
-            build_shed_slope_wall("Правая стена", side_length, false, [width - stud_depth, stud_depth, 0.0],
-                side_start_height, side_rise, stud_width, stud_depth, spacing,
-                top_plates, &mut count, &mut studs, &mut plates)?;
+            build_shed_slope_wall_with_openings("Левая стена", side_length, false, [0.0, stud_depth, 0.0],
+                side_start_height, side_rise, stud_width, stud_depth, spacing, top_plates, corner_posts,
+                left_door, left_window, door_header_height, door_header_depth, door_header_layers, door_support_layers,
+                &mut count, &mut studs, &mut plates, &mut headers)?;
+            build_shed_slope_wall_with_openings("Правая стена", side_length, false, [width - stud_depth, stud_depth, 0.0],
+                side_start_height, side_rise, stud_width, stud_depth, spacing, top_plates, corner_posts,
+                right_door, right_window, door_header_height, door_header_depth, door_header_layers, door_support_layers,
+                &mut count, &mut studs, &mut plates, &mut headers)?;
         } else {
             build_side_wall_openings("Левая стена", side_length, left_wall_height, stud_width, stud_depth, spacing,
                 top_plates, corner_posts, [0.0, stud_depth, 0.0], left_door, left_window, door_header_height, door_header_depth, door_header_layers, door_support_layers,
@@ -4276,6 +4276,192 @@ fn build_shed_slope_wall(
     }
     *count += top_count;
     *plates += top_count;
+    Ok(())
+}
+
+
+fn build_shed_slope_wall_with_openings(
+    label: &str, length: f64, along_x: bool, origin: [f64; 3],
+    base_height: f64, rise: f64, sw: f64, sd: f64, spacing: f64,
+    top_count: u32, corner_posts: bool,
+    door: Option<Opening>, window: Option<Opening>,
+    door_header_height: f64, door_header_depth: f64,
+    door_header_layers: u32, door_support_layers: u32,
+    count: &mut u32, studs: &mut u32, plates: &mut u32, headers: &mut u32
+) -> Result<(), PluginError> {
+    let local_top = |position: f64| base_height + rise * (position / length).clamp(0.0, 1.0);
+    let box_at = |name: &str, role: &'static str, position: f64, span: f64, depth: f64,
+                  height: f64, z: f64| -> Result<(), PluginError> {
+        if along_x {
+            make_box_role(name, role, span, depth, height,
+                [origin[0] + position, origin[1], origin[2] + z])
+        } else {
+            make_box_role(name, role, depth, span, height,
+                [origin[0], origin[1] + position, origin[2] + z])
+        }
+    };
+
+    // Нижняя обвязка прерывается только дверным проёмом.
+    if let Some(d) = door {
+        box_at(&format!("{label} — нижняя обвязка слева от двери"), "bottom_plate",
+            0.0, d.left, sd, sw, 0.0)?;
+        box_at(&format!("{label} — нижняя обвязка справа от двери"), "bottom_plate",
+            d.right(), length - d.right(), sd, sw, 0.0)?;
+        *count += 2; *plates += 2;
+    } else {
+        box_at(&format!("{label} — нижняя обвязка"), "bottom_plate",
+            0.0, length, sd, sw, 0.0)?;
+        *count += 1; *plates += 1;
+    }
+
+    let mut positions = stud_positions(length, sw, spacing);
+    if corner_posts { positions.extend([sw / 2.0, length - sw / 2.0]); }
+    positions.sort_by(|a, b| a.partial_cmp(b).unwrap());
+    positions.dedup_by(|a, b| (*a - *b).abs() < 0.1);
+    for (index, position) in positions.iter().enumerate() {
+        let left = *position - sw / 2.0;
+        let right = *position + sw / 2.0;
+        let in_opening = [door, window].iter().flatten()
+            .any(|o| left < o.right() + sw && right > o.left - sw);
+        if in_opening { continue; }
+        let h = local_top(*position) - (top_count as f64 + 1.0) * sw;
+        if h <= 0.0 {
+            return Err(invalid("shed_roof", format!("Недостаточная высота стойки стены «{label}».")));
+        }
+        box_at(&format!("{label} — стойка {}", index + 1), "wall_stud",
+            left, sw, sd, h, sw)?;
+        *count += 1; *studs += 1;
+    }
+
+    for (kind, opening) in [("дверь", door), ("окно", window)] {
+        if let Some(o) = opening {
+            let tag = format!("{label} — {kind}");
+            let left_king = o.left - sw;
+            let right_king = o.right();
+            for (side, pos) in [("левая", left_king), ("правая", right_king)] {
+                let h = local_top(pos + sw / 2.0) - (top_count as f64 + 1.0) * sw;
+                if h <= sw {
+                    return Err(invalid("shed_roof", format!("Проём «{tag}» слишком близко к низкой части ската.")));
+                }
+                box_at(&format!("{tag} — {side} коренная стойка"), "king_stud",
+                    pos, sw, sd, h, sw)?;
+                *count += 1; *studs += 1;
+            }
+
+            let header_height = if o.is_door { door_header_height } else { sw };
+            let header_layers = if o.is_door { door_header_layers } else { 1 };
+            let support_layers = if o.is_door { door_support_layers } else { 1 };
+            let jack_height = o.top() - sw;
+            if jack_height <= 0.0 {
+                return Err(invalid("shed_roof", format!("Высота проёма «{tag}» недостаточна для опорных стоек.")));
+            }
+            for layer in 0..support_layers {
+                let layer_depth = sd / support_layers as f64;
+                let (position, span, depth) = if along_x {
+                    (o.left, o.width, layer_depth)
+                } else {
+                    (o.left, o.width, layer_depth)
+                };
+                let _ = (position, span, depth);
+                if along_x {
+                    make_box_role(&format!("{tag} — левая опорная стойка — слой {}", layer + 1),
+                        "jack_stud", sw, layer_depth, jack_height,
+                        [origin[0] + o.left, origin[1] + layer as f64 * layer_depth, origin[2] + sw])?;
+                    make_box_role(&format!("{tag} — правая опорная стойка — слой {}", layer + 1),
+                        "jack_stud", sw, layer_depth, jack_height,
+                        [origin[0] + o.right() - sw, origin[1] + layer as f64 * layer_depth, origin[2] + sw])?;
+                } else {
+                    make_box_role(&format!("{tag} — левая опорная стойка — слой {}", layer + 1),
+                        "jack_stud", layer_depth, sw, jack_height,
+                        [origin[0] + layer as f64 * layer_depth, origin[1] + o.left, origin[2] + sw])?;
+                    make_box_role(&format!("{tag} — правая опорная стойка — слой {}", layer + 1),
+                        "jack_stud", layer_depth, sw, jack_height,
+                        [origin[0] + layer as f64 * layer_depth, origin[1] + o.right() - sw, origin[2] + sw])?;
+                }
+                *count += 2; *studs += 2;
+            }
+
+            let effective_depth = if o.is_door { door_header_depth } else { sd };
+            let ply_depth = effective_depth / header_layers as f64;
+            for layer in 0..header_layers {
+                if along_x {
+                    make_box_role(&format!("{tag} — перемычка — слой {}", layer + 1),
+                        "header", o.width + 2.0 * sw, ply_depth, header_height,
+                        [origin[0] + o.left - sw, origin[1] + (sd - effective_depth) / 2.0 + layer as f64 * ply_depth,
+                         origin[2] + o.top()])?;
+                } else {
+                    make_box_role(&format!("{tag} — перемычка — слой {}", layer + 1),
+                        "header", ply_depth, o.width + 2.0 * sw, header_height,
+                        [origin[0] + (sd - effective_depth) / 2.0 + layer as f64 * ply_depth,
+                         origin[1] + o.left - sw, origin[2] + o.top()])?;
+                }
+                *count += 1; *headers += 1;
+            }
+
+            if !o.is_door {
+                if along_x {
+                    make_box_role(&format!("{tag} — подоконная доска"), "sill", o.width, sd, sw,
+                        [origin[0] + o.left, origin[1], origin[2] + o.bottom])?;
+                } else {
+                    make_box_role(&format!("{tag} — подоконная доска"), "sill", sd, o.width, sw,
+                        [origin[0], origin[1] + o.left, origin[2] + o.bottom])?;
+                }
+                *count += 1; *plates += 1;
+                let mut p = o.left + spacing;
+                while p < o.right() - sw / 2.0 {
+                    box_at(&format!("{tag} — короткая стойка под подоконником"), "cripple_stud",
+                        p - sw / 2.0, sw, sd, (o.bottom - sw).max(0.0), sw)?;
+                    *count += 1; *studs += 1;
+                    p += spacing;
+                }
+            }
+
+            let mut p = o.left + spacing;
+            let mut cripple_index = 1u32;
+            while p < o.right() - sw / 2.0 {
+                let h = local_top(p) - (top_count as f64 + 1.0) * sw - (o.top() + header_height);
+                if h >= sw {
+                    box_at(&format!("{tag} — короткая стойка над перемычкой {cripple_index}"),
+                        "cripple_stud", p - sw / 2.0, sw, sd, h, o.top() + header_height)?;
+                    *count += 1; *studs += 1;
+                    cripple_index += 1;
+                }
+                p += spacing;
+            }
+        }
+    }
+
+    // Верхняя обвязка строится по наклонной линии ската.
+    let sketch = format!("Траектории верхней обвязки — {label}");
+    commands::run("sketch.create", &json!({"plane":"XY","name":sketch}).to_string())?;
+    commands::run("sketch.options", &json!({"sketch_3d":true}).to_string())?;
+    let mut members = Vec::with_capacity(top_count as usize);
+    let slope = rise / length;
+    let normal_len = (1.0 + slope * slope).sqrt();
+    let nx = -slope / normal_len;
+    let nz = 1.0 / normal_len;
+    for layer in 0..top_count {
+        let offset = (layer as f64 + 0.5) * sw;
+        let (start, end) = if along_x {
+            ([origin[0] + nx * offset, origin[1] + sd / 2.0, origin[2] + base_height - offset * nz],
+             [origin[0] + length + nx * offset, origin[1] + sd / 2.0, origin[2] + base_height + rise - offset * nz])
+        } else {
+            ([origin[0] + sd / 2.0, origin[1] + nx * offset, origin[2] + base_height - offset * nz],
+             [origin[0] + sd / 2.0, origin[1] + length + nx * offset, origin[2] + base_height + rise - offset * nz])
+        };
+        let curve_id = add_frame_line(&sketch, start, end)?;
+        let name = format!("{label} — верхняя обвязка {}", layer + 1);
+        members.push(FrameMemberPath { curve_id, body_name:name.clone(), display_name:name,
+            length:(length * length + rise * rise).sqrt(), start, end });
+    }
+    commands::run("sketch.finish", "{}")?;
+    build_named_frame_members(&sketch, "Верхняя обвязка односкатной стены",
+        json!({"kind":"bar","width":sd,"height":sw}), &members)?;
+    for member in &members {
+        record_material_member(&member.display_name, &member.body_name, "top_plate",
+            member.length, sd, sw, member.start, member.end);
+    }
+    *count += top_count; *plates += top_count;
     Ok(())
 }
 
