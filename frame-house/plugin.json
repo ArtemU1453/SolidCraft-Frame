@@ -589,7 +589,7 @@
               "type": "boolean",
               "title": "Создать монтажные чертежи узлов",
               "description": "Отдельные листы дверных и оконных узлов, каркаса пола, стропильной системы и укосин.",
-              "default": true
+              "default": false
             },
             "node_sheet_offset": {
               "type": "integer",
@@ -603,7 +603,7 @@
               "type": "boolean",
               "title": "Показать каталог стандартного крепежа",
               "description": "Запрашивает доступные семейства и размеры стандартных деталей из библиотеки SolidCraft. Не вставляет крепёж в модель.",
-              "default": true
+              "default": false
             },
             "fastener_catalog_family": {
               "type": "string",
