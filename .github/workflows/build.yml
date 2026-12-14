@@ -1,8 +1,10 @@
-name: Сборка плагина
+name: Сборка и публикация плагина
 on:
   push:
     branches: [main]
   workflow_dispatch:
+permissions:
+  contents: write
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -35,7 +37,7 @@ jobs:
           wasm-tools component new target/wasm32-unknown-unknown/release/frame_export_src.wasm -o ../frame-export/solidcraft-frame-export.wasm
       - name: Проверить структуру экспортёра
         run: wasm-tools component wit frame-export/solidcraft-frame-export.wasm > /tmp/solidcraft-frame-export.wit
-      - name: Создать установочный ZIP
+      - name: Создать установочные ZIP
         run: |
           mkdir -p dist
           cd frame-house
@@ -45,7 +47,20 @@ jobs:
           zip -j ../dist/solidcraft-frame-export.zip plugin.json solidcraft-frame-export.wasm
           cd ..
           sha256sum dist/solidcraft-frame.zip dist/solidcraft-frame-export.zip > dist/SHA256SUMS.txt
-      - name: Опубликовать готовый установочный пакет
+      - name: Опубликовать GitHub Release для SolidCraft
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          VERSION="$(jq -r '.version' frame-house/plugin.json)"
+          TAG="v${VERSION}"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            echo "Релиз $TAG уже существует; публикация пропущена."
+          else
+            gh release create "$TAG" dist/solidcraft-frame.zip \
+              --title "Каркасное строительство ${VERSION}" \
+              --notes "Установочный пакет плагина для SolidCraft 0.63.0 и новее."
+          fi
+      - name: Опубликовать артефакты сборки
         uses: actions/upload-artifact@v4
         with:
           name: solidcraft-frame-install
