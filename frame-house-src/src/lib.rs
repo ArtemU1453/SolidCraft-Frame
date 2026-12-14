@@ -4654,7 +4654,6 @@ fn build_side_wall_openings(
             let right_jack = o.right();
             let left_king = o.left - 2.0 * sw;
             let right_king = o.right() + sw;
-            let right_jack = o.right();
             for (name, role, y) in [("левая коренная стойка", "king_stud", left_king), ("правая коренная стойка", "king_stud", right_king)] {
                 make_box_role(&format!("{tag} — {name}"), role, sd, sw, stud_height,
                     [origin[0], origin[1] + y, origin[2] + sw])?;
