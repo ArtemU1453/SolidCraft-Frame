@@ -1971,7 +1971,6 @@ impl Guest for Plugin {
         let wall_graph = perimeter_wall_graph_json(width, depth, wall_height, &internal_walls);
         let wall_joint_register = wall_joint_work_register(&wall_graph);
         let wall_joint_detail_register = wall_joint_detail_packages(&wall_graph);
-        let fastener_catalog = json!({"проверка":"Функция отключена на текущем этапе"});
         let mut material_metadata = json!({
             "schema": 19,
             "реестр_опирания_дверных_перемычек": door_support_register.clone(),
@@ -1994,10 +1993,6 @@ impl Guest for Plugin {
             "геометрический_реестр_контактов": {
                 "реестр": geometric_register
             },
-            "каталог_стандартного_крепежа": {
-                "выбранное_семейство": fastener_family,
-                "результат_запроса": fastener_catalog.clone()
-            }
         });
         const METADATA_LIMIT_BYTES: usize = 60 * 1024;
         let mut metadata_size_bytes = material_metadata.to_string().len();
