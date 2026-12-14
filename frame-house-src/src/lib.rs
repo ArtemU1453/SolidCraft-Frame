@@ -4380,14 +4380,14 @@ fn build_shed_slope_wall_with_openings(
             for layer in 0..header_layers {
                 if along_x {
                     make_box_role(&format!("{tag} — перемычка — слой {}", layer + 1),
-                        "header", o.width + 2.0 * sw, ply_depth, header_height,
-                        [origin[0] + o.left - sw, origin[1] + (sd - effective_depth) / 2.0 + layer as f64 * ply_depth,
+                        "header", o.width, ply_depth, header_height,
+                        [origin[0] + o.left, origin[1] + (sd - effective_depth) / 2.0 + layer as f64 * ply_depth,
                          origin[2] + o.top()])?;
                 } else {
                     make_box_role(&format!("{tag} — перемычка — слой {}", layer + 1),
-                        "header", ply_depth, o.width + 2.0 * sw, header_height,
+                        "header", ply_depth, o.width, header_height,
                         [origin[0] + (sd - effective_depth) / 2.0 + layer as f64 * ply_depth,
-                         origin[1] + o.left - sw, origin[2] + o.top()])?;
+                         origin[1] + o.left, origin[2] + o.top()])?;
                 }
                 *count += 1; *headers += 1;
             }
@@ -4639,8 +4639,8 @@ fn add_opening_frame(
     let ply_depth = header_depth / header_layers as f64;
     let header_y = origin[1] + (sd - header_depth) / 2.0;
     for layer in 0..header_layers {
-        make_box_role(&format!("{label} — перемычка — слой {}", layer + 1), "header", o.width + 2.0 * sw, ply_depth, header_height,
-            [origin[0] + left_king, header_y + layer as f64 * ply_depth, header_z])?;
+        make_box_role(&format!("{label} — перемычка — слой {}", layer + 1), "header", o.width, ply_depth, header_height,
+            [origin[0] + left_jack, header_y + layer as f64 * ply_depth, header_z])?;
         *count += 1; *headers += 1;
     }
 
