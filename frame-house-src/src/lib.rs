@@ -2100,7 +2100,6 @@ impl Guest for Plugin {
             "реестр_конструктивной_проработки_узлов": wall_joint_register,
             "пакеты_детализации_узлов": wall_joint_detail_register,
             "точная_проверка_пересечений": exact_interference,
-            "каталог_стандартного_крепежа": fastener_catalog,
             "точная_ведомость_сохранена_в_документе": metadata_saved,
             "сборочная_структура_solidcraft": component_assembly,
             "размер_метаданных_байт": metadata_size_bytes,
