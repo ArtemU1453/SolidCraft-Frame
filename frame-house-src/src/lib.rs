@@ -1883,7 +1883,7 @@ impl Guest for Plugin {
         let wall_graph = perimeter_wall_graph_json(width, depth, wall_height, &internal_walls);
         let wall_joint_register = wall_joint_work_register(&wall_graph);
         let wall_joint_detail_register = wall_joint_detail_packages(&wall_graph);
-        let inspect_catalog = p["inspect_fastener_catalog"].as_bool().unwrap_or(true);
+        let inspect_catalog = p["inspect_fastener_catalog"].as_bool().unwrap_or(false);
         let fastener_family = p["fastener_catalog_family"].as_str().unwrap_or("socket_head_cap_screw");
         let fastener_catalog = inspect_fastener_catalog(inspect_catalog, fastener_family);
         let mut material_metadata = json!({
@@ -1978,7 +1978,7 @@ impl Guest for Plugin {
             } else {
                 Vec::new()
             };
-            let details = if p["create_detail_drawings"].as_bool().unwrap_or(true) {
+            let details = if p["create_detail_drawings"].as_bool().unwrap_or(false) {
                 let mut sheets = build_assembly_detail_drawings(
                     [door, window], [rear_door, rear_window],
                     [left_door, left_window], [right_door, right_window],
