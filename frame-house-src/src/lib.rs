@@ -4762,8 +4762,8 @@ fn build_side_wall_openings(
             let ply_depth = effective_header_depth / header_layers as f64;
             let header_x = origin[0] + (sd - effective_header_depth) / 2.0;
             for layer in 0..header_layers {
-                make_box_role(&format!("{tag} — перемычка — слой {}", layer + 1), "header", ply_depth, o.width + 2.0 * sw, header_height,
-                    [header_x + layer as f64 * ply_depth, origin[1] + left_king, origin[2] + o.top()])?;
+                make_box_role(&format!("{tag} — перемычка — слой {}", layer + 1), "header", ply_depth, o.width, header_height,
+                    [header_x + layer as f64 * ply_depth, origin[1] + left_jack, origin[2] + o.top()])?;
                 *count += 1; *headers += 1;
             }
             if !o.is_door {
