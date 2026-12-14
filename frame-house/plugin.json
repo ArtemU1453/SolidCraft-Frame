@@ -1,7 +1,7 @@
 {
   "id": "solidcraft-frame",
   "name": "Каркасное строительство",
-  "version": "2.13.69",
+  "version": "2.13.70",
   "description": "Параметрическое проектирование каркасных домов: геометрия основания, стен, проёмов и кровли.",
   "capabilities": [
     "commands@0.2"
@@ -990,20 +990,6 @@
                 ]
               }
             },
-            "ultimate_wind_speed_mph": {
-              "type": "number",
-              "title": "Расчётная скорость ветра (ultimate), mph",
-              "description": "Вход для выбора количества полноразмерных стоек по IRC 2021 Table R602.7.5. Это не расчёт ветровой нагрузки здания.",
-              "default": 110,
-              "minimum": 50,
-              "maximum": 180,
-              "unit": "mph",
-              "x-solidcraft-section": "Нормативные условия — IRC 2021",
-              "x-solidcraft-visible-when": {
-                "field": "show_advanced_options",
-                "eq": true
-              }
-            },
             "wind_exposure": {
               "type": "string",
               "title": "Категория ветровой экспозиции",
@@ -1056,6 +1042,20 @@
                     ]
                   }
                 ]
+              }
+            },
+            "ultimate_wind_speed_ms": {
+              "type": "number",
+              "title": "Расчётная скорость ветра (ultimate), м/с",
+              "description": "Введите скорость в метрах в секунду. Внутри плагин переводит значение в mph для применения диапазонов IRC 2021 Table R602.7.5. Это не расчёт ветровой нагрузки здания.",
+              "default": 49.2,
+              "minimum": 22.4,
+              "maximum": 80.5,
+              "unit": "м/с",
+              "x-solidcraft-section": "Нормативные условия — IRC 2021",
+              "x-solidcraft-visible-when": {
+                "field": "show_advanced_options",
+                "eq": true
               }
             }
           },
