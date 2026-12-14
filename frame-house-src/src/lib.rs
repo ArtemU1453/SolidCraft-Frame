@@ -4640,7 +4640,7 @@ fn build_side_wall_openings(
         let left = *y - sw / 2.0;
         let right = *y + sw / 2.0;
         let blocked = [door, window].iter().flatten()
-            .any(|o| left < o.right() + sw && right > o.left - sw);
+            .any(|o| left < o.right() + 2.0 * sw && right > o.left - 2.0 * sw);
         if !blocked {
             make_box_role(&format!("{label} — стойка {}", i + 1), "wall_stud", sd, sw, stud_height,
                 [origin[0], origin[1] + left, origin[2] + sw])?;
@@ -4650,9 +4650,10 @@ fn build_side_wall_openings(
     for (kind, opening) in [("дверь", door), ("окно", window)] {
         if let Some(o) = opening {
             let tag = format!("{label} — {kind}");
-            let left_king = o.left - sw;
-            let right_king = o.right();
             let left_jack = o.left - sw;
+            let right_jack = o.right();
+            let left_king = o.left - 2.0 * sw;
+            let right_king = o.right() + sw;
             let right_jack = o.right();
             for (name, role, y) in [("левая коренная стойка", "king_stud", left_king), ("правая коренная стойка", "king_stud", right_king)] {
                 make_box_role(&format!("{tag} — {name}"), role, sd, sw, stud_height,
