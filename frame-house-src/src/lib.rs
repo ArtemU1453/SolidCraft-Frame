@@ -2879,135 +2879,19 @@ fn build_wall_drawings(
             }
         }
 
-        // Размерная цепочка по фактическим углам стоек. Сначала выполняется dry-run,
-        // чтобы не оставлять на листе некорректные или неподдерживаемые привязки.
-        let mut positions = stud_positions(wall_length, sw, spacing);
-        if corner_posts {
-            positions.extend([sw / 2.0, wall_length - sw / 2.0]);
-        }
-        positions.sort_by(|a, b| a.partial_cmp(b).unwrap());
-        positions.dedup_by(|a, b| (*a - *b).abs() < 0.1);
-
-        let mut chain_points: Vec<Value> = Vec::new();
-        for center in positions {
-            let local_left = center - sw / 2.0;
-            let local_right = center + sw / 2.0;
-            let blocked = openings.iter().flatten().any(|o|
-                local_left < o.right() + sw && local_right > o.left - sw
-            );
-            if blocked { continue; }
-            let point = if along_x {
-                [origin[0] + local_left, origin[1], origin[2] + sw]
-            } else {
-                [origin[0], origin[1] + local_left, origin[2] + sw]
-            };
-            chain_points.push(json!({"point": point}));
-        }
-
-        let mut chain_results = Vec::new();
-        let mut start = 0usize;
-        while start + 2 < chain_points.len() {
-            let end = (start + 64).min(chain_points.len());
-            let chunk = &chain_points[start..end];
-            let dimension_args = json!({
-                "view": view_id,
-                "kind": {"chain": {"points": chunk, "direction": "horizontal"}},
-                "offset_mm": 14,
-                "decimals": 0,
-                "dry_run": true
-            });
-            match commands::run("drawing.dimension.add", &dimension_args.to_string()) {
-                Ok(preview) => {
-                    let preview_json: Value = serde_json::from_str(&preview)
-                        .unwrap_or_else(|_| json!({"ответ": preview}));
-                    let mut actual_args = dimension_args.clone();
-                    actual_args["dry_run"] = json!(false);
-                    match commands::run("drawing.dimension.add", &actual_args.to_string()) {
-                        Ok(result) => {
-                            let parsed: Value = serde_json::from_str(&result)
-                                .unwrap_or_else(|_| json!({"ответ": result}));
-                            chain_results.push(json!({
-                                "точек": chunk.len(),
-                                "предварительная_проверка": preview_json,
-                                "размерная_цепочка": parsed
-                            }));
-                        }
-                        Err(error) => chain_results.push(json!({
-                            "точек": chunk.len(),
-                            "предварительная_проверка": preview_json,
-                            "ошибка_добавления": error.to_string()
-                        }))
-                    }
-                }
-                Err(error) => chain_results.push(json!({
-                    "точек": chunk.len(),
-                    "статус": "цепочка пропущена: SolidCraft не подтвердил привязки",
-                    "причина": error.to_string()
-                }))
-            }
-            if end == chain_points.len() { break; }
-            start = end - 1;
-        }
-
-        // Цепочка привязок проёмов: край стены → левая грань проёма →
-        // правая грань проёма → следующий проём → противоположный край стены.
-        let point_at = |position: f64| {
-            if along_x {
-                [origin[0] + position, origin[1], origin[2] + sw]
-            } else {
-                [origin[0], origin[1] + position, origin[2] + sw]
-            }
-        };
-        let mut sorted_openings: Vec<Opening> = openings.iter().flatten().copied().collect();
-        sorted_openings.sort_by(|a, b| a.left.partial_cmp(&b.left).unwrap());
-        let mut opening_chain_points: Vec<Value> = vec![
-            json!({"point": point_at(0.0)})
-        ];
-        for opening in &sorted_openings {
-            opening_chain_points.push(json!({"point": point_at(opening.left)}));
-            opening_chain_points.push(json!({"point": point_at(opening.right())}));
-        }
-        opening_chain_points.push(json!({"point": point_at(wall_length)}));
-
-        let mut opening_chain_result = None;
-        if sorted_openings.len() > 0 {
-            let opening_args = json!({
-                "view": view_id,
-                "kind": {"chain": {"points": opening_chain_points, "direction": "horizontal"}},
-                "offset_mm": 28,
-                "decimals": 0,
-                "dry_run": true
-            });
-            opening_chain_result = Some(match commands::run("drawing.dimension.add", &opening_args.to_string()) {
-                Ok(preview) => {
-                    let preview_json: Value = serde_json::from_str(&preview)
-                        .unwrap_or_else(|_| json!({"ответ": preview}));
-                    let mut actual_args = opening_args.clone();
-                    actual_args["dry_run"] = json!(false);
-                    match commands::run("drawing.dimension.add", &actual_args.to_string()) {
-                        Ok(result) => {
-                            let parsed: Value = serde_json::from_str(&result)
-                                .unwrap_or_else(|_| json!({"ответ": result}));
-                            json!({
-                                "точек": opening_chain_points.len(),
-                                "предварительная_проверка": preview_json,
-                                "размерная_цепочка": parsed
-                            })
-                        }
-                        Err(error) => json!({
-                            "точек": opening_chain_points.len(),
-                            "предварительная_проверка": preview_json,
-                            "ошибка_добавления": error.to_string()
-                        })
-                    }
-                }
-                Err(error) => json!({
-                    "точек": opening_chain_points.len(),
-                    "статус": "цепочка проёмов пропущена: SolidCraft не подтвердил привязки",
-                    "причина": error.to_string()
-                })
-            });
-        }
+        // Координатные цепочки размеров отключены: общий угол нескольких тел
+        // требует явной привязки к рёбрам, а не одной координаты.
+        // Размеры отдельных деталей добавляются выше через drawing.dimension.from_model.
+        let chain_results: Vec<Value> = vec![json!({
+            "статус": "цепочка пропущена",
+            "причина": "для общих углов требуется однозначная привязка к рёбрам"
+        })];
+        let opening_chain_result: Option<Value> = Some(json!({
+            "статус": "цепочка проёмов пропущена",
+            "причина": "для общих углов требуется однозначная привязка к рёбрам"
+        }));
+        let chain_points: Vec<Value> = Vec::new();
+        let opening_chain_points: Vec<Value> = Vec::new();
 
         created.push(json!({
             "лист": sheet_name,
