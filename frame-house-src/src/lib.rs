@@ -2060,7 +2060,7 @@ impl Guest for Plugin {
                 "language": "ru",
                 "units": "mm",
                 "projection": "third",
-                "line_group": 0.5
+                "line_group": "0.5"
             }).to_string())?;
             let walls = if p["create_wall_drawings"].as_bool().unwrap_or(true) {
                 build_wall_drawings(width, depth, stud_width, stud_depth, spacing, corner_posts, [door, window], [rear_door, rear_window], [left_door, left_window], [right_door, right_window])?
