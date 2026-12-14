@@ -1579,7 +1579,6 @@ impl Guest for Plugin {
         let brace_bay_width = number(&p, "brace_bay_width", 1800.0)?;
         let stock_length = number(&p, "stock_length", 6000.0)?;
         let saw_kerf = number(&p, "saw_kerf", 3.0)?;
-        let create_general_drawing = p["create_general_drawing"].as_bool().unwrap_or(true);
         let preflight_only = p["preflight_only"].as_bool().unwrap_or(false);
         let host_call_budget = integer(&p, "host_call_budget", 2000)?;
         if !(100..=10000).contains(&host_call_budget) {
@@ -1752,7 +1751,7 @@ impl Guest for Plugin {
         let estimated_bodies_high = (estimated_members.ceil() * 1.25 + 12.0).ceil() as u64;
         let component_enabled = p["create_component_assembly"].as_bool().unwrap_or(false);
         let exact_enabled = p["run_exact_geometry_checks"].as_bool().unwrap_or(false);
-        let drawings_enabled = create_general_drawing;
+        let drawings_enabled = false;
         // Наклонные стойки строятся эскизным профилем: четыре host-вызова
         // вместо одного solid.box. Разницу учитываем в оценке нагрузки.
         let slope_calls_low = (slope_cut_member_estimate.ceil() as u64) * 3;
@@ -2052,53 +2051,11 @@ impl Guest for Plugin {
         } else {
             json!({"готово":false,"статус":"Создание компонентов отключено пользователем для экономии обращений к API.","деталей":material_parts.len()})
         };
-        let (drawing_created, wall_drawings, detail_drawings, schedule_drawings) = if create_general_drawing {
-            let general = commands::run("drawing.create", &json!({
-                "name": "Каркасный дом — комплект чертежей",
-                "first_sheet_name": "Общий вид",
-                "standard_views": true,
-                "language": "ru",
-                "units": "mm",
-                "projection": "third",
-                "line_group": "0.5"
-            }).to_string())?;
-            let walls = if p["create_wall_drawings"].as_bool().unwrap_or(true) {
-                build_wall_drawings(width, depth, stud_width, stud_depth, spacing, corner_posts, [door, window], [rear_door, rear_window], [left_door, left_window], [right_door, right_window])?
-            } else {
-                Vec::new()
-            };
-            let details = if p["create_detail_drawings"].as_bool().unwrap_or(false) {
-                let mut sheets = build_assembly_detail_drawings(
-                    [door, window], [rear_door, rear_window],
-                    [left_door, left_window], [right_door, right_window],
-                    floor_frame, roof_enabled || shed_roof_enabled, wall_bracing_enabled
-                )?;
-                sheets.extend(build_wide_door_detail_drawings([
-                    ("Передняя стена", "front", door),
-                    ("Задняя стена", "back", rear_door),
-                    ("Левая стена", "left", left_door),
-                    ("Правая стена", "right", right_door),
-                ]));
-                sheets.extend(build_door_opening_detail_drawings([
-                    ("Передняя стена", "front", door),
-                    ("Задняя стена", "back", rear_door),
-                    ("Левая стена", "left", left_door),
-                    ("Правая стена", "right", right_door),
-                ]));
-                sheets.extend(build_node_type_detail_drawings(
-                    &material_parts,
-                    p["node_sheet_offset"].as_u64().unwrap_or(0).min(usize::MAX as u64) as usize,
-                    &component_assembly
-                ));
-                sheets
-            } else {
-                Vec::new()
-            };
-            let schedules = build_material_schedule_drawings(&material_schedule, &component_assembly);
-            (Some(general), walls, details, schedules)
-        } else {
-            (None, Vec::new(), Vec::new(), Vec::new())
-        };
+        // На текущем этапе автоматическое создание чертежей отключено.
+        // Геометрия каркаса строится независимо от документации.
+        let (drawing_created, wall_drawings, detail_drawings, schedule_drawings):
+            (Option<Value>, Vec<Value>, Vec<Value>, Vec<Value>) =
+            (None, Vec::new(), Vec::new(), Vec::new());
 
         let wide_opening_warnings: Vec<Value> = [
             ("Передняя дверь", door),
