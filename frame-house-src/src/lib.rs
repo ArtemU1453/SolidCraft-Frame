@@ -4357,12 +4357,6 @@ fn build_shed_slope_wall_with_openings(
             }
             for layer in 0..support_layers {
                 let layer_depth = sd / support_layers as f64;
-                let (position, span, depth) = if along_x {
-                    (o.left, o.width, layer_depth)
-                } else {
-                    (o.left, o.width, layer_depth)
-                };
-                let _ = (position, span, depth);
                 if along_x {
                     make_box_role(&format!("{tag} — левая опорная стойка — слой {}", layer + 1),
                         "jack_stud", sw, layer_depth, jack_height,
