@@ -181,3 +181,8 @@ IRC PFG ограничен областью применения рисунка;
 - 2021 IRC, R602.7.5 и Table R602.7.5, воспроизведённые в материалах ICC: https://www.iccsafe.org/wp-content/uploads/Session-41-and-67-2021-IRC-Plan-Review.pdf
 - FEMA, 2021 IRC Compilation of Wind Resistant Provisions: https://www.fema.gov/sites/default/files/documents/fema_international-residential-building-code_10152021.pdf
 - Seattle 2021 Residential Code, Figure R602.10.6.3 — Method PFG: https://www.seattle.gov/documents/Departments/SDCI/Codes/SeattleResidentialCode/2021SRCChapter6.pdf
+
+
+## 11. Единицы скорости ветра в интерфейсе (2.13.70)
+
+Пользователь вводит ultimate wind speed в м/с. Перед применением диапазонов IRC 2021 Table R602.7.5 значение переводится во внутренние mph по коэффициенту 1 м/с = 2.2369362920544 mph. Диапазон интерфейса 22.4–80.5 м/с соответствует приблизительно 50–180 mph. Значение по умолчанию 49.2 м/с соответствует приблизительно 110 mph. В нормативной таблице и алгоритме сохраняются исходные американские единицы mph; смена единицы интерфейса не меняет табличную логику.
