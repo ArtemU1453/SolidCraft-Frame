@@ -1,7 +1,7 @@
 {
   "id": "solidcraft-frame",
   "name": "Каркасное строительство",
-  "version": "2.13.46",
+  "version": "2.13.47",
   "description": "Параметрическое проектирование каркасных домов: наружный каркас, проёмы, кровля, чертежи и ведомости.",
   "capabilities": [
     "commands@0.2"
@@ -802,8 +802,12 @@
               "type": "boolean",
               "title": "Добавить затяжки крыши",
               "description": "Горизонтальные связи между стропильными ногами.",
-              "default": true,
-              "x-solidcraft-section": "Затяжки и укосины"
+              "default": false,
+              "x-solidcraft-section": "Затяжки и укосины",
+              "x-solidcraft-visible-when": {
+                "field": "show_advanced_options",
+                "eq": true
+              }
             },
             "collar_tie_width": {
               "type": "number",
@@ -813,8 +817,16 @@
               "maximum": 100,
               "unit": "mm",
               "x-solidcraft-visible-when": {
-                "field": "include_collar_ties",
-                "eq": true
+                "all": [
+                  {
+                    "field": "show_advanced_options",
+                    "eq": true
+                  },
+                  {
+                    "field": "include_collar_ties",
+                    "eq": true
+                  }
+                ]
               }
             },
             "collar_tie_height": {
@@ -825,8 +837,16 @@
               "maximum": 250,
               "unit": "mm",
               "x-solidcraft-visible-when": {
-                "field": "include_collar_ties",
-                "eq": true
+                "all": [
+                  {
+                    "field": "show_advanced_options",
+                    "eq": true
+                  },
+                  {
+                    "field": "include_collar_ties",
+                    "eq": true
+                  }
+                ]
               }
             },
             "include_wall_bracing": {
