@@ -4235,7 +4235,7 @@ fn build_shed_slope_wall_with_openings(
         let left = *position - sw / 2.0;
         let right = *position + sw / 2.0;
         let in_opening = [door, window].iter().flatten()
-            .any(|o| left < o.right() + 2.0 * sw && right > o.left - 2.0 * sw);
+            .any(|o| left < o.right() + (o.full_height_studs as f64 + 1.0) * sw && right > o.left - (o.full_height_studs as f64 + 1.0) * sw);
         if in_opening { continue; }
         let h = local_top(left) - (top_count as f64 + 1.0) * sw;
         if h <= 0.0 {
@@ -4266,9 +4266,9 @@ fn build_shed_slope_wall_with_openings(
                 }
             }
 
-            let header_height = if o.is_door { door_header_height } else { sw };
-            let header_layers = if o.is_door { door_header_layers } else { 1 };
-            let support_layers = if o.is_door { door_support_layers } else { 1 };
+            let header_height = door_header_height;
+            let header_layers = door_header_layers;
+            let support_layers = door_support_layers;
             let jack_height = o.top() - sw;
             if jack_height <= 0.0 {
                 return Err(invalid("shed_roof", format!("Высота проёма «{tag}» недостаточна для опорных стоек.")));
@@ -4293,7 +4293,7 @@ fn build_shed_slope_wall_with_openings(
                 *count += 2; *studs += 2;
             }
 
-            let effective_depth = if o.is_door { door_header_depth } else { sd };
+            let effective_depth = door_header_depth;
             let ply_depth = effective_depth / header_layers as f64;
             let header_length = o.width + 2.0 * sw;
             for layer in 0..header_layers {
@@ -4523,7 +4523,7 @@ fn build_front_wall(
             count, studs, plates, headers)?;
     }
     if let Some(o) = window {
-        add_opening_frame(&format!("{wall_label} — окно"), o, sw, sd, stud_height, spacing, origin, sw, sd, 1, 1,
+        add_opening_frame(&format!("{wall_label} — окно"), o, sw, sd, stud_height, spacing, origin, door_header_height, door_header_depth, door_header_layers, door_support_layers,
             count, studs, plates, headers)?;
     }
     Ok(())
@@ -4677,7 +4677,7 @@ fn build_side_wall_openings(
         let left = *y - sw / 2.0;
         let right = *y + sw / 2.0;
         let blocked = [door, window].iter().flatten()
-            .any(|o| left < o.right() + 2.0 * sw && right > o.left - 2.0 * sw);
+            .any(|o| left < o.right() + (o.full_height_studs as f64 + 1.0) * sw && right > o.left - (o.full_height_studs as f64 + 1.0) * sw);
         if !blocked {
             make_box_role(&format!("{label} — стойка {}", i + 1), "wall_stud", sd, sw, stud_height,
                 [origin[0], origin[1] + left, origin[2] + sw])?;
@@ -4711,7 +4711,7 @@ fn build_side_wall_openings(
                     *count += 1; *studs += 1;
                 }
             }
-            let effective_header_depth = if o.is_door { door_header_depth } else { sd };
+            let effective_header_depth = door_header_depth;
             let ply_depth = effective_header_depth / header_layers as f64;
             let header_length = o.width + 2.0 * sw;
             let header_x = origin[0] + (sd - effective_header_depth) / 2.0;
