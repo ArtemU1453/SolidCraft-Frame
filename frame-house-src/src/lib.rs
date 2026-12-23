@@ -5068,7 +5068,7 @@ fn add_opening_frame(
     }
     let upper_start = o.top() + header_height;
     let upper_end = stud_height + sw;
-    add_cripples(label, label, o.left, o.right(), origin[2] + upper_start, origin[2] + upper_end,
+    add_cripples(label, o.left, o.right(), origin[2] + upper_start, origin[2] + upper_end,
         sw, sd, spacing, origin[1], plans, count, studs)?;
     Ok(())
 }
@@ -5228,7 +5228,7 @@ fn build_side_wall_openings(
 }
 
 fn add_side_cripples(
-    label: &str, scope: &str, left: f64, right: f64, z_start: f64, z_end: f64,
+    label: &str, left: f64, right: f64, z_start: f64, z_end: f64,
     sw: f64, sd: f64, spacing: f64, origin: [f64; 3],
     plans: &mut Vec<PhysicalMemberPlan>, count: &mut u32, studs: &mut u32
 ) -> Result<(), PluginError> {
