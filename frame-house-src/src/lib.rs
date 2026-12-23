@@ -1,6 +1,9 @@
 #![recursion_limit = "256"]
 wit_bindgen::generate!({ path: "wit", world: "command-plugin" });
 
+mod geometry;
+mod wall_layout;
+
 use craft::plugin::commands;
 use craft::plugin::types::{FieldFailure, PluginError};
 use exports::craft::plugin::entry::Guest;
@@ -191,15 +194,7 @@ fn node_type_for_parts(a: &MaterialPart, b: &MaterialPart) -> Option<(&'static s
 // Граф фиксирует топологию периметра по опорным осям здания.
 // Оси привязки проходят по внешнему контуру; они не являются центровыми
 // линиями сечений досок и не заменяют точную проверку геометрии тел.
-#[derive(Clone)]
-struct WallAxisDefinition {
-    id: String,
-    name: String,
-    wall_type: String,
-    start: [f64; 3],
-    end: [f64; 3],
-    height: f64,
-}
+type WallAxisDefinition = crate::wall_layout::WallAxis;
 
 // Универсальная топологическая модель оси стены. На этом этапе связи
 // обнаруживаются только при совпадении концов осей; Т-примыкания,
@@ -220,101 +215,38 @@ fn point_on_wall_segment(point: [f64; 3], wall: &WallAxisDefinition, tolerance: 
 }
 
 fn wall_axis_graph_json(walls: &[WallAxisDefinition]) -> Value {
-    let tolerance = 0.01_f64;
+    // Граф и сегментация используют один расчётный источник.
+    let layout = crate::wall_layout::segments_json(walls);
+    let nodes = layout["узлы_сопряжения"].as_array().cloned().unwrap_or_default();
+    let segments = layout["стеновые_сегменты"].as_array().cloned().unwrap_or_default();
+
     let mut neighbors = vec![BTreeSet::<String>::new(); walls.len()];
     let mut start_nodes = vec![Vec::<String>::new(); walls.len()];
     let mut end_nodes = vec![Vec::<String>::new(); walls.len()];
-    let mut nodes = Vec::<Value>::new();
-    let mut corner_count = 0usize;
-    let mut end_join_count = 0usize;
-    let mut t_count = 0usize;
-    let mut crossing_count = 0usize;
 
-    for i in 0..walls.len() {
-        for j in (i + 1)..walls.len() {
-            let a = &walls[i];
-            let b = &walls[j];
-            if (a.start[2] - b.start[2]).abs() > tolerance
-                || (a.end[2] - b.end[2]).abs() > tolerance { continue; }
-            let av = [a.end[0] - a.start[0], a.end[1] - a.start[1]];
-            let bv = [b.end[0] - b.start[0], b.end[1] - b.start[1]];
-            let al = (av[0] * av[0] + av[1] * av[1]).sqrt();
-            let bl = (bv[0] * bv[0] + bv[1] * bv[1]).sqrt();
-            if al <= tolerance || bl <= tolerance { continue; }
-            let dot = av[0] * bv[0] + av[1] * bv[1];
-            let perpendicular = dot.abs() / (al * bl) <= 0.000001;
-            let (first, second) = if a.id <= b.id { (a.id.clone(), b.id.clone()) } else { (b.id.clone(), a.id.clone()) };
-
-            let endpoints_a = [(true, a.start), (false, a.end)];
-            let endpoints_b = [(true, b.start), (false, b.end)];
-            let mut pair_nodes = Vec::<Value>::new();
-            let non_parallel = (av[0] * bv[1] - av[1] * bv[0]).abs() > tolerance * al.max(bl);
-            if non_parallel {
-            for (a_start, pa) in endpoints_a {
-                if point_on_wall_segment(pa, b, tolerance) {
-                    let at_b_start = ((pa[0]-b.start[0]).powi(2)+(pa[1]-b.start[1]).powi(2)).sqrt() <= tolerance;
-                    let at_b_end = ((pa[0]-b.end[0]).powi(2)+(pa[1]-b.end[1]).powi(2)).sqrt() <= tolerance;
-                    let b_interior = !at_b_start && !at_b_end;
-                    if b_interior {
-                        let node_id = format!("T-{}-{}-{:.2}-{:.2}", first, second, pa[0], pa[1]);
-                        if a_start { start_nodes[i].push(node_id.clone()); } else { end_nodes[i].push(node_id.clone()); }
-                        neighbors[i].insert(b.id.clone()); neighbors[j].insert(a.id.clone());
-                        pair_nodes.push(json!({"узел_id":node_id,"тип_связи":"т_примыкание","стены":[first,second],"координата_привязки_мм":pa,"статус":"топологическая_связь"}));
-                    }
+    for node in &nodes {
+        let ids = node["стены"].as_array().cloned().unwrap_or_default();
+        for a in &ids {
+            for b in &ids {
+                let (Some(a), Some(b)) = (a.as_str(), b.as_str()) else { continue; };
+                if a == b { continue; }
+                if let Some(index) = walls.iter().position(|wall| wall.id == a) {
+                    neighbors[index].insert(b.to_string());
                 }
             }
-            for (b_start, pb) in endpoints_b {
-                if point_on_wall_segment(pb, a, tolerance) {
-                    let at_a_start = ((pb[0]-a.start[0]).powi(2)+(pb[1]-a.start[1]).powi(2)).sqrt() <= tolerance;
-                    let at_a_end = ((pb[0]-a.end[0]).powi(2)+(pb[1]-a.end[1]).powi(2)).sqrt() <= tolerance;
-                    let a_interior = !at_a_start && !at_a_end;
-                    if a_interior {
-                        let node_id = format!("T-{}-{}-{:.2}-{:.2}", first, second, pb[0], pb[1]);
-                        if b_start { start_nodes[j].push(node_id.clone()); } else { end_nodes[j].push(node_id.clone()); }
-                        neighbors[i].insert(b.id.clone()); neighbors[j].insert(a.id.clone());
-                        pair_nodes.push(json!({"узел_id":node_id,"тип_связи":"т_примыкание","стены":[first,second],"координата_привязки_мм":pb,"статус":"топологическая_связь"}));
-                    }
-                }
-            }
+        }
+    }
 
-            }
-
-            // Совпадающие концы сегментов образуют угловой или торцевой узел.
-            for (a_start, pa) in endpoints_a {
-                for (b_start, pb) in endpoints_b {
-                    let distance = ((pa[0]-pb[0]).powi(2)+(pa[1]-pb[1]).powi(2)+(pa[2]-pb[2]).powi(2)).sqrt();
-                    if distance > tolerance { continue; }
-                    let node_id = format!("C-{first}-{second}-{:.2}-{:.2}", (pa[0]+pb[0])/2.0, (pa[1]+pb[1])/2.0);
-                    if a_start { start_nodes[i].push(node_id.clone()); } else { end_nodes[i].push(node_id.clone()); }
-                    if b_start { start_nodes[j].push(node_id.clone()); } else { end_nodes[j].push(node_id.clone()); }
-                    neighbors[i].insert(b.id.clone()); neighbors[j].insert(a.id.clone());
-                    let relation = if perpendicular { corner_count += 1; "угол_90" }
-                        else { end_join_count += 1; "стык_по_концам_осей" };
-                    pair_nodes.push(json!({"узел_id":node_id,"тип_связи":relation,"стены":[first,second],"координата_привязки_мм":pa,"статус":"топологическая_связь"}));
-                }
-            }
-
-            // Пересечение внутренних частей двух сегментов (без касания концов).
-            let denom = av[0]*bv[1] - av[1]*bv[0];
-            if denom.abs() > tolerance {
-                let q = [b.start[0]-a.start[0], b.start[1]-a.start[1]];
-                let ta = (q[0]*bv[1]-q[1]*bv[0])/denom;
-                let tb = (q[0]*av[1]-q[1]*av[0])/denom;
-                if ta > tolerance/al && ta < 1.0-tolerance/al && tb > tolerance/bl && tb < 1.0-tolerance/bl {
-                    let point = [a.start[0]+ta*av[0],a.start[1]+ta*av[1],a.start[2]];
-                    let node_id = format!("X-{}-{}-{:.2}-{:.2}",first,second,point[0],point[1]);
-                    neighbors[i].insert(b.id.clone()); neighbors[j].insert(a.id.clone());
-                    pair_nodes.push(json!({"узел_id":node_id,"тип_связи":"пересечение_осей","стены":[first,second],"координата_привязки_мм":point,"статус":"топологическая_связь"}));
-                }
-            }
-            for node in pair_nodes {
-                match node["тип_связи"].as_str().unwrap_or("") {
-                    "т_примыкание" => t_count += 1,
-                    "пересечение_осей" => crossing_count += 1,
-                    _ => {}
-                }
-                nodes.push(node);
-            }
+    for segment in &segments {
+        let Some(wall_id) = segment["стена_id"].as_str() else { continue; };
+        let Some(index) = walls.iter().position(|wall| wall.id == wall_id) else { continue; };
+        let start_node = segment["узел_начала_id"].as_str().unwrap_or("");
+        let end_node = segment["узел_конца_id"].as_str().unwrap_or("");
+        if !start_node.starts_with("END-") {
+            start_nodes[index].push(start_node.to_string());
+        }
+        if !end_node.starts_with("END-") {
+            end_nodes[index].push(end_node.to_string());
         }
     }
 
@@ -325,137 +257,35 @@ fn wall_axis_graph_json(walls: &[WallAxisDefinition]) -> Value {
         "соседние_стены": neighbors[index].iter().cloned().collect::<Vec<_>>(),
         "узел_начала_id": start_nodes[index], "узел_конца_id": end_nodes[index]
     })).collect();
+
+    let compatible_nodes: Vec<Value> = nodes.iter().map(|node| {
+        let mut value = node.clone();
+        value["координата_привязки_мм"] = node["координата_мм"].clone();
+        value["статус"] = json!("топологическая_связь");
+        if let Some(object) = value.as_object_mut() { object.remove("координата_мм"); }
+        value
+    }).collect();
+
     let exterior_count = walls.iter().filter(|wall| wall.wall_type == "наружная").count();
+    let count_relation = |relation: &str| compatible_nodes.iter()
+        .filter(|node| node["тип_связи"].as_str() == Some(relation)).count();
     json!({
-        "схема": 3, "тип_графа":"граф_осей_стен", "единицы":"мм",
-        "стены":wall_items, "узлы_сопряжения":nodes,
+        "схема": 4, "тип_графа":"граф_осей_стен", "единицы":"мм",
+        "стены":wall_items, "узлы_сопряжения":compatible_nodes,
+        "модель_сегментов":layout,
         "сводка":{"всего_стен":walls.len(),"наружных_стен":exterior_count,
             "внутренних_перегородок":walls.len().saturating_sub(exterior_count),
-            "угловых_связей":corner_count,"стыков_по_концам_осей":end_join_count,
-            "т_примыканий":t_count,"пересечений_осей":crossing_count},
+            "угловых_связей":count_relation("угол_90"),
+            "стыков_по_концам_осей":count_relation("стык_по_концам_осей"),
+            "т_примыканий":count_relation("т_примыкание"),
+            "пересечений_осей":count_relation("пересечение_осей")},
         "ограничения":[
-            "Топология определяется в плане XY при совпадении высотных отметок с допуском 0,01 мм.",
-            "Т-узлы распознаются, если конец одной оси попадает на внутреннюю часть другой оси.",
-            "Пересечения распознаются для внутренних частей двух сегментов; коллинеарные наложения не классифицируются.",
-            "Классификация узлов не создаёт физические усиления и не подтверждает крепёж или несущую способность."
+            "Граф стен и список сегментов формируются одной топологической моделью.",
+            "Т-узлы распознаются по пересечению конца одной оси с внутренней частью другой.",
+            "Пересечения распознаются в плане XY при совпадении высотных отметок; коллинеарные наложения требуют отдельной диагностики.",
+            "Топологическая связь не означает, что физическое сопряжение или передача нагрузки уже сформированы."
         ]
     })
-}
-
-// Для текущего генератора задаётся прямоугольный периметр четырьмя сегментами.
-// Универсальный построитель графа отделён от этой конкретной схемы.
-fn wall_joint_work_register(graph: &Value) -> Value {
-    let nodes = graph["узлы_сопряжения"].as_array().cloned().unwrap_or_default();
-    let items: Vec<Value> = nodes.iter().map(|node| {
-        let relation = node["тип_связи"].as_str().unwrap_or("неизвестный_узел");
-        let priority = match relation {
-            "т_примыкание" => "высокий",
-            "пересечение_осей" => "высокий",
-            "угол_90" => "высокий",
-            _ => "обычный"
-        };
-        json!({
-            "узел_id": node["узел_id"],
-            "тип_связи": node["тип_связи"],
-            "стены": node["стены"],
-            "координата_привязки_мм": node["координата_привязки_мм"],
-            "приоритет_проработки": priority,
-            "конструктивный_статус": "требует_физического_усиления_и_проверки",
-            "проверка_крепежа": "не_выполнена",
-            "монтажный_чертёж": "не_сформирован"
-        })
-    }).collect();
-    json!({
-        "версия_реестра": 1,
-        "количество_узлов": items.len(),
-        "узлы": items,
-        "ограничение": "Реестр фиксирует задания на конструктивную проработку. Он не создаёт усиления, не назначает крепёж и не подтверждает несущую способность."
-    })
-}
-
-// C20: паспорт детализации каждого топологического узла. Это перечень проектных
-// кандидатов, а не генератор физических деталей и не расчёт крепежа.
-fn wall_joint_detail_packages(graph: &Value) -> Value {
-    let nodes = graph["узлы_сопряжения"].as_array().cloned().unwrap_or_default();
-    let mut seen = BTreeSet::<String>::new();
-    let mut packages = Vec::<Value>::new();
-
-    for node in nodes {
-        let node_id = node["узел_id"].as_str().unwrap_or("").to_string();
-        if node_id.is_empty() || !seen.insert(node_id.clone()) { continue; }
-        let relation = node["тип_связи"].as_str().unwrap_or("неизвестный_узел");
-        let (title, candidate_roles, note) = match relation {
-            "угол_90" => (
-                "Угловое сопряжение стен",
-                vec!["corner_support_stud", "blocking"],
-                "Проверить взаимное положение стоек двух стен, опорную ширину и необходимость блокировок."
-            ),
-            "т_примыкание" => (
-                "Т-образное примыкание перегородки",
-                vec!["partition_support_stud", "blocking"],
-                "Проверить опирание торца перегородки, передачу нагрузки и непрерывность обвязок основной стены."
-            ),
-            "пересечение_осей" => (
-                "Пересечение стен",
-                vec!["crossing_support_stud", "blocking"],
-                "Определить приоритет стены, физическую раскладку стоек и устранить конфликтующие объёмы."
-            ),
-            "стык_по_концам_осей" => (
-                "Торцевой стык стен",
-                vec!["splice_backing", "blocking"],
-                "Проверить стыковочную накладку или опорную стойку и схему передачи усилий."
-            ),
-            _ => (
-                "Не классифицированное сопряжение",
-                vec!["manual_detail_required"],
-                "Требуется ручная классификация и конструктивная проработка."
-            )
-        };
-        packages.push(json!({
-            "пакет_id": format!("SCF-JOINT-PKG-{}", node_id),
-            "узел_id": node_id,
-            "наименование": title,
-            "тип_связи": relation,
-            "стены": node["стены"],
-            "координата_привязки_мм": node["координата_привязки_мм"],
-            "кандидатные_роли_деталей": candidate_roles,
-            "количество_деталей": null,
-            "спецификация_материала": "не_рассчитана",
-            "геометрическое_размещение": "не_выполнено",
-            "проверка_дубликатов": "уникальность_пакета_по_узел_id",
-            "монтажный_чертёж": "не_сформирован",
-            "следующее_действие": note,
-            "статус": "задание_на_детализацию"
-        }));
-    }
-
-    json!({
-        "версия_реестра": 1,
-        "количество_пакетов": packages.len(),
-        "пакеты": packages,
-        "ограничения": [
-            "Пакеты формируются по уникальному ID топологического узла.",
-            "Кандидатные роли не являются созданными телами и не включаются в ведомость пиломатериалов.",
-            "Количество, сечение, длина и объём материалов не рассчитываются до определения геометрии деталей.",
-            "Крепёж, несущая способность и монтажные чертежи не назначаются автоматически."
-        ]
-    })
-}
-
-fn perimeter_wall_graph_json(width: f64, depth: f64, wall_height: f64, internal_walls: &[WallAxisDefinition]) -> Value {
-    let walls = vec![
-        WallAxisDefinition { id: "W1".to_string(), name: "Передняя стена".to_string(), wall_type: "наружная".to_string(),
-            start: [0.0, 0.0, 0.0], end: [width, 0.0, 0.0], height: wall_height },
-        WallAxisDefinition { id: "W2".to_string(), name: "Задняя стена".to_string(), wall_type: "наружная".to_string(),
-            start: [0.0, depth, 0.0], end: [width, depth, 0.0], height: wall_height },
-        WallAxisDefinition { id: "W3".to_string(), name: "Левая стена".to_string(), wall_type: "наружная".to_string(),
-            start: [0.0, 0.0, 0.0], end: [0.0, depth, 0.0], height: wall_height },
-        WallAxisDefinition { id: "W4".to_string(), name: "Правая стена".to_string(), wall_type: "наружная".to_string(),
-            start: [width, 0.0, 0.0], end: [width, depth, 0.0], height: wall_height }
-    ];
-    let mut all_walls = walls;
-    all_walls.extend_from_slice(internal_walls);
-    wall_axis_graph_json(&all_walls)
 }
 
 // C27: адресный реестр геометрических кандидатов опирания дверных перемычек.
@@ -1734,7 +1564,9 @@ impl Guest for Plugin {
             }
         }
 
-        let side_length = depth - 2.0 * stud_depth;
+        let perimeter_layout = crate::wall_layout::RectangularPerimeterLayout::new(width, depth, stud_depth)
+            .ok_or_else(|| invalid("wall_layout", "Толщина наружной стены не помещается в габариты прямоугольного периметра."))?;
+        let side_length = perimeter_layout.side_wall_length;
         let assign_full_height = |opening: Option<Opening>| -> Option<Opening> {
             opening.map(|mut o| { o.full_height_studs = required_full_height_studs(o.width, ultimate_wind_speed_mph, wind_exposure).unwrap_or(1); o })
         };
@@ -1767,7 +1599,7 @@ impl Guest for Plugin {
 
         // C22: предварительная оценка до первого создания тела. Это диапазон,
         // а не счётчик фактических host calls: стоимость зависит от реализации SolidCraft.
-        let side_length_estimate = depth - 2.0 * stud_depth;
+        let side_length_estimate = perimeter_layout.side_wall_length;
         let mut estimated_members = 2.0 * ((width / spacing).ceil() + 1.0)
             + 2.0 * ((side_length_estimate / spacing).ceil() + 1.0)
             + 4.0 * (top_plates as f64 + 1.0)
@@ -1886,6 +1718,39 @@ impl Guest for Plugin {
             count += roof_members;
         }
 
+        // Общая осевая модель для физических примыканий: наружный периметр
+        // плюс внутренние перегородки. Оси наружных стен совпадают с их
+        // наружными гранями; внутренний торец ветви поэтому смещается на sd.
+        let mut physical_wall_axes = vec![
+            WallAxisDefinition { id: "W1".to_string(), name: "Передняя стена".to_string(), wall_type: "наружная".to_string(), start: [0.0, 0.0, 0.0], end: [width, 0.0, 0.0], height: wall_height },
+            WallAxisDefinition { id: "W2".to_string(), name: "Задняя стена".to_string(), wall_type: "наружная".to_string(), start: [0.0, depth, 0.0], end: [width, depth, 0.0], height: wall_height },
+            WallAxisDefinition { id: "W3".to_string(), name: "Левая стена".to_string(), wall_type: "наружная".to_string(), start: [0.0, stud_depth, 0.0], end: [0.0, depth - stud_depth, 0.0], height: wall_height },
+            WallAxisDefinition { id: "W4".to_string(), name: "Правая стена".to_string(), wall_type: "наружная".to_string(), start: [width, stud_depth, 0.0], end: [width, depth - stud_depth, 0.0], height: wall_height },
+        ];
+        physical_wall_axes.extend(internal_walls.iter().cloned());
+
+        let wall_topology = crate::wall_layout::segments_json(&physical_wall_axes);
+        // Единый типизированный список физических участков формируется сразу
+        // для наружного периметра и внутренних перегородок. Наружные построители
+        // будут переведены на эти записи следующим этапом; внутренние уже используют их.
+        let physical_wall_segments = crate::wall_layout::physical_wall_segments(
+            &physical_wall_axes, &wall_topology, stud_depth
+        );
+
+        // Фактическая длина всех четырёх наружных стен теперь берётся из
+        // общего списка физических сегментов, а не повторно из параметров контура.
+        let physical_wall_length = |wall_id: &str| -> Result<f64, PluginError> {
+            let wall = physical_wall_axes.iter().find(|wall| wall.id == wall_id)
+                .ok_or_else(|| invalid("wall_layout", format!("Не найдена ось наружной стены {wall_id}.")))?;
+            crate::wall_layout::physical_wall_axis_from_segments(wall, &physical_wall_segments)
+                .map(|segment| segment.length)
+                .ok_or_else(|| invalid("wall_layout", format!("Не удалось собрать непрерывную физическую ось наружной стены {wall_id}.")))
+        };
+        let front_physical_length = physical_wall_length("W1")?;
+        let rear_physical_length = physical_wall_length("W2")?;
+        let left_physical_length = physical_wall_length("W3")?;
+        let right_physical_length = physical_wall_length("W4")?;
+
         // При односкатной крыше торцевая высокая опорная стена должна
         // доходить до отметки верхнего края ската. Низкая сторона остаётся
         // на базовой отметке wall_height.
@@ -1895,19 +1760,19 @@ impl Guest for Plugin {
         } else { wall_height };
 
         if shed_roof_enabled && shed_roof_direction == "по ширине X" {
-            build_shed_slope_wall_with_openings("Передняя стена", width, true, [0.0, 0.0, 0.0],
+            build_shed_slope_wall_with_openings("Передняя стена", front_physical_length, true, [0.0, 0.0, 0.0],
                 wall_height, shed_roof_rise, stud_width, stud_depth, spacing, top_plates, corner_posts,
                 door, window, door_header_height, door_header_depth, door_header_layers, door_support_layers,
                 &mut count, &mut studs, &mut plates, &mut headers)?;
-            build_shed_slope_wall_with_openings("Задняя стена", width, true, [0.0, depth - stud_depth, 0.0],
+            build_shed_slope_wall_with_openings("Задняя стена", rear_physical_length, true, [0.0, depth - stud_depth, 0.0],
                 wall_height, shed_roof_rise, stud_width, stud_depth, spacing, top_plates, corner_posts,
                 rear_door, rear_window, door_header_height, door_header_depth, door_header_layers, door_support_layers,
                 &mut count, &mut studs, &mut plates, &mut headers)?;
         } else {
-            build_front_wall("Передняя стена", width, front_wall_height, stud_width, stud_depth, spacing, top_plates,
+            build_front_wall("Передняя стена", front_physical_length, front_wall_height, stud_width, stud_depth, spacing, top_plates,
                 corner_posts, [0.0, 0.0, 0.0], door, window, door_header_height, door_header_depth, door_header_layers, door_support_layers,
                 &mut count, &mut studs, &mut plates, &mut headers)?;
-            build_front_wall("Задняя стена", width, rear_wall_height, stud_width, stud_depth, spacing, top_plates,
+            build_front_wall("Задняя стена", rear_physical_length, rear_wall_height, stud_width, stud_depth, spacing, top_plates,
                 corner_posts, [0.0, depth - stud_depth, 0.0], rear_door, rear_window, door_header_height, door_header_depth, door_header_layers, door_support_layers,
                 &mut count, &mut studs, &mut plates, &mut headers)?;
         }
@@ -1917,21 +1782,21 @@ impl Guest for Plugin {
             wall_height + shed_roof_rise
         } else { wall_height };
         if shed_roof_enabled && shed_roof_direction == "по глубине Y" {
-            let side_start_height = wall_height + shed_roof_rise * stud_depth / depth;
+            let side_start_height = wall_height + shed_roof_rise * perimeter_layout.side_wall_start_y / depth;
             let side_rise = shed_roof_rise * side_length / depth;
-            build_shed_slope_wall_with_openings("Левая стена", side_length, false, [0.0, stud_depth, 0.0],
+            build_shed_slope_wall_with_openings("Левая стена", left_physical_length, false, [perimeter_layout.left_side_x, perimeter_layout.side_wall_start_y, 0.0],
                 side_start_height, side_rise, stud_width, stud_depth, spacing, top_plates, corner_posts,
                 left_door, left_window, door_header_height, door_header_depth, door_header_layers, door_support_layers,
                 &mut count, &mut studs, &mut plates, &mut headers)?;
-            build_shed_slope_wall_with_openings("Правая стена", side_length, false, [width - stud_depth, stud_depth, 0.0],
+            build_shed_slope_wall_with_openings("Правая стена", right_physical_length, false, [perimeter_layout.right_side_x, perimeter_layout.side_wall_start_y, 0.0],
                 side_start_height, side_rise, stud_width, stud_depth, spacing, top_plates, corner_posts,
                 right_door, right_window, door_header_height, door_header_depth, door_header_layers, door_support_layers,
                 &mut count, &mut studs, &mut plates, &mut headers)?;
         } else {
-            build_side_wall_openings("Левая стена", side_length, left_wall_height, stud_width, stud_depth, spacing,
+            build_side_wall_openings("Левая стена", left_physical_length, left_wall_height, stud_width, stud_depth, spacing,
                 top_plates, corner_posts, [0.0, stud_depth, 0.0], left_door, left_window, door_header_height, door_header_depth, door_header_layers, door_support_layers,
                 &mut count, &mut studs, &mut plates, &mut headers)?;
-            build_side_wall_openings("Правая стена", side_length, right_wall_height, stud_width, stud_depth, spacing,
+            build_side_wall_openings("Правая стена", right_physical_length, right_wall_height, stud_width, stud_depth, spacing,
                 top_plates, corner_posts, [width - stud_depth, stud_depth, 0.0], right_door, right_window, door_header_height, door_header_depth, door_header_layers, door_support_layers,
                 &mut count, &mut studs, &mut plates, &mut headers)?;
         }
@@ -1940,6 +1805,44 @@ impl Guest for Plugin {
         // Поддерживаются только оси, параллельные X или Y; диагональные стены
         // отклоняются до создания тел, чтобы не выдавать осевые коробки за повёрнутую геометрию.
         let mut internal_wall_count = 0u32;
+        let mut internal_t_ends_trimmed = 0u32;
+        // Узлы с тремя и более стенами пока не имеют утверждённой деревянной
+        // раскладки. Не позволяем генератору молча оставить в них наложение
+        // цельных обвязок или придумать приоритет только по порядку стен.
+        if let Some(nodes) = wall_topology["узлы_сопряжения"].as_array() {
+            for node in nodes {
+                let incident = node["стены"].as_array().cloned().unwrap_or_default();
+                let has_internal_wall = incident.iter().filter_map(Value::as_str)
+                    .any(|id| internal_walls.iter().any(|wall| wall.id == id));
+                let incident_count = node["количество_стен"].as_u64().unwrap_or(0);
+                if has_internal_wall && incident_count > 2 {
+                    let ids = incident.iter().filter_map(Value::as_str).collect::<Vec<_>>().join(", ");
+                    let point = node["координата_мм"].as_array().map(|values| {
+                        let x = values.get(0).and_then(Value::as_f64).unwrap_or(0.0);
+                        let y = values.get(1).and_then(Value::as_f64).unwrap_or(0.0);
+                        format!("X={x:.1} мм, Y={y:.1} мм")
+                    }).unwrap_or_else(|| "координата неизвестна".to_string());
+                    let kind = node["геометрический_тип_узла"].as_str().unwrap_or("многолучевой узел");
+                    return Err(invalid(
+                        "internal_walls",
+                        format!(
+                            "Узел {} ({}) включает стены {}. Физическая раскладка узлов с тремя и более стенами пока не реализована; измените оси, чтобы получить отдельные Т- или L-примыкания.",
+                            kind, point, ids
+                        )
+                    ));
+                }
+            }
+        }
+
+        if let Some((wall_a, wall_b, kind, point)) = internal_wall_axis_conflict(&physical_wall_axes) {
+            return Err(invalid(
+                "internal_walls",
+                format!(
+                    "Перегородки {} и {}: обнаружено {} в точке X={:.1} мм, Y={:.1} мм. Физическая раскладка такого узла пока не реализована; измените оси так, чтобы получить однозначное Т- или L-примыкание без наложения сегментов.",
+                    wall_a, wall_b, kind, point[0], point[1]
+                )
+            ));
+        }
         for wall in &internal_walls {
             let dx = wall.end[0] - wall.start[0];
             let dy = wall.end[1] - wall.start[1];
@@ -1964,8 +1867,15 @@ impl Guest for Plugin {
                     wall.name
                 )));
             }
+            let physical_segment = crate::wall_layout::physical_wall_axis_from_segments(
+                wall, &physical_wall_segments
+            ).ok_or_else(|| invalid("internal_walls", format!(
+                "Для перегородки «{}» не удалось собрать непрерывную физическую ось из сегментов общей модели стен.", wall.name
+            )))?;
+            internal_t_ends_trimmed += physical_segment.ends.joint_low as u32
+                + physical_segment.ends.joint_high as u32;
             build_internal_partition(
-                wall, along_x, stud_width, stud_depth, spacing, top_plates,
+                wall, along_x, stud_width, stud_depth, spacing, top_plates, physical_segment,
                 &mut count, &mut studs, &mut plates
             )?;
             internal_wall_count += 1;
@@ -2123,11 +2033,39 @@ impl Guest for Plugin {
         let door_header_geometry_register = door_header_layer_geometry_register(&material_parts);
         let door_header_schedule = door_header_material_schedule(&material_parts, stock_length);
         let joint_schedule = assembly_joint_schedule_json();
-        let wall_graph = perimeter_wall_graph_json(width, depth, wall_height, &internal_walls);
+        let wall_graph = wall_axis_graph_json(&physical_wall_axes);
         let wall_joint_register = wall_joint_work_register(&wall_graph);
         let wall_joint_detail_register = wall_joint_detail_packages(&wall_graph);
+        let physical_member_registry = physical_member_registry_json(
+            &material_parts, &physical_wall_axes, &physical_wall_segments
+        );
+        let mut physical_member_registry_metadata = physical_member_registry.clone();
+        let registry_detail_counts = if let Some(details) = physical_member_registry_metadata["детали"].as_array_mut() {
+            let total = details.len();
+            details.truncate(60);
+            Some((total, total.saturating_sub(details.len())))
+        } else { None };
+        if let Some((total, omitted)) = registry_detail_counts {
+            physical_member_registry_metadata["всего_деталей"] = json!(total);
+            physical_member_registry_metadata["деталей_не_поместилось"] = json!(omitted);
+        }
+        let physical_wall_segment_register = json!({
+            "количество":physical_wall_segments.len(),
+            "сегменты":physical_wall_segments.iter().map(|segment| json!({
+                "сегмент_id":segment.segment_id,
+                "стена_id":segment.wall_id,
+                "начало_мм":segment.start,
+                "конец_мм":segment.end,
+                "длина_мм":segment.length,
+                "узел_начала_id":segment.node_start_id,
+                "узел_конца_id":segment.node_end_id,
+                "статус":segment.layout_status,
+            })).collect::<Vec<_>>(),
+        });
         let mut material_metadata = json!({
-            "schema": 19,
+            "schema": 20,
+            "единый_реестр_физических_деталей": physical_member_registry_metadata.clone(),
+            "реестр_физических_сегментов_стен": physical_wall_segment_register.clone(),
             "реестр_опирания_дверных_перемычек": door_support_register.clone(),
             "реестр_геометрического_опирания_слоёв_перемычек": door_header_geometry_register.clone(),
             "спецификация_дверных_перемычек": door_header_schedule.clone(),
@@ -2249,6 +2187,8 @@ impl Guest for Plugin {
                 "проёмы_шире_2000мм": wide_opening_warnings,
                 "примечание": "Для проёмов шире 2000 мм текущая геометрия формирует обычную перемычку по существующей схеме. Сечение, число слоёв, опирание и несущая способность перемычки автоматически не рассчитываются. До строительства требуется отдельный конструктивный расчёт."
             },
+            "единый_реестр_физических_деталей": physical_member_registry,
+            "реестр_физических_сегментов_стен": physical_wall_segment_register,
             "ведомость_пиломатериалов": material_schedule,
             "реестр_крепёжных_узлов": material_schedule["реестр_крепёжных_узлов"].clone(),
             "ведомость_монтажных_узлов": joint_schedule,
@@ -2279,7 +2219,8 @@ impl Guest for Plugin {
             "правый_оконный_проём": right_window.is_some(),
             "стен": 4 + internal_wall_count,
             "внутренних_перегородок_создано": internal_wall_count,
-            "примечание": "Дверные и оконные проёмы с усилением доступны на всех четырёх стенах."
+            "торцов_перегородок_согласовано_по_т_примыканиям": internal_t_ends_trimmed,
+            "примечание": "Дверные и оконные проёмы с усилением доступны на всех четырёх стенах. Внутренние ортогональные Т-примыкания одинаковой высоты: основная стена непрерывна, ветвь заканчивается у её грани; торцевые стойки ветви не дублируют стойки основной стены."
         }).to_string())
     }
 }
@@ -4090,9 +4031,11 @@ fn build_shed_roof(
     };
     // Базовая ось задаёт нижнюю кромку стропила; locate ставит нижнюю
     // середину сечения точно на неё. Опорные пятки формируются отдельным Boolean-вырезом.
-    let extended_span = span + 2.0 * overhang;
-    let extended_rise = rise * (1.0 + 2.0 * overhang / span);
-    let slope = rise / span;
+    let roof_plane = crate::geometry::SlopePlane::new(span, rise, wall_height)
+        .ok_or_else(|| invalid("shed_roof", "Невозможно построить плоскость односкатной крыши: проверьте пролёт и подъём."))?;
+    let extended_start = -overhang;
+    let extended_end = span + overhang;
+    let slope = roof_plane.slope();
     // У высокой опоры глубина получается вдвое больше из-за общего
     // вертикального смещения прямого стропила; поэтому базовый сдвиг
     // ограничен 1/8 сечения, а суммарный высокий запил — 1/4.
@@ -4105,7 +4048,7 @@ fn build_shed_roof(
         )));
     }
     let notch_depth = slope * seat_length;
-    let rafter_length = (extended_span.powi(2) + extended_rise.powi(2)).sqrt();
+    let rafter_length = roof_plane.length_between(extended_start, extended_end);
     let sketch = "Траектории стропил односкатной крыши";
     commands::run("sketch.create", &json!({"plane":"XY","name":sketch}).to_string())?;
     commands::run("sketch.options", &json!({"sketch_3d":true}).to_string())?;
@@ -4113,12 +4056,12 @@ fn build_shed_roof(
     for (index, position) in positions.iter().enumerate() {
         let (base_start, base_end) = if direction == "по ширине X" {
             let y = position - overhang;
-            ([-overhang, y, wall_height - rise * overhang / width - notch_depth],
-             [width + overhang, y, wall_height + rise + rise * overhang / width - notch_depth])
+            ([-overhang, y, roof_plane.height_at(-overhang) - notch_depth],
+             [width + overhang, y, roof_plane.height_at(width + overhang) - notch_depth])
         } else {
             let x = position - overhang;
-            ([x, -overhang, wall_height - rise * overhang / depth - notch_depth],
-             [x, depth + overhang, wall_height + rise + rise * overhang / depth - notch_depth])
+            ([x, -overhang, roof_plane.height_at(-overhang) - notch_depth],
+             [x, depth + overhang, roof_plane.height_at(depth + overhang) - notch_depth])
         };
         let start = base_start;
         let end = base_end;
@@ -4536,7 +4479,9 @@ fn build_shed_slope_wall_with_openings(
     door_header_layers: u32, door_support_layers: u32,
     count: &mut u32, studs: &mut u32, plates: &mut u32, headers: &mut u32
 ) -> Result<(), PluginError> {
-    let local_top = |position: f64| base_height + rise * (position / length).clamp(0.0, 1.0);
+    let slope_plane = crate::geometry::SlopePlane::new(length, rise, base_height)
+        .ok_or_else(|| invalid("shed_roof", format!("Невозможно определить плоскость верхней обвязки стены «{label}».")))?;
+    let local_top = |position: f64| slope_plane.height_at(position.clamp(0.0, length));
     let box_at = |name: &str, role: &'static str, position: f64, span: f64, depth: f64,
                   height: f64, z: f64| -> Result<(), PluginError> {
         if along_x {
@@ -4753,19 +4698,67 @@ fn build_floor_frame(
     Ok(())
 }
 
+// Возвращает длину подрезки каждого конца внутренней перегородки.
+// Для внутренней стены-хозяина ось проходит по середине сечения, поэтому
+// ветвь заканчивается на грани после sd/2. Ось наружной стены задана по
+// наружной грани здания, поэтому ветвь должна доходить до внутренней грани
+// стены: отступ равен полной толщине sd.
+// Проверяет пересечения двух внутренних ортогональных осей в середине сегментов.
+// Генератор пока не умеет разрезать обвязки и стойки в таком узле; лучше явно
+// остановить построение, чем молча создать две наложенные стены.
+fn internal_wall_axis_conflict(walls: &[WallAxisDefinition]) -> Option<(String, String, String, [f64; 2])> {
+    for (index, a) in walls.iter().enumerate().filter(|(_, wall)| wall.wall_type == "внутренняя") {
+        let ar = [a.end[0] - a.start[0], a.end[1] - a.start[1]];
+        let al = ar[0].hypot(ar[1]);
+        if al <= 0.01 { continue; }
+        for b in walls.iter().skip(index + 1).filter(|wall| wall.wall_type == "внутренняя") {
+            if (a.height - b.height).abs() > 0.01 { continue; }
+            let br = [b.end[0] - b.start[0], b.end[1] - b.start[1]];
+            let bl = br[0].hypot(br[1]);
+            if bl <= 0.01 { continue; }
+            let cross = ar[0] * br[1] - ar[1] * br[0];
+            let dot = ar[0] * br[0] + ar[1] * br[1];
+            if cross.abs() <= 1e-6 * (al * bl).max(1.0) {
+                // Проверяем коллинеарность и длину общего участка проекцией на ось A.
+                let offset = ((b.start[0] - a.start[0]) * ar[1]
+                    - (b.start[1] - a.start[1]) * ar[0]).abs() / al;
+                if offset > 0.1 { continue; }
+                let unit = [ar[0] / al, ar[1] / al];
+                let project = |p: [f64; 3]| (p[0] - a.start[0]) * unit[0] + (p[1] - a.start[1]) * unit[1];
+                let b0 = project(b.start);
+                let b1 = project(b.end);
+                let overlap_start = 0.0_f64.max(b0.min(b1));
+                let overlap_end = al.min(b0.max(b1));
+                if overlap_end - overlap_start > 0.1 {
+                    let point = [a.start[0] + unit[0] * overlap_start, a.start[1] + unit[1] * overlap_start];
+                    return Some((a.id.clone(), b.id.clone(), "коллинеарное наложение".to_string(), point));
+                }
+            } else {
+                let t = ((b.start[0] - a.start[0]) * br[1] - (b.start[1] - a.start[1]) * br[0]) / cross;
+                let u = ((b.start[0] - a.start[0]) * ar[1] - (b.start[1] - a.start[1]) * ar[0]) / cross;
+                if t > 0.001 && t < 0.999 && u > 0.001 && u < 0.999 {
+                    let point = [a.start[0] + t * ar[0], a.start[1] + t * ar[1]];
+                    let perpendicular = dot.abs() <= 1e-6 * (al * bl).max(1.0);
+                    let kind = if perpendicular { "крестовое пересечение" } else { "внутреннее пересечение осей" };
+                    return Some((a.id.clone(), b.id.clone(), kind.to_string(), point));
+                }
+            }
+        }
+    }
+    None
+}
+
 fn build_internal_partition(
     wall: &WallAxisDefinition, along_x: bool, sw: f64, sd: f64,
-    spacing: f64, top_count: u32,
+    spacing: f64, top_count: u32, physical_segment: crate::wall_layout::PhysicalWallSegment,
     count: &mut u32, studs: &mut u32, plates: &mut u32
 ) -> Result<(), PluginError> {
-    let length = if along_x {
-        (wall.end[0] - wall.start[0]).abs()
-    } else {
-        (wall.end[1] - wall.start[1]).abs()
-    };
+    let length = physical_segment.length;
+    if length <= 2.0 * sw { return Err(invalid("internal_walls", format!("После учёта сопряжений физический сегмент {} стены «{}» слишком короткий.", physical_segment.segment_id, wall.name))); }
     let stud_height = wall.height - (top_count as f64 + 1.0) * sw;
-    let base_x = wall.start[0].min(wall.end[0]);
-    let base_y = wall.start[1].min(wall.end[1]);
+    let base_x = physical_segment.start[0].min(physical_segment.end[0]);
+    let base_y = physical_segment.start[1].min(physical_segment.end[1]);
+    let physical_ends = physical_segment.ends;
     let (plate_length, plate_width, plate_corner) = if along_x {
         (length, sd, [base_x, base_y - sd / 2.0, 0.0])
     } else {
@@ -4791,7 +4784,9 @@ fn build_internal_partition(
         *plates += 1;
     }
 
-    let positions = stud_positions(length, sw, spacing);
+    let mut positions = stud_positions(length, sw, spacing);
+    if physical_ends.joint_low && !positions.is_empty() { positions.remove(0); }
+    if physical_ends.joint_high && !positions.is_empty() { positions.pop(); }
     for (index, position) in positions.iter().enumerate() {
         let (stud_length, stud_width, corner) = if along_x {
             (sw, sd, [base_x + position - sw / 2.0, base_y - sd / 2.0, sw])
@@ -4834,8 +4829,15 @@ fn build_front_wall(
 
     let mut positions = stud_positions(length, sw, spacing);
     if corner_posts {
-        positions.push(sw / 2.0);
-        positions.push(length - sw / 2.0);
+        // Передняя/задняя стены непрерывны по ширине; боковые стены
+        // заканчиваются у их наружных граней. Вторая стойка в плоскости
+        // непрерывной стены формирует деревянную опорную полку угла.
+        positions.extend([
+            sw / 2.0,
+            1.5 * sw,
+            length - 1.5 * sw,
+            length - sw / 2.0
+        ]);
     }
     positions.sort_by(|a, b| a.partial_cmp(b).unwrap());
     positions.dedup_by(|a, b| (*a - *b).abs() < 0.1);
@@ -4846,7 +4848,14 @@ fn build_front_wall(
         let inside_opening = [door, window].iter().flatten()
             .any(|o| left < o.right() + (o.full_height_studs as f64 + 1.0) * sw && right > o.left - (o.full_height_studs as f64 + 1.0) * sw);
         if !inside_opening {
-            make_box_role(&format!("{wall_label} — стойка {}", i + 1), "wall_stud", sw, sd, stud_height,
+            let near_corner_backer = corner_posts
+                && ((*x - 1.5 * sw).abs() < 0.1 || (*x - (length - 1.5 * sw)).abs() < 0.1);
+            let member_name = if near_corner_backer {
+                format!("{wall_label} — угловая опорная стойка {}", i + 1)
+            } else {
+                format!("{wall_label} — стойка {}", i + 1)
+            };
+            make_box_role(&member_name, "wall_stud", sw, sd, stud_height,
                 [origin[0] + left, origin[1], origin[2] + sw])?;
             *count += 1; *studs += 1;
         }
@@ -5088,18 +5097,7 @@ fn add_side_cripples(
 }
 
 fn stud_positions(length: f64, stud_width: f64, spacing: f64) -> Vec<f64> {
-    let mut result = Vec::new();
-    let start = stud_width / 2.0;
-    let end = length - stud_width / 2.0;
-    let mut position = start;
-    while position <= end + 0.001 {
-        result.push(position);
-        position += spacing;
-    }
-    if result.last().map(|v| end - *v > stud_width).unwrap_or(true) {
-        result.push(end);
-    }
-    result
+    crate::geometry::grid_positions(length, stud_width, spacing)
 }
 
 fn make_box_role(name: &str, role: &'static str, length: f64, width: f64, height: f64, corner: [f64; 3]) -> Result<(), PluginError> {
@@ -5116,6 +5114,91 @@ fn make_box_role(name: &str, role: &'static str, length: f64, width: f64, height
     commands::run("solid.box", &args.to_string())?;
     record_material_box(name, role, length, width, height, corner);
     Ok(())
+}
+
+/// Единый реестр физических деревянных деталей, производный от фактически созданных тел.
+/// Семантический ID не зависит от размеров; совпадение ID не удаляет геометрию,
+/// а фиксируется как повторная регистрация для последующей диагностики.
+fn physical_member_registry_json(
+    parts: &[MaterialPart],
+    walls: &[WallAxisDefinition],
+    segments: &[crate::wall_layout::PhysicalWallSegment],
+) -> Value {
+    let mut grouped = BTreeMap::<String, Vec<&MaterialPart>>::new();
+    for part in parts {
+        grouped.entry(part.id.clone()).or_default().push(part);
+    }
+    let mut records = Vec::new();
+    let mut duplicate_ids = Vec::new();
+    let mut identity_conflicts = Vec::new();
+    for (id, entries) in grouped {
+        let first = entries[0];
+        let mut related_segments = BTreeSet::<String>::new();
+        let mut related_nodes = BTreeSet::<String>::new();
+        for wall in walls {
+            let belongs = first.assembly_id == wall.id
+                || first.name.contains(wall.name.as_str())
+                || first.assembly_name.contains(wall.name.as_str());
+            if !belongs { continue; }
+            for segment in segments.iter().filter(|segment| segment.wall_id == wall.id) {
+                related_segments.insert(segment.segment_id.clone());
+                if !segment.node_start_id.is_empty() { related_nodes.insert(segment.node_start_id.clone()); }
+                if !segment.node_end_id.is_empty() { related_nodes.insert(segment.node_end_id.clone()); }
+            }
+        }
+        let geometry = |part: &MaterialPart| json!({
+            "длина_мм":part.length,
+            "ширина_мм":part.width,
+            "высота_мм":part.height,
+            "угол_мм":part.corner,
+            "ось_мм":part.axis,
+        });
+        let first_geometry = geometry(first);
+        let conflicting = entries.iter().skip(1).any(|part| geometry(part) != first_geometry);
+        if entries.len() > 1 {
+            duplicate_ids.push(json!({
+                "id":id,
+                "количество_регистраций":entries.len(),
+                "имена_тел":entries.iter().map(|part| part.body_name.clone()).collect::<Vec<_>>(),
+                "геометрия_различается":conflicting,
+            }));
+            if conflicting {
+                identity_conflicts.push(json!({
+                    "id":id,
+                    "наименование":first.name,
+                    "геометрии":entries.iter().map(|part| geometry(part)).collect::<Vec<_>>(),
+                }));
+            }
+        }
+        records.push(json!({
+            "id":first.id,
+            "марка":first.mark,
+            "наименование":first.name,
+            "имя_тела":first.body_name,
+            "роль":first.role,
+            "сборка_id":first.assembly_id,
+            "сборка":first.assembly_name,
+            "подсборка_id":first.subassembly_id,
+            "подсборка":first.subassembly_name,
+            "геометрия":first_geometry,
+            "стены_id":walls.iter().filter(|wall| first.assembly_id == wall.id || first.name.contains(wall.name.as_str()) || first.assembly_name.contains(wall.name.as_str())).map(|wall| wall.id.clone()).collect::<Vec<_>>(),
+            "сегменты_id":related_segments,
+            "узлы_id":related_nodes,
+            "количество_регистраций":entries.len(),
+            "статус_идентичности":if conflicting { "конфликт_одного_id_с_разной_геометрией" } else if entries.len() > 1 { "повторная_регистрация" } else { "уникальная" },
+        }));
+    }
+    json!({
+        "версия":1,
+        "назначение":"Единый адресный реестр фактически созданных физических деревянных деталей.",
+        "деталей_с_уникальным_id":records.len(),
+        "регистраций_геометрии":parts.len(),
+        "детали":records,
+        "повторные_id":duplicate_ids,
+        "конфликты_id":identity_conflicts,
+        "автоматическое_удаление_дубликатов":false,
+        "правило":"Совпадение габаритов не является основанием для объединения. Повторный семантический ID отмечается для проверки; самостоятельные детали сохраняются.",
+    })
 }
 
 fn number(p: &Value, key: &str, default: f64) -> Result<f64, PluginError> {
