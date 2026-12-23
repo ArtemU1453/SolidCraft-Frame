@@ -4605,17 +4605,6 @@ fn build_shed_slope_wall(
 }
 
 
-fn make_slope_cut_stud(
-    name: &str, role: &'static str, along_x: bool, position: f64,
-    sw: f64, sd: f64, z_bottom: f64, z_top_left: f64, z_top_right: f64,
-    origin: [f64; 3]
-) -> Result<(), PluginError> {
-    create_slope_cut_stud_batch(vec![SlopeCutStudPlan {
-        name: name.to_string(), role, along_x, position, sw, sd,
-        z_bottom, z_top_left, z_top_right, origin,
-    }])
-}
-
 // Геометрия одной наклонной стойки. ID уже зарезервирован пакетным планировщиком.
 fn create_slope_cut_stud_geometry(plan: &SlopeCutStudPlan) -> Result<(), PluginError> {
     let left = plan.position - plan.sw / 2.0;
