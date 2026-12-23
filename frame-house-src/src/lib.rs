@@ -1834,6 +1834,25 @@ impl Guest for Plugin {
             count += roof_members;
         }
 
+        // Общая осевая модель для физических примыканий: наружный периметр
+        // плюс внутренние перегородки. Оси наружных стен совпадают с их
+        // наружными гранями; внутренний торец ветви поэтому смещается на sd.
+        let mut physical_wall_axes = vec![
+            WallAxisDefinition { id: "W1".to_string(), name: "Передняя стена".to_string(), wall_type: "наружная".to_string(), start: [0.0, 0.0, 0.0], end: [width, 0.0, 0.0], height: wall_height },
+            WallAxisDefinition { id: "W2".to_string(), name: "Задняя стена".to_string(), wall_type: "наружная".to_string(), start: [0.0, depth, 0.0], end: [width, depth, 0.0], height: wall_height },
+            WallAxisDefinition { id: "W3".to_string(), name: "Левая стена".to_string(), wall_type: "наружная".to_string(), start: [0.0, stud_depth, 0.0], end: [0.0, depth - stud_depth, 0.0], height: wall_height },
+            WallAxisDefinition { id: "W4".to_string(), name: "Правая стена".to_string(), wall_type: "наружная".to_string(), start: [width, stud_depth, 0.0], end: [width, depth - stud_depth, 0.0], height: wall_height },
+        ];
+        physical_wall_axes.extend(internal_walls.iter().cloned());
+
+        let wall_topology = crate::wall_layout::segments_json(&physical_wall_axes);
+        // Единый типизированный список физических участков формируется сразу
+        // для наружного периметра и внутренних перегородок. Наружные построители
+        // будут переведены на эти записи следующим этапом; внутренние уже используют их.
+        let physical_wall_segments = crate::wall_layout::physical_wall_segments(
+            &physical_wall_axes, &wall_topology, stud_depth
+        );
+
         // Фактическая длина всех четырёх наружных стен теперь берётся из
         // общего списка физических сегментов, а не повторно из параметров контура.
         let physical_wall_length = |wall_id: &str| -> Result<f64, PluginError> {
@@ -1903,27 +1922,9 @@ impl Guest for Plugin {
         // отклоняются до создания тел, чтобы не выдавать осевые коробки за повёрнутую геометрию.
         let mut internal_wall_count = 0u32;
         let mut internal_t_ends_trimmed = 0u32;
-        // Общая осевая модель для физических примыканий: наружный периметр
-        // плюс внутренние перегородки. Оси наружных стен совпадают с их
-        // наружными гранями; внутренний торец ветви поэтому смещается на sd.
-        let mut physical_wall_axes = vec![
-            WallAxisDefinition { id: "W1".to_string(), name: "Передняя стена".to_string(), wall_type: "наружная".to_string(), start: [0.0, 0.0, 0.0], end: [width, 0.0, 0.0], height: wall_height },
-            WallAxisDefinition { id: "W2".to_string(), name: "Задняя стена".to_string(), wall_type: "наружная".to_string(), start: [0.0, depth, 0.0], end: [width, depth, 0.0], height: wall_height },
-            WallAxisDefinition { id: "W3".to_string(), name: "Левая стена".to_string(), wall_type: "наружная".to_string(), start: [0.0, stud_depth, 0.0], end: [0.0, depth - stud_depth, 0.0], height: wall_height },
-            WallAxisDefinition { id: "W4".to_string(), name: "Правая стена".to_string(), wall_type: "наружная".to_string(), start: [width, stud_depth, 0.0], end: [width, depth - stud_depth, 0.0], height: wall_height },
-        ];
-        physical_wall_axes.extend(internal_walls.iter().cloned());
-
         // Узлы с тремя и более стенами пока не имеют утверждённой деревянной
         // раскладки. Не позволяем генератору молча оставить в них наложение
         // цельных обвязок или придумать приоритет только по порядку стен.
-        let wall_topology = crate::wall_layout::segments_json(&physical_wall_axes);
-        // Единый типизированный список физических участков формируется сразу
-        // для наружного периметра и внутренних перегородок. Наружные построители
-        // будут переведены на эти записи следующим этапом; внутренние уже используют их.
-        let physical_wall_segments = crate::wall_layout::physical_wall_segments(
-            &physical_wall_axes, &wall_topology, stud_depth
-        );
         if let Some(nodes) = wall_topology["узлы_сопряжения"].as_array() {
             for node in nodes {
                 let incident = node["стены"].as_array().cloned().unwrap_or_default();
