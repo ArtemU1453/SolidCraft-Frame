@@ -4050,7 +4050,7 @@ fn build_gable_roof(
         "Стропило",
         json!({"kind":"bar","width":rafter_width,"height":rafter_height}),
         &rafter_members,
-        Some([rafter_width / 2.0, rafter_height])
+        Some([rafter_width / 2.0, 0.0])
     )?;
 
     // Настоящие запилы "птичий клюв": горизонтальная площадка опирания
@@ -4086,7 +4086,7 @@ fn build_gable_roof(
         "Коньковая доска",
         json!({"kind":"bar","width":rafter_width,"height":rafter_height}),
         std::slice::from_ref(&ridge_member),
-        Some([rafter_width / 2.0, rafter_height])
+        Some([rafter_width / 2.0, 0.0])
     )?;
     record_material_member(&ridge_member.display_name, &ridge_member.body_name, "ridge", ridge_member.length,
         rafter_width, rafter_height, ridge_member.start, ridge_member.end);
