@@ -2,6 +2,7 @@
 wit_bindgen::generate!({ path: "wit", world: "command-plugin" });
 
 mod geometry;
+mod wall_layout;
 
 use craft::plugin::commands;
 use craft::plugin::types::{FieldFailure, PluginError};
@@ -193,15 +194,7 @@ fn node_type_for_parts(a: &MaterialPart, b: &MaterialPart) -> Option<(&'static s
 // Граф фиксирует топологию периметра по опорным осям здания.
 // Оси привязки проходят по внешнему контуру; они не являются центровыми
 // линиями сечений досок и не заменяют точную проверку геометрии тел.
-#[derive(Clone)]
-struct WallAxisDefinition {
-    id: String,
-    name: String,
-    wall_type: String,
-    start: [f64; 3],
-    end: [f64; 3],
-    height: f64,
-}
+type WallAxisDefinition = crate::wall_layout::WallAxis;
 
 // Универсальная топологическая модель оси стены. На этом этапе связи
 // обнаруживаются только при совпадении концов осей; Т-примыкания,
@@ -457,7 +450,11 @@ fn perimeter_wall_graph_json(width: f64, depth: f64, wall_height: f64, internal_
     ];
     let mut all_walls = walls;
     all_walls.extend_from_slice(internal_walls);
-    wall_axis_graph_json(&all_walls)
+    let mut graph = wall_axis_graph_json(&all_walls);
+    // Единая раскладка осей на сегменты: каждая точка пересечения
+    // становится границей сегментов и получает устойчивый ID узла.
+    graph["модель_сегментов"] = crate::wall_layout::segments_json(&all_walls);
+    graph
 }
 
 // C27: адресный реестр геометрических кандидатов опирания дверных перемычек.
