@@ -4829,8 +4829,15 @@ fn build_front_wall(
 
     let mut positions = stud_positions(length, sw, spacing);
     if corner_posts {
-        positions.push(sw / 2.0);
-        positions.push(length - sw / 2.0);
+        // Передняя/задняя стены непрерывны по ширине; боковые стены
+        // заканчиваются у их наружных граней. Вторая стойка в плоскости
+        // непрерывной стены формирует деревянную опорную полку угла.
+        positions.extend([
+            sw / 2.0,
+            1.5 * sw,
+            length - 1.5 * sw,
+            length - sw / 2.0
+        ]);
     }
     positions.sort_by(|a, b| a.partial_cmp(b).unwrap());
     positions.dedup_by(|a, b| (*a - *b).abs() < 0.1);
@@ -4841,7 +4848,14 @@ fn build_front_wall(
         let inside_opening = [door, window].iter().flatten()
             .any(|o| left < o.right() + (o.full_height_studs as f64 + 1.0) * sw && right > o.left - (o.full_height_studs as f64 + 1.0) * sw);
         if !inside_opening {
-            make_box_role(&format!("{wall_label} — стойка {}", i + 1), "wall_stud", sw, sd, stud_height,
+            let near_corner_backer = corner_posts
+                && ((*x - 1.5 * sw).abs() < 0.1 || (*x - (length - 1.5 * sw)).abs() < 0.1);
+            let member_name = if near_corner_backer {
+                format!("{wall_label} — угловая опорная стойка {}", i + 1)
+            } else {
+                format!("{wall_label} — стойка {}", i + 1)
+            };
+            make_box_role(&member_name, "wall_stud", sw, sd, stud_height,
                 [origin[0] + left, origin[1], origin[2] + sw])?;
             *count += 1; *studs += 1;
         }
