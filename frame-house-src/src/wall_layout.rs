@@ -1,0 +1,184 @@
+//! Топология стенового контура и разбиение осей на физически адресуемые сегменты.
+//! Координаты задаются в миллиметрах. Модуль не создаёт тела SolidCraft.
+
+use serde_json::{json, Value};
+use std::collections::BTreeMap;
+
+#[derive(Clone, Debug)]
+pub(crate) struct WallAxis {
+    pub(crate) id: String,
+    pub(crate) name: String,
+    pub(crate) wall_type: String,
+    pub(crate) start: [f64; 3],
+    pub(crate) end: [f64; 3],
+    pub(crate) height: f64,
+}
+
+#[derive(Clone)]
+struct CutPoint {
+    t: f64,
+    node_id: String,
+}
+
+fn cross(a: [f64; 2], b: [f64; 2]) -> f64 {
+    a[0] * b[1] - a[1] * b[0]
+}
+
+fn sub(a: [f64; 2], b: [f64; 2]) -> [f64; 2] {
+    [a[0] - b[0], a[1] - b[1]]
+}
+
+fn node_id(point: [f64; 3]) -> String {
+    // Квантование до 0,1 мм делает ID устойчивым к малым погрешностям вычислений.
+    format!("N-{:.1}-{:.1}-{:.1}", point[0], point[1], point[2])
+}
+
+fn add_node(
+    nodes: &mut BTreeMap<String, Value>,
+    id: &str,
+    point: [f64; 3],
+    relation: &str,
+    wall_a: &WallAxis,
+    wall_b: &WallAxis,
+) {
+    let entry = nodes.entry(id.to_string()).or_insert_with(|| json!({
+        "узел_id": id,
+        "тип_связи": relation,
+        "координата_мм": point,
+        "стены": []
+    }));
+    let list = entry["стены"].as_array_mut().expect("список стен создаётся вместе с узлом");
+    for wall in [wall_a, wall_b] {
+        if !list.iter().any(|value| value.as_str() == Some(wall.id.as_str())) {
+            list.push(json!(wall.id));
+        }
+    }
+    // Если в одной точке найдено несколько пар, сохраняем наиболее информативную связь.
+    let rank = |kind: &str| match kind {
+        "пересечение_осей" => 3,
+        "т_примыкание" => 2,
+        "угол_90" | "стык_по_концам_осей" => 1,
+        _ => 0,
+    };
+    if rank(relation) > rank(entry["тип_связи"].as_str().unwrap_or("")) {
+        entry["тип_связи"] = json!(relation);
+    }
+}
+
+fn add_cut(cuts: &mut [Vec<CutPoint>], index: usize, t: f64, id: &str) {
+    if !cuts[index].iter().any(|cut| (cut.t - t).abs() <= 1e-8) {
+        cuts[index].push(CutPoint { t: t.clamp(0.0, 1.0), node_id: id.to_string() });
+    }
+}
+
+/// Разбивает каждую ось стены в точках углов, Т-примыканий и пересечений.
+/// Возвращает стабильные ID сегментов и узлов для последующей физической раскладки.
+pub(crate) fn segments_json(walls: &[WallAxis]) -> Value {
+    const EPS: f64 = 1e-8;
+    let mut cuts: Vec<Vec<CutPoint>> = walls.iter().map(|wall| vec![
+        CutPoint { t: 0.0, node_id: format!("END-{}-A", wall.id) },
+        CutPoint { t: 1.0, node_id: format!("END-{}-B", wall.id) },
+    ]).collect();
+    let mut nodes = BTreeMap::<String, Value>::new();
+
+    for i in 0..walls.len() {
+        for j in (i + 1)..walls.len() {
+            let a = &walls[i];
+            let b = &walls[j];
+            if (a.start[2] - b.start[2]).abs() > 0.01
+                || (a.end[2] - b.end[2]).abs() > 0.01 {
+                continue;
+            }
+
+            let p = [a.start[0], a.start[1]];
+            let q = [b.start[0], b.start[1]];
+            let r = [a.end[0] - a.start[0], a.end[1] - a.start[1]];
+            let s = [b.end[0] - b.start[0], b.end[1] - b.start[1]];
+            let denominator = cross(r, s);
+            if denominator.abs() <= EPS {
+                // Параллельные и коллинеарные оси не пересекаются в одной точке.
+                // Наложения отдельно попадут в диагностику геометрических конфликтов.
+                continue;
+            }
+
+            let qp = sub(q, p);
+            let ta = cross(qp, s) / denominator;
+            let tb = cross(qp, r) / denominator;
+            if ta < -EPS || ta > 1.0 + EPS || tb < -EPS || tb > 1.0 + EPS {
+                continue;
+            }
+
+            let ta = ta.clamp(0.0, 1.0);
+            let tb = tb.clamp(0.0, 1.0);
+            let point = [
+                p[0] + ta * r[0],
+                p[1] + ta * r[1],
+                (a.start[2] + b.start[2]) / 2.0,
+            ];
+            let a_end = ta <= EPS || ta >= 1.0 - EPS;
+            let b_end = tb <= EPS || tb >= 1.0 - EPS;
+            let perpendicular = (r[0] * s[0] + r[1] * s[1]).abs()
+                <= 1e-6 * (r[0].hypot(r[1]) * s[0].hypot(s[1])).max(1.0);
+            let relation = match (a_end, b_end, perpendicular) {
+                (true, true, true) => "угол_90",
+                (true, true, false) => "стык_по_концам_осей",
+                (true, false, _) | (false, true, _) => "т_примыкание",
+                (false, false, _) => "пересечение_осей",
+            };
+            let id = node_id(point);
+            add_cut(&mut cuts, i, ta, &id);
+            add_cut(&mut cuts, j, tb, &id);
+            add_node(&mut nodes, &id, point, relation, a, b);
+        }
+    }
+
+    let mut segments = Vec::<Value>::new();
+    for (index, wall) in walls.iter().enumerate() {
+        cuts[index].sort_by(|a, b| a.t.partial_cmp(&b.t).unwrap_or(std::cmp::Ordering::Equal));
+        let axis = sub([wall.end[0], wall.end[1]], [wall.start[0], wall.start[1]]);
+        for (part, pair) in cuts[index].windows(2).enumerate() {
+            let start = [
+                wall.start[0] + axis[0] * pair[0].t,
+                wall.start[1] + axis[1] * pair[0].t,
+                wall.start[2] + (wall.end[2] - wall.start[2]) * pair[0].t,
+            ];
+            let end = [
+                wall.start[0] + axis[0] * pair[1].t,
+                wall.start[1] + axis[1] * pair[1].t,
+                wall.start[2] + (wall.end[2] - wall.start[2]) * pair[1].t,
+            ];
+            let length = ((end[0] - start[0]).powi(2)
+                + (end[1] - start[1]).powi(2)
+                + (end[2] - start[2]).powi(2)).sqrt();
+            if length <= 0.01 { continue; }
+            segments.push(json!({
+                "сегмент_id": format!("{}-S{:02}", wall.id, part + 1),
+                "стена_id": wall.id,
+                "наименование": wall.name,
+                "тип_стены": wall.wall_type,
+                "начало_оси_мм": start,
+                "конец_оси_мм": end,
+                "длина_оси_мм": length,
+                "высота_стены_мм": wall.height,
+                "узел_начала_id": pair[0].node_id,
+                "узел_конца_id": pair[1].node_id
+            }));
+        }
+    }
+
+    let node_list: Vec<Value> = nodes.into_values().collect();
+    json!({
+        "версия_модели": 1,
+        "единицы": "мм",
+        "количество_стен": walls.len(),
+        "количество_сегментов": segments.len(),
+        "количество_узлов": node_list.len(),
+        "стеновые_сегменты": segments,
+        "узлы_сопряжения": node_list,
+        "ограничения": [
+            "Разбиение выполняется по пересечениям осей в плане на одном уровне.",
+            "Коллинеарные наложения и физические пересечения объёмов требуют отдельной проверки.",
+            "Топологический узел не означает, что конструктивное соединение уже сформировано."
+        ]
+    })
+}
