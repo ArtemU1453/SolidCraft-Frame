@@ -4612,14 +4612,19 @@ fn build_gable_roof(
     let ridge_z = wall_height + rise;
     let positions = stud_positions(depth + 2.0 * rake_overhang, rafter_width, spacing);
     let slope = rise / ridge_x;
-    let seat_length = wall_thickness.min((rafter_height / 4.0) / slope);
-    if !seat_length.is_finite() || seat_length < 38.1 {
+    // Как и для односкатной крыши, площадка должна опираться на всю
+    // толщину верхней обвязки. Уменьшение seat_length оставляло часть
+    // опорной стены без полноценной выборки и могло создавать пересечение.
+    let seat_length = wall_thickness;
+    let notch_depth = slope * seat_length;
+    let max_notch_depth = rafter_height / 4.0;
+    if !seat_length.is_finite() || seat_length < 38.1
+        || !notch_depth.is_finite() || notch_depth > max_notch_depth + 1e-6 {
         return Err(invalid("birdsmouth", format!(
-            "Для двускатной крыши нельзя обеспечить опирание 38,1 мм при ограничении глубины запила 1/4 высоты стропила. Доступная площадка: {:.1} мм.",
-            seat_length
+            "Для двускатной крыши требуется площадка опирания на всю толщину стены ({:.1} мм), но глубина запила {:.1} мм превышает допустимую 1/4 высоты стропила ({:.1} мм). Увеличьте высоту стропила или уменьшите уклон/толщину опоры.",
+            seat_length, notch_depth, max_notch_depth
         )));
     }
-    let notch_depth = slope * seat_length;
 
     // Путь проходит по нижней кромке стропила. У опор нижняя кромка
     // заходит в верхнюю обвязку на глубину запила, после чего вырез
