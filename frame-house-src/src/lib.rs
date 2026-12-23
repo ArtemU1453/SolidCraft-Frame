@@ -138,9 +138,33 @@ struct AssemblyNode {
     geometry_status: &'static str,
 }
 
+fn clearance_candidate_bounds(part: &MaterialPart) -> ([f64; 3], [f64; 3]) {
+    if let Some(corner) = part.corner {
+        return (corner, [
+            corner[0] + part.length,
+            corner[1] + part.width,
+            corner[2] + part.height
+        ]);
+    }
+    if let Some(axis) = part.axis {
+        // Полудиагональ сечения даёт консервативную оболочку для любого
+        // поворота прямоугольного профиля вокруг оси линейной детали.
+        let radius = (part.width * part.width + part.height * part.height).sqrt() / 2.0;
+        return (
+            [axis[0][0].min(axis[1][0]) - radius,
+             axis[0][1].min(axis[1][1]) - radius,
+             axis[0][2].min(axis[1][2]) - radius],
+            [axis[0][0].max(axis[1][0]) + radius,
+             axis[0][1].max(axis[1][1]) + radius,
+             axis[0][2].max(axis[1][2]) + radius]
+        );
+    }
+    ([0.0; 3], [0.0; 3])
+}
+
 fn bounds_distance_mm(a: &MaterialPart, b: &MaterialPart) -> f64 {
-    let (amin, amax) = part_bounds(a);
-    let (bmin, bmax) = part_bounds(b);
+    let (amin, amax) = clearance_candidate_bounds(a);
+    let (bmin, bmax) = clearance_candidate_bounds(b);
     let mut squared = 0.0;
     for axis in 0..3 {
         let gap = (bmin[axis] - amax[axis]).max(amin[axis] - bmax[axis]).max(0.0);
