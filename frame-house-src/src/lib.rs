@@ -2164,7 +2164,8 @@ impl Guest for Plugin {
             rafter_ties = result.2;
             count += roof_members;
             gable_studs = build_gable_end_studs(width, depth, wall_height, roof_rise,
-                stud_width, stud_depth, spacing, rafter_height, roof_lower_offset, &mut count, &mut studs)?;
+                stud_width, stud_depth, spacing, rafter_width, rafter_height,
+                roof_lower_offset, &mut count, &mut studs)?;
         } else if shed_roof_enabled {
             roof_members = build_shed_roof(width, depth, wall_height, stud_depth, roof_overhang, shed_roof_rise,
                 rafter_spacing, rafter_width, rafter_height, &shed_roof_direction)?;
@@ -4437,7 +4438,8 @@ fn build_wall_bracing(
 
 fn build_gable_end_studs(
     width: f64, depth: f64, wall_height: f64, rise: f64,
-    sw: f64, sd: f64, spacing: f64, rafter_height: f64, lower_offset: f64,
+    sw: f64, sd: f64, spacing: f64, rafter_width: f64,
+    rafter_height: f64, lower_offset: f64,
     count: &mut u32, studs: &mut u32
 ) -> Result<u32, PluginError> {
     let ridge_x = width / 2.0;
@@ -4467,6 +4469,38 @@ fn build_gable_end_studs(
         }
     }
     create_slope_cut_stud_batch(slope_plans)?;
+
+    // Только фронтонные стойки, чья ширина пересекает фактическую
+    // ширину коньковой доски, подрезаются по её телу. Это сохраняет
+    // исходный наклонный профиль стойки вне зоны конька и учитывает
+    // реальную нижнюю грань доски, включая округление её высоты.
+    let ridge_left = ridge_x - rafter_width / 2.0;
+    let ridge_right = ridge_x + rafter_width / 2.0;
+    for (side, _) in [("Передний фронтон", 0.0), ("Задний фронтон", depth - sd)] {
+        let ridge_studs: Vec<String> = stud_positions(width, sw, spacing)
+            .iter()
+            .enumerate()
+            .filter_map(|(index, center)| {
+                let left_x = (*center - sw / 2.0).max(0.0);
+                let right_x = (*center + sw / 2.0).min(width);
+                if right_x >= ridge_left - 1e-6 && left_x <= ridge_right + 1e-6 {
+                    Some(format!("{side} — стойка {}", index + 1))
+                } else {
+                    None
+                }
+            })
+            .collect();
+        if !ridge_studs.is_empty() {
+            commands::run("frame.trim", &json!({
+                "members": ridge_studs,
+                "to": {"member": "Коньковая доска"},
+                "end": "auto",
+                "gap": 0.0,
+                "name": format!("{side} — подрезка стоек по коньковой доске")
+            }).to_string())?;
+        }
+    }
+
     *count += created;
     *studs += created;
     Ok(created)
