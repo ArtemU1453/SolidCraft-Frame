@@ -4500,37 +4500,17 @@ fn build_gable_roof(
     let ridge_top_z = rafter_bottom_at_ridge + rafter_vertical_depth;
     let ridge_bottom_z = ridge_top_z - ridge_depth;
     // Для линии вдоль +Y локальная ось X профиля направлена в -X мира:
-    // Xпрофиля × Yпрофиля = направление линии. locate=[width/2, 0]
-    // уже ставит середину нижней кромки профиля на линию. Поэтому линия
-    // должна проходить строго по оси конька, без дополнительного смещения.
-    let ridge_profile_origin_x = ridge_x;
-    let ridge_start = [ridge_profile_origin_x, -rake_overhang, ridge_bottom_z];
-    let ridge_end = [ridge_profile_origin_x, depth + rake_overhang, ridge_bottom_z];
-    let ridge_curve = add_frame_line(ridge_sketch, ridge_start, ridge_end)?;
-    commands::run("sketch.finish", "{}")?;
-    let ridge_member = FrameMemberPath {
-        curve_id: ridge_curve,
-        body_name: "Коньковая доска".to_string(),
-        display_name: "Коньковая доска".to_string(),
-        length: depth + 2.0 * rake_overhang,
-        start: ridge_start,
-        end: ridge_end
+    // locate=[width/2, 0] ставит середину нижней кромки профиля на ось конька.
+    let ridge_start = [ridge_x, -rake_overhang, ridge_bottom_z];
+    let ridge_end = [ridge_x, depth + rake_overhang, ridge_bottom_z];
+    let ridge_plan = FrameMemberGeometryPlan {
+        semantic_id: "frame-member:ridge:Коньковая доска".to_string(),
+        name: "Коньковая доска".to_string(), role: "ridge",
+        width: rafter_width, height: ridge_depth, start: ridge_start, end: ridge_end,
     };
-    build_named_frame_members_located(
-        ridge_sketch,
-        "Коньковая доска",
-        json!({"kind":"bar","width":rafter_width,"height":ridge_depth}),
-        std::slice::from_ref(&ridge_member),
-        Some([rafter_width / 2.0, 0.0])
-    )?;
-    record_material_member(&ridge_member.display_name, &ridge_member.body_name, "ridge", ridge_member.length,
-        rafter_width, ridge_depth, ridge_member.start, ridge_member.end);
 
-
-    let rafters_sketch = "Траектории стропил двускатной крыши";
-    commands::run("sketch.create", &json!({"plane":"XY","name":rafters_sketch}).to_string())?;
-    commands::run("sketch.options", &json!({"sketch_3d":true}).to_string())?;
-    let mut rafter_members: Vec<FrameMemberPath> = Vec::with_capacity(positions.len() * 2);
+    // Сначала рассчитываем весь комплект крыши: коньковую доску и оба ряда стропил.
+    let mut rafter_plans = Vec::<FrameMemberGeometryPlan>::with_capacity(positions.len() * 2);
     for (index, position) in positions.iter().enumerate() {
         let y = position - rake_overhang;
         let left_start = [-eave_overhang, y, wall_height - eave_drop - notch_depth];
@@ -4538,34 +4518,45 @@ fn build_gable_roof(
         let ridge_left = [ridge_x - ridge_half, y, ridge_z_at_side];
         let ridge_right = [ridge_x + ridge_half, y, ridge_z_at_side];
         let right_end = [width + eave_overhang, y, wall_height - eave_drop - notch_depth];
-        let left_curve = add_frame_line(rafters_sketch, left_start, ridge_left)?;
-        let right_curve = add_frame_line(rafters_sketch, ridge_right, right_end)?;
         let left_name = format!("Стропило левого ската {}", index + 1);
         let right_name = format!("Стропило правого ската {}", index + 1);
-        rafter_members.push(FrameMemberPath {
-            curve_id: left_curve,
-            body_name: left_name.clone(),
-            display_name: left_name,
-            length: rafter_length, start: left_start, end: ridge_left
+        rafter_plans.push(FrameMemberGeometryPlan {
+            semantic_id: format!("frame-member:rafter:{left_name}"),
+            name: left_name, role: "rafter", width: rafter_width, height: rafter_height,
+            start: left_start, end: ridge_left,
         });
-        rafter_members.push(FrameMemberPath {
-            curve_id: right_curve,
-            body_name: right_name.clone(),
-            display_name: right_name,
-            length: rafter_length, start: ridge_right, end: right_end
+        rafter_plans.push(FrameMemberGeometryPlan {
+            semantic_id: format!("frame-member:rafter:{right_name}"),
+            name: right_name, role: "rafter", width: rafter_width, height: rafter_height,
+            start: ridge_right, end: right_end,
         });
     }
+    let mut roof_plans = Vec::with_capacity(1 + rafter_plans.len());
+    roof_plans.push(ridge_plan.clone());
+    roof_plans.extend(rafter_plans.iter().cloned());
+    validate_wall_member_plan(&[], &[], &roof_plans)?;
+
+    commands::run("sketch.create", &json!({"plane":"XY","name":ridge_sketch}).to_string())?;
+    commands::run("sketch.options", &json!({"sketch_3d":true}).to_string())?;
+    let ridge_members = create_planned_frame_member_paths(ridge_sketch, std::slice::from_ref(&ridge_plan))?;
     commands::run("sketch.finish", "{}")?;
-    // Не используем fit_ends/coped: они автоматически подгоняют свободный
-    // конец по телу и здесь не гарантируют именно отвесную плоскость реза.
-    build_named_frame_members_located_options(
-        rafters_sketch,
-        "Стропило",
+    build_planned_frame_member_batch_located(
+        ridge_sketch, "Коньковая доска",
+        json!({"kind":"bar","width":rafter_width,"height":ridge_depth}),
+        &ridge_members, std::slice::from_ref(&ridge_plan), Some([rafter_width / 2.0, 0.0])
+    )?;
+
+    let rafters_sketch = "Траектории стропил двускатной крыши";
+    commands::run("sketch.create", &json!({"plane":"XY","name":rafters_sketch}).to_string())?;
+    commands::run("sketch.options", &json!({"sketch_3d":true}).to_string())?;
+    let rafter_members = create_planned_frame_member_paths(rafters_sketch, &rafter_plans)?;
+    commands::run("sketch.finish", "{}")?;
+    // Не используем fit_ends/coped: они меняют торцевые плоскости и здесь
+    // не гарантируют сохранение рассчитанного отвесного реза.
+    build_planned_frame_member_batch_located(
+        rafters_sketch, "Стропило",
         json!({"kind":"bar","width":rafter_width,"height":rafter_height}),
-        &rafter_members,
-        Some([rafter_width / 2.0, 0.0]),
-        false,
-        false
+        &rafter_members, &rafter_plans, Some([rafter_width / 2.0, 0.0])
     )?;
 
     // Настоящие запилы "птичий клюв": горизонтальная площадка опирания
