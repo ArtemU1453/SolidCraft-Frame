@@ -4689,13 +4689,14 @@ fn build_shed_slope_wall_with_openings(
     let mut box_plans = Vec::<PhysicalMemberPlan>::new();
     let mut slope_plans = Vec::<SlopeCutStudPlan>::new();
     let box_at = |plans: &mut Vec<PhysicalMemberPlan>, name: &str, role: &'static str, position: f64,
-                  span: f64, depth: f64, height: f64, z: f64| {
+                  span: f64, depth: f64, height: f64, z: f64| -> Result<(), PluginError> {
         let (member_length, member_width, corner) = if along_x {
             (span, depth, [origin[0] + position, origin[1], origin[2] + z])
         } else {
             (depth, span, [origin[0], origin[1] + position, origin[2] + z])
         };
         push_physical_box_plan(plans, label, name, role, member_length, member_width, height, corner);
+        Ok(())
     };
 
     // Нижняя обвязка прерывается только дверным проёмом.
@@ -4787,17 +4788,16 @@ fn build_shed_slope_wall_with_openings(
             let ply_depth = effective_depth / header_layers as f64;
             let header_length = o.width + 2.0 * sw;
             for layer in 0..header_layers {
+                let name = format!("{tag} — перемычка — слой {}", layer + 1);
                 if along_x {
-                    let name = format!("{tag} — перемычка — слой {}", layer + 1);
-                    if along_x {
-                        push_physical_box_plan(&mut box_plans, label, &name, "header", header_length, ply_depth, header_height,
-                            [origin[0] + o.left - sw, origin[1] + (sd - effective_depth) / 2.0 + layer as f64 * ply_depth,
-                             origin[2] + o.top()]);
-                    } else {
-                        push_physical_box_plan(&mut box_plans, label, &name, "header", ply_depth, header_length, header_height,
-                            [origin[0] + (sd - effective_depth) / 2.0 + layer as f64 * ply_depth,
-                             origin[1] + o.left - sw, origin[2] + o.top()]);
-                    }
+                    push_physical_box_plan(&mut box_plans, label, &name, "header", header_length, ply_depth, header_height,
+                        [origin[0] + o.left - sw, origin[1] + (sd - effective_depth) / 2.0 + layer as f64 * ply_depth,
+                         origin[2] + o.top()]);
+                } else {
+                    push_physical_box_plan(&mut box_plans, label, &name, "header", ply_depth, header_length, header_height,
+                        [origin[0] + (sd - effective_depth) / 2.0 + layer as f64 * ply_depth,
+                         origin[1] + o.left - sw, origin[2] + o.top()]);
+                }
                 *count += 1; *headers += 1;
             }
 
@@ -4812,10 +4812,12 @@ fn build_shed_slope_wall_with_openings(
                 }
                 *count += 1; *plates += 1;
                 let mut p = o.left + spacing;
+                let mut sill_cripple_index = 1u32;
                 while p < o.right() - sw / 2.0 {
-                    box_at(&mut box_plans, &format!("{tag} — короткая стойка под подоконником"), "cripple_stud",
+                    box_at(&mut box_plans, &format!("{tag} — короткая стойка под подоконником {sill_cripple_index}"), "cripple_stud",
                         p - sw / 2.0, sw, sd, (o.bottom - sw).max(0.0), sw)?;
                     *count += 1; *studs += 1;
+                    sill_cripple_index += 1;
                     p += spacing;
                 }
             }
