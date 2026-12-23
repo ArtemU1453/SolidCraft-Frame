@@ -1834,6 +1834,20 @@ impl Guest for Plugin {
             count += roof_members;
         }
 
+        // Фактическая длина всех четырёх наружных стен теперь берётся из
+        // общего списка физических сегментов, а не повторно из параметров контура.
+        let physical_wall_length = |wall_id: &str| -> Result<f64, PluginError> {
+            let wall = physical_wall_axes.iter().find(|wall| wall.id == wall_id)
+                .ok_or_else(|| invalid("wall_layout", format!("Не найдена ось наружной стены {wall_id}.")))?;
+            crate::wall_layout::physical_wall_axis_from_segments(wall, &physical_wall_segments)
+                .map(|segment| segment.length)
+                .ok_or_else(|| invalid("wall_layout", format!("Не удалось собрать непрерывную физическую ось наружной стены {wall_id}.")))
+        };
+        let front_physical_length = physical_wall_length("W1")?;
+        let rear_physical_length = physical_wall_length("W2")?;
+        let left_physical_length = physical_wall_length("W3")?;
+        let right_physical_length = physical_wall_length("W4")?;
+
         // При односкатной крыше торцевая высокая опорная стена должна
         // доходить до отметки верхнего края ската. Низкая сторона остаётся
         // на базовой отметке wall_height.
@@ -1843,19 +1857,19 @@ impl Guest for Plugin {
         } else { wall_height };
 
         if shed_roof_enabled && shed_roof_direction == "по ширине X" {
-            build_shed_slope_wall_with_openings("Передняя стена", width, true, [0.0, 0.0, 0.0],
+            build_shed_slope_wall_with_openings("Передняя стена", front_physical_length, true, [0.0, 0.0, 0.0],
                 wall_height, shed_roof_rise, stud_width, stud_depth, spacing, top_plates, corner_posts,
                 door, window, door_header_height, door_header_depth, door_header_layers, door_support_layers,
                 &mut count, &mut studs, &mut plates, &mut headers)?;
-            build_shed_slope_wall_with_openings("Задняя стена", width, true, [0.0, depth - stud_depth, 0.0],
+            build_shed_slope_wall_with_openings("Задняя стена", rear_physical_length, true, [0.0, depth - stud_depth, 0.0],
                 wall_height, shed_roof_rise, stud_width, stud_depth, spacing, top_plates, corner_posts,
                 rear_door, rear_window, door_header_height, door_header_depth, door_header_layers, door_support_layers,
                 &mut count, &mut studs, &mut plates, &mut headers)?;
         } else {
-            build_front_wall("Передняя стена", width, front_wall_height, stud_width, stud_depth, spacing, top_plates,
+            build_front_wall("Передняя стена", front_physical_length, front_wall_height, stud_width, stud_depth, spacing, top_plates,
                 corner_posts, [0.0, 0.0, 0.0], door, window, door_header_height, door_header_depth, door_header_layers, door_support_layers,
                 &mut count, &mut studs, &mut plates, &mut headers)?;
-            build_front_wall("Задняя стена", width, rear_wall_height, stud_width, stud_depth, spacing, top_plates,
+            build_front_wall("Задняя стена", rear_physical_length, rear_wall_height, stud_width, stud_depth, spacing, top_plates,
                 corner_posts, [0.0, depth - stud_depth, 0.0], rear_door, rear_window, door_header_height, door_header_depth, door_header_layers, door_support_layers,
                 &mut count, &mut studs, &mut plates, &mut headers)?;
         }
@@ -1867,19 +1881,19 @@ impl Guest for Plugin {
         if shed_roof_enabled && shed_roof_direction == "по глубине Y" {
             let side_start_height = wall_height + shed_roof_rise * perimeter_layout.side_wall_start_y / depth;
             let side_rise = shed_roof_rise * side_length / depth;
-            build_shed_slope_wall_with_openings("Левая стена", side_length, false, [perimeter_layout.left_side_x, perimeter_layout.side_wall_start_y, 0.0],
+            build_shed_slope_wall_with_openings("Левая стена", left_physical_length, false, [perimeter_layout.left_side_x, perimeter_layout.side_wall_start_y, 0.0],
                 side_start_height, side_rise, stud_width, stud_depth, spacing, top_plates, corner_posts,
                 left_door, left_window, door_header_height, door_header_depth, door_header_layers, door_support_layers,
                 &mut count, &mut studs, &mut plates, &mut headers)?;
-            build_shed_slope_wall_with_openings("Правая стена", side_length, false, [perimeter_layout.right_side_x, perimeter_layout.side_wall_start_y, 0.0],
+            build_shed_slope_wall_with_openings("Правая стена", right_physical_length, false, [perimeter_layout.right_side_x, perimeter_layout.side_wall_start_y, 0.0],
                 side_start_height, side_rise, stud_width, stud_depth, spacing, top_plates, corner_posts,
                 right_door, right_window, door_header_height, door_header_depth, door_header_layers, door_support_layers,
                 &mut count, &mut studs, &mut plates, &mut headers)?;
         } else {
-            build_side_wall_openings("Левая стена", side_length, left_wall_height, stud_width, stud_depth, spacing,
+            build_side_wall_openings("Левая стена", left_physical_length, left_wall_height, stud_width, stud_depth, spacing,
                 top_plates, corner_posts, [0.0, stud_depth, 0.0], left_door, left_window, door_header_height, door_header_depth, door_header_layers, door_support_layers,
                 &mut count, &mut studs, &mut plates, &mut headers)?;
-            build_side_wall_openings("Правая стена", side_length, right_wall_height, stud_width, stud_depth, spacing,
+            build_side_wall_openings("Правая стена", right_physical_length, right_wall_height, stud_width, stud_depth, spacing,
                 top_plates, corner_posts, [width - stud_depth, stud_depth, 0.0], right_door, right_window, door_header_height, door_header_depth, door_header_layers, door_support_layers,
                 &mut count, &mut studs, &mut plates, &mut headers)?;
         }
