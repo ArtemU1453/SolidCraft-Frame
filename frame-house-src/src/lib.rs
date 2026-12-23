@@ -4201,15 +4201,9 @@ fn build_gable_roof(
     // формирует горизонтальную площадку и вертикальный упор.
 
     let eave_drop = rise * eave_overhang / ridge_x;
-    // Противоположные стропила НЕ должны иметь общую конечную точку:
-    // каждое временно заходит на 1 мм за свою боковую плоскость доски.
-    // После создания тел этот технологический заход удаляется точным
-    // frame.trim по вертикальной плоскости соответствующей боковой грани.
+    // Стропила заканчиваются точно на боковых плоскостях коньковой доски.
+    // Никакого технологического захода и последующей обрезки не требуется.
     let ridge_half = rafter_width / 2.0;
-    let ridge_embed = 1.0_f64;
-    let ridge_side_offset = ridge_half - ridge_embed;
-    // Длина считается до фактической боковой плоскости коньковой доски,
-    // а не до временной точки с технологическим заходом 1 мм.
     let rafter_run = ridge_x - ridge_half + eave_overhang;
     let rafter_rise = rise + (rise * eave_overhang / ridge_x) - slope * ridge_half;
     let rafter_length = (rafter_run.powi(2) + rafter_rise.powi(2)).sqrt();
@@ -4217,19 +4211,22 @@ fn build_gable_roof(
     let ridge_sketch = "Траектория коньковой доски";
     commands::run("sketch.create", &json!({"plane":"XY","name":ridge_sketch}).to_string())?;
     commands::run("sketch.options", &json!({"sketch_3d":true}).to_string())?;
-    // Коньковая доска должна перекрывать вертикальную глубину
-    // отвесного торцевого среза стропила. Глубина среза больше высоты
-    // сечения, измеренной перпендикулярно стропилу: D / cos(theta).
-    // Её нижняя грань совмещается с нижней кромкой стропил у боковых
-    // плоскостей доски, а не с условной осью конька.
+    // Вертикальная проекция высоты стропила на плоскость торцевого реза.
+    // Коньковая доска перекрывает всю эту высоту; её верх совпадает
+    // с верхней гранью стропила у боковой грани доски. Высота доски
+    // округляется вверх до целых 10 мм, как в исходной геометрии Rocket Frame.
     let ridge_cos = 1.0 / (1.0 + slope * slope).sqrt();
     if !ridge_cos.is_finite() || ridge_cos <= 0.0 {
         return Err(invalid("ridge_board", "Невозможно определить глубину торцевого среза стропила."));
     }
-    let ridge_depth = rafter_height / ridge_cos;
-    // Нижняя грань доски совмещается с продолжением нижней плоскости
-    // стропила именно до боковой грани доски (x = ось ± половина ширины).
-    let ridge_bottom_z = ridge_z - notch_depth - slope * ridge_half;
+    let rafter_vertical_depth = rafter_height / ridge_cos;
+    let ridge_depth = (rafter_vertical_depth / 10.0 - 1e-9).ceil() * 10.0;
+    // Нижняя кромка стропила на боковой грани коньковой доски.
+    let rafter_bottom_at_ridge = ridge_z - notch_depth - slope * ridge_half;
+    // Верх доски точно совмещён с верхней гранью стропила; добавка
+    // от округления остаётся снизу доски, а не создаёт щель сверху.
+    let ridge_top_z = rafter_bottom_at_ridge + rafter_vertical_depth;
+    let ridge_bottom_z = ridge_top_z - ridge_depth;
     // Для линии вдоль +Y локальная ось X профиля направлена в -X мира:
     // Xпрофиля × Yпрофиля = направление линии. locate=[width/2, 0]
     // уже ставит середину нижней кромки профиля на линию. Поэтому линия
@@ -4262,21 +4259,17 @@ fn build_gable_roof(
     commands::run("sketch.create", &json!({"plane":"XY","name":rafters_sketch}).to_string())?;
     commands::run("sketch.options", &json!({"sketch_3d":true}).to_string())?;
     let mut rafter_members: Vec<FrameMemberPath> = Vec::with_capacity(positions.len() * 2);
-    let mut left_rafter_names: Vec<String> = Vec::with_capacity(positions.len());
-    let mut right_rafter_names: Vec<String> = Vec::with_capacity(positions.len());
     for (index, position) in positions.iter().enumerate() {
         let y = position - rake_overhang;
         let left_start = [-eave_overhang, y, wall_height - eave_drop - notch_depth];
-        let ridge_z_at_side = ridge_z - notch_depth - slope * ridge_side_offset;
-        let ridge_left = [ridge_x - ridge_half + ridge_embed, y, ridge_z_at_side];
-        let ridge_right = [ridge_x + ridge_half - ridge_embed, y, ridge_z_at_side];
+        let ridge_z_at_side = rafter_bottom_at_ridge;
+        let ridge_left = [ridge_x - ridge_half, y, ridge_z_at_side];
+        let ridge_right = [ridge_x + ridge_half, y, ridge_z_at_side];
         let right_end = [width + eave_overhang, y, wall_height - eave_drop - notch_depth];
         let left_curve = add_frame_line(rafters_sketch, left_start, ridge_left)?;
         let right_curve = add_frame_line(rafters_sketch, ridge_right, right_end)?;
         let left_name = format!("Стропило левого ската {}", index + 1);
         let right_name = format!("Стропило правого ската {}", index + 1);
-        left_rafter_names.push(left_name.clone());
-        right_rafter_names.push(right_name.clone());
         rafter_members.push(FrameMemberPath {
             curve_id: left_curve,
             body_name: left_name.clone(),
@@ -4302,26 +4295,6 @@ fn build_gable_roof(
         false,
         false
     )?;
-
-    // Каждый конец обрезается по собственной вертикальной плоскости боковой
-    // грани коньковой доски. Для левого ската это конец линии, для правого —
-    // начало. Команда trim сохраняет имена и подрезает весь профиль, а не
-    // только переносит осевую точку стропила.
-    if !left_rafter_names.is_empty() {
-        // Trim directly to the actual ridge-board member. SolidCraft resolves
-        // the contacted profile side from each rafter's line and section,
-        // keeping the cut associative with the real board geometry.
-        commands::run("frame.trim", &json!({
-            "members": left_rafter_names,
-            "to": {"member": "Коньковая доска"},
-            "end": "end"
-        }).to_string())?;
-        commands::run("frame.trim", &json!({
-            "members": right_rafter_names,
-            "to": {"member": "Коньковая доска"},
-            "end": "start"
-        }).to_string())?;
-    }
 
     // Настоящие запилы "птичий клюв": горизонтальная площадка опирания
     // на верхнюю обвязку и вертикальный упор. Ограничиваем глубину 1/4
