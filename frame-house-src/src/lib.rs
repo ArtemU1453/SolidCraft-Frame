@@ -4570,6 +4570,34 @@ fn build_shed_roof(
         span, wall_height, rise, overhang, seat_length, notch_depth,
         direction, &members
     )?;
+
+    // Оба конца стропила должны иметь отвесный рез. Для двух направлений
+    // ската используются соответствующие вертикальные плоскости по оси пролёта.
+    let (axis_normal, low_origin, high_origin) = if direction == "по ширине X" {
+        ([1.0, 0.0, 0.0], [-overhang, 0.0, 0.0], [width + overhang, 0.0, 0.0])
+    } else {
+        ([0.0, 1.0, 0.0], [0.0, -overhang, 0.0], [0.0, depth + overhang, 0.0])
+    };
+    let rafter_names: Vec<String> = members.iter()
+        .map(|member| member.body_name.clone())
+        .collect();
+    commands::run("frame.trim", &json!({
+        "members": rafter_names,
+        "to": {"plane": {"origin": low_origin, "normal": axis_normal}},
+        "end": "start",
+        "gap": 0.0,
+        "name": "Отвесные торцы низких карнизов односкатной крыши"
+    }).to_string())?;
+    let rafter_names: Vec<String> = members.iter()
+        .map(|member| member.body_name.clone())
+        .collect();
+    commands::run("frame.trim", &json!({
+        "members": rafter_names,
+        "to": {"plane": {"origin": high_origin, "normal": axis_normal}},
+        "end": "end",
+        "gap": 0.0,
+        "name": "Отвесные торцы высоких карнизов односкатной крыши"
+    }).to_string())?;
     Ok(members.len() as u32)
 }
 
