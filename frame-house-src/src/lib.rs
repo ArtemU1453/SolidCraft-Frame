@@ -2138,8 +2138,26 @@ impl Guest for Plugin {
         let wall_graph = perimeter_wall_graph_json(width, depth, wall_height, &internal_walls);
         let wall_joint_register = wall_joint_work_register(&wall_graph);
         let wall_joint_detail_register = wall_joint_detail_packages(&wall_graph);
+        let physical_member_registry = physical_member_registry_json(
+            &material_parts, &physical_wall_axes, &physical_wall_segments
+        );
+        let physical_wall_segment_register = json!({
+            "количество":physical_wall_segments.len(),
+            "сегменты":physical_wall_segments.iter().map(|segment| json!({
+                "сегмент_id":segment.segment_id,
+                "стена_id":segment.wall_id,
+                "начало_мм":segment.start,
+                "конец_мм":segment.end,
+                "длина_мм":segment.length,
+                "узел_начала_id":segment.node_start_id,
+                "узел_конца_id":segment.node_end_id,
+                "статус":segment.layout_status,
+            })).collect::<Vec<_>>(),
+        });
         let mut material_metadata = json!({
-            "schema": 19,
+            "schema": 20,
+            "единый_реестр_физических_деталей": physical_member_registry.clone(),
+            "реестр_физических_сегментов_стен": physical_wall_segment_register.clone(),
             "реестр_опирания_дверных_перемычек": door_support_register.clone(),
             "реестр_геометрического_опирания_слоёв_перемычек": door_header_geometry_register.clone(),
             "спецификация_дверных_перемычек": door_header_schedule.clone(),
@@ -2261,6 +2279,8 @@ impl Guest for Plugin {
                 "проёмы_шире_2000мм": wide_opening_warnings,
                 "примечание": "Для проёмов шире 2000 мм текущая геометрия формирует обычную перемычку по существующей схеме. Сечение, число слоёв, опирание и несущая способность перемычки автоматически не рассчитываются. До строительства требуется отдельный конструктивный расчёт."
             },
+            "единый_реестр_физических_деталей": physical_member_registry,
+            "реестр_физических_сегментов_стен": physical_wall_segment_register,
             "ведомость_пиломатериалов": material_schedule,
             "реестр_крепёжных_узлов": material_schedule["реестр_крепёжных_узлов"].clone(),
             "ведомость_монтажных_узлов": joint_schedule,
@@ -5186,6 +5206,91 @@ fn make_box_role(name: &str, role: &'static str, length: f64, width: f64, height
     commands::run("solid.box", &args.to_string())?;
     record_material_box(name, role, length, width, height, corner);
     Ok(())
+}
+
+/// Единый реестр физических деревянных деталей, производный от фактически созданных тел.
+/// Семантический ID не зависит от размеров; совпадение ID не удаляет геометрию,
+/// а фиксируется как повторная регистрация для последующей диагностики.
+fn physical_member_registry_json(
+    parts: &[MaterialPart],
+    walls: &[WallAxisDefinition],
+    segments: &[crate::wall_layout::PhysicalWallSegment],
+) -> Value {
+    let mut grouped = BTreeMap::<String, Vec<&MaterialPart>>::new();
+    for part in parts {
+        grouped.entry(part.id.clone()).or_default().push(part);
+    }
+    let mut records = Vec::new();
+    let mut duplicate_ids = Vec::new();
+    let mut identity_conflicts = Vec::new();
+    for (id, entries) in grouped {
+        let first = entries[0];
+        let mut related_segments = BTreeSet::<String>::new();
+        let mut related_nodes = BTreeSet::<String>::new();
+        for wall in walls {
+            let belongs = first.assembly_id == wall.id
+                || first.name.contains(&wall.name)
+                || first.assembly_name.contains(&wall.name);
+            if !belongs { continue; }
+            for segment in segments.iter().filter(|segment| segment.wall_id == wall.id) {
+                related_segments.insert(segment.segment_id.clone());
+                if !segment.node_start_id.is_empty() { related_nodes.insert(segment.node_start_id.clone()); }
+                if !segment.node_end_id.is_empty() { related_nodes.insert(segment.node_end_id.clone()); }
+            }
+        }
+        let geometry = |part: &MaterialPart| json!({
+            "длина_мм":part.length,
+            "ширина_мм":part.width,
+            "высота_мм":part.height,
+            "угол_мм":part.corner,
+            "ось_мм":part.axis,
+        });
+        let first_geometry = geometry(first);
+        let conflicting = entries.iter().skip(1).any(|part| geometry(part) != first_geometry);
+        if entries.len() > 1 {
+            duplicate_ids.push(json!({
+                "id":id,
+                "количество_регистраций":entries.len(),
+                "имена_тел":entries.iter().map(|part| part.body_name.clone()).collect::<Vec<_>>(),
+                "геометрия_различается":conflicting,
+            }));
+            if conflicting {
+                identity_conflicts.push(json!({
+                    "id":id,
+                    "наименование":first.name,
+                    "геометрии":entries.iter().map(|part| geometry(part)).collect::<Vec<_>>(),
+                }));
+            }
+        }
+        records.push(json!({
+            "id":first.id,
+            "марка":first.mark,
+            "наименование":first.name,
+            "имя_тела":first.body_name,
+            "роль":first.role,
+            "сборка_id":first.assembly_id,
+            "сборка":first.assembly_name,
+            "подсборка_id":first.subassembly_id,
+            "подсборка":first.subassembly_name,
+            "геометрия":first_geometry,
+            "стены_id":walls.iter().filter(|wall| first.assembly_id == wall.id || first.name.contains(&wall.name) || first.assembly_name.contains(&wall.name)).map(|wall| wall.id.clone()).collect::<Vec<_>>(),
+            "сегменты_id":related_segments,
+            "узлы_id":related_nodes,
+            "количество_регистраций":entries.len(),
+            "статус_идентичности":if conflicting { "конфликт_одного_id_с_разной_геометрией" } else if entries.len() > 1 { "повторная_регистрация" } else { "уникальная" },
+        }));
+    }
+    json!({
+        "версия":1,
+        "назначение":"Единый адресный реестр фактически созданных физических деревянных деталей.",
+        "деталей_с_уникальным_id":records.len(),
+        "регистраций_геометрии":parts.len(),
+        "детали":records,
+        "повторные_id":duplicate_ids,
+        "конфликты_id":identity_conflicts,
+        "автоматическое_удаление_дубликатов":false,
+        "правило":"Совпадение габаритов не является основанием для объединения. Повторный семантический ID отмечается для проверки; самостоятельные детали сохраняются.",
+    })
 }
 
 fn number(p: &Value, key: &str, default: f64) -> Result<f64, PluginError> {
