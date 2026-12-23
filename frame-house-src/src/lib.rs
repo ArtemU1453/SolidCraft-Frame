@@ -941,18 +941,32 @@ fn build_named_frame_members(
     profile: Value,
     members: &[FrameMemberPath]
 ) -> Result<(), PluginError> {
+    build_named_frame_members_located(sketch, base_name, profile, members, None)
+}
+
+fn build_named_frame_members_located(
+    sketch: &str,
+    base_name: &str,
+    profile: Value,
+    members: &[FrameMemberPath],
+    locate: Option<[f64; 2]>
+) -> Result<(), PluginError> {
     if members.is_empty() { return Ok(()); }
     let lines: Vec<String> = members.iter().map(|member| member.curve_id.clone()).collect();
     let names: BTreeMap<String, String> = members.iter()
         .map(|member| (member.curve_id.clone(), member.body_name.clone()))
         .collect();
-    let reply = commands::run("frame.member", &json!({
+    let mut args = json!({
         "sketch": sketch,
         "lines": lines,
         "body_name": base_name,
         "names": names,
         "profile": profile
-    }).to_string())?;
+    });
+    if let Some(point) = locate {
+        args["locate"] = json!(point);
+    }
+    let reply = commands::run("frame.member", &args.to_string())?;
     let created = created_bodies_from_reply(&reply, members.len())?;
     let expected: BTreeSet<String> = members.iter().map(|member| member.body_name.clone()).collect();
     let actual: BTreeSet<String> = created.into_iter().collect();
@@ -3900,19 +3914,14 @@ fn build_shed_roof(
     width: f64, depth: f64, wall_height: f64, overhang: f64, rise: f64,
     spacing: f64, rafter_width: f64, rafter_height: f64, direction: &str
 ) -> Result<u32, PluginError> {
-    let half_section = rafter_height / 2.0;
     let (positions, span) = if direction == "по ширине X" {
         (stud_positions(depth + 2.0 * overhang, rafter_width, spacing), width)
     } else {
         (stud_positions(width + 2.0 * overhang, rafter_width, spacing), depth)
     };
-    // Ось продолжается через свесы. Сечение смещается по нормали к оси,
-    // поэтому нижняя грань стропила остаётся на проектной плоскости ската.
+    // Базовая ось задаёт нижнюю плоскость стропила; locate ставит нижнюю
+    // середину сечения точно на эту ось, без смещения по нормали.
     let slope = rise / span;
-    let normal_len = (1.0 + slope * slope).sqrt();
-    let normal_x = if direction == "по ширине X" { -slope / normal_len } else { 0.0 };
-    let normal_y = if direction == "по глубине Y" { -slope / normal_len } else { 0.0 };
-    let normal_z = 1.0 / normal_len;
     let extended_span = span + 2.0 * overhang;
     let extended_rise = rise * (1.0 + 2.0 * overhang / span);
     let rafter_length = (extended_span.powi(2) + extended_rise.powi(2)).sqrt();
@@ -3930,12 +3939,8 @@ fn build_shed_roof(
             ([x, -overhang, wall_height - rise * overhang / depth],
              [x, depth + overhang, wall_height + rise + rise * overhang / depth])
         };
-        let start = [base_start[0] + normal_x * half_section,
-                     base_start[1] + normal_y * half_section,
-                     base_start[2] + normal_z * half_section];
-        let end = [base_end[0] + normal_x * half_section,
-                   base_end[1] + normal_y * half_section,
-                   base_end[2] + normal_z * half_section];
+        let start = base_start;
+        let end = base_end;
         let curve_id = add_frame_line(sketch, start, end)?;
         let name = format!("Стропило односкатной крыши {}", index + 1);
         members.push(FrameMemberPath {
@@ -3944,9 +3949,10 @@ fn build_shed_roof(
         });
     }
     commands::run("sketch.finish", "{}")?;
-    build_named_frame_members(
+    build_named_frame_members_located(
         sketch, "Стропило односкатной крыши",
-        json!({"kind":"bar","width":rafter_width,"height":rafter_height}), &members
+        json!({"kind":"bar","width":rafter_width,"height":rafter_height}),
+        &members, Some([rafter_width / 2.0, 0.0])
     )?;
     for member in &members {
         record_material_member(&member.display_name, &member.body_name, "rafter", member.length,
@@ -3963,34 +3969,27 @@ fn build_gable_roof(
 ) -> Result<(u32, u32, u32), PluginError> {
     let ridge_x = width / 2.0;
     let ridge_z = wall_height + rise;
-    let half_section = rafter_height / 2.0;
     let positions = stud_positions(depth + 2.0 * overhang, rafter_width, spacing);
 
-    // Свесы продолжают плоскость скатов. Центр профиля смещён по нормали,
-    // а левое и правое стропила подходят к коньку с разных сторон.
+    // Нижняя плоскость каждого стропила задаётся осью. Сечение ставится
+    // нижней серединой на ось через locate; у конька оставляется место
+    // под коньковую доску фактической толщины, равной ширине её профиля.
     let slope = rise / ridge_x;
-    let normal_len = (1.0 + slope * slope).sqrt();
-    let left_normal = [-slope / normal_len, 1.0 / normal_len];
-    let right_normal = [slope / normal_len, 1.0 / normal_len];
+    let ridge_half = rafter_width / 2.0;
     let eave_drop = rise * overhang / ridge_x;
-    let rafter_length = ((ridge_x + overhang).powi(2) + (rise + eave_drop).powi(2)).sqrt();
+    let rafter_run = ridge_x + overhang - ridge_half;
+    let rafter_rise = rise + eave_drop - slope * ridge_half;
+    let rafter_length = (rafter_run.powi(2) + rafter_rise.powi(2)).sqrt();
     let rafters_sketch = "Траектории стропил двускатной крыши";
     commands::run("sketch.create", &json!({"plane":"XY","name":rafters_sketch}).to_string())?;
     commands::run("sketch.options", &json!({"sketch_3d":true}).to_string())?;
     let mut rafter_members: Vec<FrameMemberPath> = Vec::with_capacity(positions.len() * 2);
     for (index, position) in positions.iter().enumerate() {
         let y = position - overhang;
-        let left_base = [-overhang, y, wall_height - eave_drop];
-        let ridge_base = [ridge_x, y, ridge_z];
-        let right_base = [width + overhang, y, wall_height - eave_drop];
-        let left_start = [left_base[0] + left_normal[0] * half_section, y,
-            left_base[2] + left_normal[1] * half_section];
-        let ridge_left = [ridge_base[0] + left_normal[0] * half_section, y,
-            ridge_base[2] + left_normal[1] * half_section];
-        let ridge_right = [ridge_base[0] + right_normal[0] * half_section, y,
-            ridge_base[2] + right_normal[1] * half_section];
-        let right_end = [right_base[0] + right_normal[0] * half_section, y,
-            right_base[2] + right_normal[1] * half_section];
+        let left_start = [-overhang, y, wall_height - eave_drop];
+        let ridge_left = [ridge_x - ridge_half, y, ridge_z - slope * ridge_half];
+        let ridge_right = [ridge_x + ridge_half, y, ridge_z - slope * ridge_half];
+        let right_end = [width + overhang, y, wall_height - eave_drop];
         let left_curve = add_frame_line(rafters_sketch, left_start, ridge_left)?;
         let right_curve = add_frame_line(rafters_sketch, ridge_right, right_end)?;
         rafter_members.push(FrameMemberPath {
@@ -4007,11 +4006,12 @@ fn build_gable_roof(
         });
     }
     commands::run("sketch.finish", "{}")?;
-    build_named_frame_members(
+    build_named_frame_members_located(
         rafters_sketch,
         "Стропило",
         json!({"kind":"bar","width":rafter_width,"height":rafter_height}),
-        &rafter_members
+        &rafter_members,
+        Some([rafter_width / 2.0, 0.0])
     )?;
     for member in &rafter_members {
         record_material_member(&member.display_name, &member.body_name, "rafter", member.length,
@@ -4022,8 +4022,8 @@ fn build_gable_roof(
     let ridge_sketch = "Траектория коньковой доски";
     commands::run("sketch.create", &json!({"plane":"XY","name":ridge_sketch}).to_string())?;
     commands::run("sketch.options", &json!({"sketch_3d":true}).to_string())?;
-    let ridge_start = [ridge_x, -overhang, ridge_z + half_section];
-    let ridge_end = [ridge_x, depth + overhang, ridge_z + half_section];
+    let ridge_start = [ridge_x, -overhang, ridge_z - rafter_height];
+    let ridge_end = [ridge_x, depth + overhang, ridge_z - rafter_height];
     let ridge_curve = add_frame_line(ridge_sketch, ridge_start, ridge_end)?;
     commands::run("sketch.finish", "{}")?;
     let ridge_member = FrameMemberPath {
@@ -4034,11 +4034,12 @@ fn build_gable_roof(
         start: ridge_start,
         end: ridge_end
     };
-    build_named_frame_members(
+    build_named_frame_members_located(
         ridge_sketch,
         "Коньковая доска",
         json!({"kind":"bar","width":rafter_width,"height":rafter_height}),
-        std::slice::from_ref(&ridge_member)
+        std::slice::from_ref(&ridge_member),
+        Some([rafter_width / 2.0, 0.0])
     )?;
     record_material_member(&ridge_member.display_name, &ridge_member.body_name, "ridge", ridge_member.length,
         rafter_width, rafter_height, ridge_member.start, ridge_member.end);
@@ -4051,7 +4052,7 @@ fn build_gable_roof(
         // Воротниковые связи располагаются в верхней трети чердачного пространства.
         let tie_fraction = 0.72_f64;
         let roofline_z = wall_height + rise * tie_fraction;
-        let tie_z = roofline_z - collar_tie_height / 2.0;
+        let tie_z = roofline_z - collar_tie_height;
         let left_x = ridge_x * tie_fraction;
         let right_x = width - left_x;
         let tie_length = right_x - left_x;
@@ -4071,11 +4072,11 @@ fn build_gable_roof(
             });
         }
         commands::run("sketch.finish", "{}")?;
-        build_named_frame_members(
+        build_named_frame_members_located(
             ties_sketch,
             "Воротниковая связь",
             json!({"kind":"bar","width":collar_tie_width,"height":collar_tie_height}),
-            &tie_members
+            &tie_members, Some([collar_tie_width / 2.0, 0.0])
         )?;
         collar_tie_count = tie_members.len() as u32;
         for member in &tie_members {
@@ -4093,7 +4094,7 @@ fn build_gable_roof(
         // Верхняя грань затяжки совмещается с нижней плоскостью стропила.
         let tie_fraction = 0.25_f64;
         let roofline_z = wall_height + rise * tie_fraction;
-        let tie_z = roofline_z - rafter_tie_height / 2.0;
+        let tie_z = roofline_z - rafter_tie_height;
         let left_x = ridge_x * tie_fraction;
         let right_x = width - left_x;
         let tie_length = right_x - left_x;
@@ -4113,11 +4114,11 @@ fn build_gable_roof(
             });
         }
         commands::run("sketch.finish", "{}")?;
-        build_named_frame_members(
+        build_named_frame_members_located(
             ties_sketch,
             "Стропильная затяжка",
             json!({"kind":"bar","width":rafter_tie_width,"height":rafter_tie_height}),
-            &tie_members
+            &tie_members, Some([rafter_tie_width / 2.0, 0.0])
         )?;
         rafter_tie_count = tie_members.len() as u32;
         for member in &tie_members {
