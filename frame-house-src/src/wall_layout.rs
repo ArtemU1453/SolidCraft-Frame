@@ -70,7 +70,11 @@ fn add_node(
 ) {
     let connection_rule = match relation {
         "т_примыкание" => {
-            let (continuous, branch) = if a_interior { (&wall_a.id, &wall_b.id) } else { (&wall_b.id, &wall_a.id) };
+            let (continuous, branch) = match (a_interior, b_interior) {
+                (true, false) => (&wall_a.id, &wall_b.id),
+                (false, true) => (&wall_b.id, &wall_a.id),
+                _ => (&wall_a.id, &wall_b.id),
+            };
             json!({
                 "непрерывная_стена_id": continuous,
                 "примыкающая_стена_id": branch,
