@@ -4212,8 +4212,19 @@ fn build_gable_roof(
     let ridge_sketch = "Траектория коньковой доски";
     commands::run("sketch.create", &json!({"plane":"XY","name":ridge_sketch}).to_string())?;
     commands::run("sketch.options", &json!({"sketch_3d":true}).to_string())?;
-    let ridge_start = [ridge_x, -overhang, ridge_z - notch_depth];
-    let ridge_end = [ridge_x, depth + overhang, ridge_z - notch_depth];
+    // Коньковая доска должна перекрывать вертикальную глубину
+    // отвесного торцевого среза стропила. Глубина среза больше высоты
+    // сечения, измеренной перпендикулярно стропилу: D / cos(theta).
+    // Её нижняя грань совмещается с нижней кромкой стропил у боковых
+    // плоскостей доски, а не с условной осью конька.
+    let ridge_cos = 1.0 / (1.0 + slope * slope).sqrt();
+    if !ridge_cos.is_finite() || ridge_cos <= 0.0 {
+        return Err(invalid("ridge_board", "Невозможно определить глубину торцевого среза стропила."));
+    }
+    let ridge_depth = rafter_height / ridge_cos;
+    let ridge_bottom_z = ridge_z - notch_depth - slope * ridge_side_offset;
+    let ridge_start = [ridge_x, -overhang, ridge_bottom_z];
+    let ridge_end = [ridge_x, depth + overhang, ridge_bottom_z];
     let ridge_curve = add_frame_line(ridge_sketch, ridge_start, ridge_end)?;
     commands::run("sketch.finish", "{}")?;
     let ridge_member = FrameMemberPath {
@@ -4227,12 +4238,12 @@ fn build_gable_roof(
     build_named_frame_members_located(
         ridge_sketch,
         "Коньковая доска",
-        json!({"kind":"bar","width":rafter_width,"height":rafter_height}),
+        json!({"kind":"bar","width":rafter_width,"height":ridge_depth}),
         std::slice::from_ref(&ridge_member),
         Some([rafter_width / 2.0, 0.0])
     )?;
     record_material_member(&ridge_member.display_name, &ridge_member.body_name, "ridge", ridge_member.length,
-        rafter_width, rafter_height, ridge_member.start, ridge_member.end);
+        rafter_width, ridge_depth, ridge_member.start, ridge_member.end);
 
 
     let rafters_sketch = "Траектории стропил двускатной крыши";
