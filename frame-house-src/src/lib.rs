@@ -2041,10 +2041,19 @@ impl Guest for Plugin {
         let clearance_near = exact_clearance["near"].as_array().cloned().unwrap_or_default();
         let clearance_overlaps = exact_clearance["overlaps"].as_array().cloned().unwrap_or_default();
         let clearance_unchecked = exact_clearance["unchecked"].as_array().cloned().unwrap_or_default();
+        let clearance_intended = exact_clearance["intended"].as_array().cloned().unwrap_or_default();
+        // Не полагаемся только на число из ответа: сверяем его с фактическим
+        // массивом unchecked, чтобы отчёт не мог случайно объявить проверку полной.
+        let clearance_unchecked_count = exact_clearance["unchecked_count"].as_u64()
+            .unwrap_or(clearance_unchecked.len() as u64);
+        let clearance_truncated = exact_clearance["truncated"].as_bool().unwrap_or(true);
         let clearance_complete = (roof_clearance_ran || run_exact_checks)
-            && exact_clearance["unchecked_count"].as_u64() == Some(0)
-            && exact_clearance["truncated"].as_bool() == Some(false)
-            && roof_pairs_omitted == 0;
+            && clearance_unchecked_count == 0
+            && clearance_unchecked.is_empty()
+            && !clearance_truncated
+            && roof_pairs_omitted == 0
+            && exact_clearance_error.is_none()
+            && exact_clearance.get("ошибка").is_none();
         for key in ["контакты", "пересечения"] {
             if let Some(items) = geometric_register[key].as_array_mut() {
                 for item in items {
@@ -2056,7 +2065,25 @@ impl Guest for Plugin {
                         item["результат_точной_геометрии"] = json!("не_проверялось_в_кровельном_прогоне");
                         continue;
                     }
-                    item["результат_точной_геометрии"] = json!(if has_pair(&clearance_overlaps) {"точное_объёмное_пересечение"} else if has_pair(&clearance_near) {"точный_контакт_или_зазор_до_0_1мм"} else if has_pair(&clearance_unchecked) {"точная_проверка_не_выполнена"} else if clearance_complete {"точный_контакт_не_подтверждён"} else {"результат_не_определён"});
+                    let exact_status = if has_pair(&clearance_overlaps) {
+                        "точное_объёмное_пересечение"
+                    } else if has_pair(&clearance_near) {
+                        "точный_контакт_или_зазор_до_0_1мм"
+                    } else if has_pair(&clearance_intended) {
+                        "преднамеренный_контакт_исключён_из_проверки"
+                    } else if has_pair(&clearance_unchecked) {
+                        "точная_проверка_не_выполнена"
+                    } else if clearance_complete {
+                        "контакт_не_обнаружен_в_допуске_0_1мм"
+                    } else {
+                        "результат_не_определён"
+                    };
+                    item["результат_точной_геометрии"] = json!(exact_status);
+                    if let Some(intended) = clearance_intended.iter().find(|x|
+                        (x["a"].as_str()==Some(a.as_str()) && x["b"].as_str()==Some(b.as_str()))
+                        || (x["a"].as_str()==Some(b.as_str()) && x["b"].as_str()==Some(a.as_str()))) {
+                        item["причина_преднамеренного_контакта"] = intended["reason"].clone();
+                    }
                     if let Some(hit) = clearance_near.iter().find(|x| (x["a"].as_str()==Some(a.as_str()) && x["b"].as_str()==Some(b.as_str())) || (x["a"].as_str()==Some(b.as_str()) && x["b"].as_str()==Some(a.as_str()))) {
                         item["расстояние_между_поверхностями_мм"] = hit["distance_mm"].clone();
                         item["ближайшая_точка_а_мм"] = hit["from"].clone();
@@ -2071,9 +2098,17 @@ impl Guest for Plugin {
             "пар_кандидатов":roof_pair_total,
             "пар_передано_на_проверку":roof_pairs.len(),
             "пар_пропущено_по_лимиту":roof_pairs_omitted,
+            "пар_проверено":exact_clearance["pairs_checked"].clone(),
+            "пар_измерено":exact_clearance["pairs_tested"].clone(),
+            "пар_отсечено_по_оболочкам":exact_clearance["pairs_pruned"].clone(),
+            "непроверенных_пар_по_ответу":clearance_unchecked_count,
+            "проверка_полная":clearance_complete,
+            "примечание_ядра":exact_clearance["note"].clone(),
+            "время_проверки_мс":exact_clearance["elapsed_ms"].clone(),
             "контактов_и_сближений":clearance_near.len(),
             "объёмных_пересечений":clearance_overlaps.len(),
             "непроверенных_пар":clearance_unchecked.len(),
+            "преднамеренных_контактов":clearance_intended.iter().take(80).cloned().collect::<Vec<_>>(),
             "контакты_и_сближения":clearance_near.iter().take(80).cloned().collect::<Vec<_>>(),
             "объёмные_пересечения":clearance_overlaps.iter().take(80).cloned().collect::<Vec<_>>(),
             "не_проверено":clearance_unchecked.iter().take(80).cloned().collect::<Vec<_>>(),
@@ -4152,10 +4187,13 @@ fn build_gable_roof(
     // заходит в верхнюю обвязку на глубину запила, после чего вырез
     // формирует горизонтальную площадку и вертикальный упор.
 
-    let ridge_half = rafter_width / 2.0;
     let eave_drop = rise * overhang / ridge_x;
-    let rafter_run = ridge_x + overhang - ridge_half;
-    let rafter_rise = rise + eave_drop - slope * ridge_half;
+    // Ось стропила доводим до оси коньковой доски, а не останавливаем
+    // на её боковой грани. Так стропило гарантированно пересекает доску,
+    // после чего fit_ends + coped формируют фактический торцевой запил
+    // по её боковой поверхности.
+    let rafter_run = ridge_x + overhang;
+    let rafter_rise = rise + eave_drop;
     let rafter_length = (rafter_run.powi(2) + rafter_rise.powi(2)).sqrt();
     // Коньковая доска идёт вдоль всей длины дома, включая торцевые свесы.
     let ridge_sketch = "Траектория коньковой доски";
@@ -4191,8 +4229,9 @@ fn build_gable_roof(
     for (index, position) in positions.iter().enumerate() {
         let y = position - overhang;
         let left_start = [-overhang, y, wall_height - eave_drop - notch_depth];
-        let ridge_left = [ridge_x - ridge_half, y, ridge_z - notch_depth - slope * ridge_half];
-        let ridge_right = [ridge_x + ridge_half, y, ridge_z - notch_depth - slope * ridge_half];
+        let ridge_axis = [ridge_x, y, ridge_z - notch_depth];
+        let ridge_left = ridge_axis;
+        let ridge_right = ridge_axis;
         let right_end = [width + overhang, y, wall_height - eave_drop - notch_depth];
         let left_curve = add_frame_line(rafters_sketch, left_start, ridge_left)?;
         let right_curve = add_frame_line(rafters_sketch, ridge_right, right_end)?;
