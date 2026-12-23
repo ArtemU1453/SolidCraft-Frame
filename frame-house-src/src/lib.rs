@@ -1271,7 +1271,7 @@ fn geometry_contact_register_json(parts: &[MaterialPart]) -> Value {
     })
 }
 fn connection_register_json(parts: &[MaterialPart]) -> Value {
-    let categories: [(&str, &[&str], &str); 11] = [
+    let categories: [(&str, &[&str], &str); 12] = [
         ("Стойки стен и фронтонов — соединение с обвязками", &["wall_stud", "gable_stud"], "Тип крепежа и схема соединения назначаются проектом; проверить оба конца стойки."),
         ("Обвязки стен — углы и стыки", &["bottom_plate", "top_plate"], "Угловые соединения и стыки досок требуют отдельного узла; крепёж не назначен."),
         ("Дверные и оконные узлы — коренные стойки", &["king_stud"], "Проверить соединение коренных стоек с обвязками и перемычками."),
