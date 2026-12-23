@@ -4209,8 +4209,10 @@ fn build_gable_roof(
     let ridge_half = rafter_width / 2.0;
     let ridge_embed = 1.0_f64;
     let ridge_side_offset = ridge_half - ridge_embed;
-    let rafter_run = ridge_x - ridge_side_offset + eave_overhang;
-    let rafter_rise = rise + (rise * eave_overhang / ridge_x) - slope * ridge_side_offset;
+    // Длина считается до фактической боковой плоскости коньковой доски,
+    // а не до временной точки с технологическим заходом 1 мм.
+    let rafter_run = ridge_x - ridge_half + eave_overhang;
+    let rafter_rise = rise + (rise * eave_overhang / ridge_x) - slope * ridge_half;
     let rafter_length = (rafter_run.powi(2) + rafter_rise.powi(2)).sqrt();
     // Коньковая доска идёт вдоль всей длины дома, включая торцевые свесы.
     let ridge_sketch = "Траектория коньковой доски";
@@ -4226,7 +4228,9 @@ fn build_gable_roof(
         return Err(invalid("ridge_board", "Невозможно определить глубину торцевого среза стропила."));
     }
     let ridge_depth = rafter_height / ridge_cos;
-    let ridge_bottom_z = ridge_z - notch_depth - slope * ridge_side_offset;
+    // Нижняя грань доски совмещается с продолжением нижней плоскости
+    // стропила именно до боковой грани доски (x = ось ± половина ширины).
+    let ridge_bottom_z = ridge_z - notch_depth - slope * ridge_half;
     let ridge_start = [ridge_x, -rake_overhang, ridge_bottom_z];
     let ridge_end = [ridge_x, depth + rake_overhang, ridge_bottom_z];
     let ridge_curve = add_frame_line(ridge_sketch, ridge_start, ridge_end)?;
@@ -4254,6 +4258,8 @@ fn build_gable_roof(
     commands::run("sketch.create", &json!({"plane":"XY","name":rafters_sketch}).to_string())?;
     commands::run("sketch.options", &json!({"sketch_3d":true}).to_string())?;
     let mut rafter_members: Vec<FrameMemberPath> = Vec::with_capacity(positions.len() * 2);
+    let mut left_rafter_names: Vec<String> = Vec::with_capacity(positions.len());
+    let mut right_rafter_names: Vec<String> = Vec::with_capacity(positions.len());
     for (index, position) in positions.iter().enumerate() {
         let y = position - rake_overhang;
         let left_start = [-eave_overhang, y, wall_height - eave_drop - notch_depth];
@@ -4263,29 +4269,58 @@ fn build_gable_roof(
         let right_end = [width + eave_overhang, y, wall_height - eave_drop - notch_depth];
         let left_curve = add_frame_line(rafters_sketch, left_start, ridge_left)?;
         let right_curve = add_frame_line(rafters_sketch, ridge_right, right_end)?;
+        let left_name = format!("Стропило левого ската {}", index + 1);
+        let right_name = format!("Стропило правого ската {}", index + 1);
+        left_rafter_names.push(left_name.clone());
+        right_rafter_names.push(right_name.clone());
         rafter_members.push(FrameMemberPath {
             curve_id: left_curve,
-            body_name: format!("Стропило левого ската {}", index + 1),
-            display_name: format!("Стропило левого ската {}", index + 1),
+            body_name: left_name.clone(),
+            display_name: left_name,
             length: rafter_length, start: left_start, end: ridge_left
         });
         rafter_members.push(FrameMemberPath {
             curve_id: right_curve,
-            body_name: format!("Стропило правого ската {}", index + 1),
-            display_name: format!("Стропило правого ската {}", index + 1),
+            body_name: right_name.clone(),
+            display_name: right_name,
             length: rafter_length, start: ridge_right, end: right_end
         });
     }
     commands::run("sketch.finish", "{}")?;
+    // Не используем fit_ends/coped: они автоматически подгоняют свободный
+    // конец по телу и здесь не гарантируют именно отвесную плоскость реза.
     build_named_frame_members_located_options(
         rafters_sketch,
         "Стропило",
         json!({"kind":"bar","width":rafter_width,"height":rafter_height}),
         &rafter_members,
         Some([rafter_width / 2.0, 0.0]),
-        true,
-        true
+        false,
+        false
     )?;
+
+    // Каждый конец обрезается по собственной вертикальной плоскости боковой
+    // грани коньковой доски. Для левого ската это конец линии, для правого —
+    // начало. Команда trim сохраняет имена и подрезает весь профиль, а не
+    // только переносит осевую точку стропила.
+    if !left_rafter_names.is_empty() {
+        commands::run("frame.trim", &json!({
+            "members": left_rafter_names,
+            "to": {"plane": {
+                "origin": [ridge_x - ridge_half, 0.0, 0.0],
+                "normal": [1.0, 0.0, 0.0]
+            }},
+            "end": "end"
+        }).to_string())?;
+        commands::run("frame.trim", &json!({
+            "members": right_rafter_names,
+            "to": {"plane": {
+                "origin": [ridge_x + ridge_half, 0.0, 0.0],
+                "normal": [1.0, 0.0, 0.0]
+            }},
+            "end": "start"
+        }).to_string())?;
+    }
 
     // Настоящие запилы "птичий клюв": горизонтальная площадка опирания
     // на верхнюю обвязку и вертикальный упор. Ограничиваем глубину 1/4
