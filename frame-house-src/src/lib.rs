@@ -3996,13 +3996,22 @@ fn build_gable_end_studs(
     let mut created = 0u32;
     for (side, y) in [("Передний фронтон", 0.0), ("Задний фронтон", depth - sd)] {
         for (index, center) in stud_positions(width, sw, spacing).iter().enumerate() {
-            let roof_line = wall_height + rise * (1.0 - (center - ridge_x).abs() / ridge_x);
-            // Стойка фронтона доходит до нижней плоскости стропила.
-            let top = roof_line - lower_offset;
-            let height = top - wall_height;
-            if height >= sw {
-                make_box_role(&format!("{side} — стойка {}", index + 1), "gable_stud", sw, sd, height,
-                    [center - sw / 2.0, y, wall_height])?;
+            let left_x = (*center - sw / 2.0).max(0.0);
+            let right_x = (*center + sw / 2.0).min(width);
+            let roof_bottom_at = |x: f64| {
+                wall_height + rise * (1.0 - (x - ridge_x).abs() / ridge_x) - lower_offset
+            };
+            // Верх фронтонной стойки повторяет фактический уклон нижней
+            // плоскости стропила. Нельзя оставлять горизонтальный торец:
+            // он даёт клиновидную щель или пересечение с наклонной ногой.
+            let top_left = roof_bottom_at(left_x);
+            let top_right = roof_bottom_at(right_x);
+            if top_left.min(top_right) - wall_height >= sw {
+                let name = format!("{side} — стойка {}", index + 1);
+                make_slope_cut_stud(
+                    &name, "gable_stud", true, *center, sw, sd,
+                    wall_height, top_left, top_right, [0.0, y, 0.0]
+                )?;
                 *count += 1;
                 *studs += 1;
                 created += 1;
