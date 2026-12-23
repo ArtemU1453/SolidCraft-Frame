@@ -4626,7 +4626,11 @@ fn build_gable_roof(
     if !ridge_cos.is_finite() || ridge_cos <= 0.0 {
         return Err(invalid("ridge_board", "Невозможно определить глубину торцевого среза стропила."));
     }
-    let rafter_vertical_depth = rafter_height / ridge_cos;
+    // Высота профиля стропила задана перпендикулярно его оси.
+    // Для наклонной детали вертикальная проекция равна height * cos(угла ската),
+    // а не height / cos(угла): последняя формула завышает конёк и оставляет
+    // стропила ниже верхней грани коньковой доски.
+    let rafter_vertical_depth = rafter_height * ridge_cos;
     let ridge_depth = (rafter_vertical_depth / 10.0 - 1e-9).ceil() * 10.0;
     // Нижняя кромка стропила на боковой грани коньковой доски.
     let rafter_bottom_at_ridge = ridge_z - notch_depth - slope * ridge_half;
@@ -4742,6 +4746,21 @@ fn build_gable_roof(
     cut_gable_rafter_birdsmouth(
         width, wall_height, rake_overhang, seat_length, notch_depth, &rafter_members
     )?;
+
+    // Концы стропил должны прилегать к боковым плоскостям коньковой доски.
+    // Обычный конец frame.member перпендикулярен оси стропила и оставляет
+    // клиновидный зазор у вертикальной боковой грани конька. frame.trim
+    // перестраивает торец по фактической поверхности целевого члена.
+    let ridge_rafter_names: Vec<String> = rafter_members.iter()
+        .map(|member| member.body_name.clone())
+        .collect();
+    commands::run("frame.trim", &json!({
+        "members": ridge_rafter_names,
+        "to": {"member": "Коньковая доска"},
+        "end": "auto",
+        "gap": 0.0,
+        "name": "Торцевые запилы стропил по коньковой доске"
+    }).to_string())?;
 
     let mut collar_tie_count = 0u32;
     if !collar_tie_plans.is_empty() {
