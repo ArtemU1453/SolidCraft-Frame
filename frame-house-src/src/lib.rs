@@ -2041,10 +2041,19 @@ impl Guest for Plugin {
         let clearance_near = exact_clearance["near"].as_array().cloned().unwrap_or_default();
         let clearance_overlaps = exact_clearance["overlaps"].as_array().cloned().unwrap_or_default();
         let clearance_unchecked = exact_clearance["unchecked"].as_array().cloned().unwrap_or_default();
+        let clearance_intended = exact_clearance["intended"].as_array().cloned().unwrap_or_default();
+        // Не полагаемся только на число из ответа: сверяем его с фактическим
+        // массивом unchecked, чтобы отчёт не мог случайно объявить проверку полной.
+        let clearance_unchecked_count = exact_clearance["unchecked_count"].as_u64()
+            .unwrap_or(clearance_unchecked.len() as u64);
+        let clearance_truncated = exact_clearance["truncated"].as_bool().unwrap_or(true);
         let clearance_complete = (roof_clearance_ran || run_exact_checks)
-            && exact_clearance["unchecked_count"].as_u64() == Some(0)
-            && exact_clearance["truncated"].as_bool() == Some(false)
-            && roof_pairs_omitted == 0;
+            && clearance_unchecked_count == 0
+            && clearance_unchecked.is_empty()
+            && !clearance_truncated
+            && roof_pairs_omitted == 0
+            && exact_clearance_error.is_none()
+            && exact_clearance.get("ошибка").is_none();
         for key in ["контакты", "пересечения"] {
             if let Some(items) = geometric_register[key].as_array_mut() {
                 for item in items {
@@ -2071,9 +2080,17 @@ impl Guest for Plugin {
             "пар_кандидатов":roof_pair_total,
             "пар_передано_на_проверку":roof_pairs.len(),
             "пар_пропущено_по_лимиту":roof_pairs_omitted,
+            "пар_проверено":exact_clearance["pairs_checked"].clone(),
+            "пар_измерено":exact_clearance["pairs_tested"].clone(),
+            "пар_отсечено_по_оболочкам":exact_clearance["pairs_pruned"].clone(),
+            "непроверенных_пар_по_ответу":clearance_unchecked_count,
+            "проверка_полная":clearance_complete,
+            "примечание_ядра":exact_clearance["note"].clone(),
+            "время_проверки_мс":exact_clearance["elapsed_ms"].clone(),
             "контактов_и_сближений":clearance_near.len(),
             "объёмных_пересечений":clearance_overlaps.len(),
             "непроверенных_пар":clearance_unchecked.len(),
+            "преднамеренных_контактов":clearance_intended.iter().take(80).cloned().collect::<Vec<_>>(),
             "контакты_и_сближения":clearance_near.iter().take(80).cloned().collect::<Vec<_>>(),
             "объёмные_пересечения":clearance_overlaps.iter().take(80).cloned().collect::<Vec<_>>(),
             "не_проверено":clearance_unchecked.iter().take(80).cloned().collect::<Vec<_>>(),
