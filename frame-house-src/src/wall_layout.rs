@@ -360,3 +360,75 @@ pub(crate) fn segments_json(walls: &[WallAxis]) -> Value {
         ]
     })
 }
+
+/// Физические смещения торцов оси стены, вычисленные по общей топологии.
+/// Возвращаемые значения относятся к меньшей и большей координате оси
+/// (X для горизонтальной, Y для вертикальной стены), а не к start/end.
+pub(crate) fn physical_end_trims(wall: &WallAxis, all: &[WallAxis], thickness: f64) -> (f64, f64) {
+    let dx = wall.end[0] - wall.start[0];
+    let dy = wall.end[1] - wall.start[1];
+    let horizontal = dy.abs() <= 0.01 && dx.abs() > 0.01;
+    let vertical = dx.abs() <= 0.01 && dy.abs() > 0.01;
+    if !horizontal && !vertical { return (0.0, 0.0); }
+
+    let layout = segments_json(all);
+    let nodes = layout["узлы_сопряжения"].as_array().cloned().unwrap_or_default();
+    let mut low = 0.0f64;
+    let mut high = 0.0f64;
+
+    for node in &nodes {
+        let Some(values) = node["координата_мм"].as_array() else { continue; };
+        if values.len() != 3 { continue; }
+        let (Some(x), Some(y), Some(z)) =
+            (values[0].as_f64(), values[1].as_f64(), values[2].as_f64()) else { continue; };
+        let point = [x, y, z];
+        let at_start = (point[0] - wall.start[0]).hypot(point[1] - wall.start[1]) <= 0.1
+            && (point[2] - wall.start[2]).abs() <= 0.1;
+        let at_end = (point[0] - wall.end[0]).hypot(point[1] - wall.end[1]) <= 0.1
+            && (point[2] - wall.end[2]).abs() <= 0.1;
+        if !at_start && !at_end { continue; }
+
+        let terminating = node["стены_с_торцом_в_узле_id"].as_array()
+            .map(|items| items.iter().filter_map(Value::as_str).collect::<Vec<_>>())
+            .unwrap_or_default();
+        if !terminating.contains(&wall.id.as_str()) { continue; }
+        let through = node["стены_непрерывные_id"].as_array()
+            .map(|items| items.iter().filter_map(Value::as_str).collect::<Vec<_>>())
+            .unwrap_or_default();
+
+        let mut trim = 0.0f64;
+        if through.len() == 1 {
+            if let Some(host) = all.iter().find(|candidate| candidate.id == through[0]) {
+                if host.height - wall.height >= -0.01 {
+                    let host_dx = host.end[0] - host.start[0];
+                    let host_dy = host.end[1] - host.start[1];
+                    let host_horizontal = host_dy.abs() <= 0.01 && host_dx.abs() > 0.01;
+                    let host_vertical = host_dx.abs() <= 0.01 && host_dy.abs() > 0.01;
+                    if !((horizontal && !host_vertical) || (vertical && !host_horizontal)) {
+                        trim = if host.wall_type == "наружная" { thickness } else { thickness / 2.0 };
+                    }
+                }
+            }
+        } else if through.is_empty() && terminating.len() == 2 {
+            let host_id = node["схема_сопряжения"]["непрерывная_стена_id"].as_str();
+            if let Some(host) = host_id.and_then(|id| all.iter().find(|candidate| candidate.id == id)) {
+                let host_dx = host.end[0] - host.start[0];
+                let host_dy = host.end[1] - host.start[1];
+                let host_horizontal = host_dy.abs() <= 0.01 && host_dx.abs() > 0.01;
+                if host.wall_type == "внутренняя" && vertical && host_horizontal
+                    && host.height - wall.height >= -0.01 {
+                    trim = thickness / 2.0;
+                }
+            }
+        }
+        if trim <= 0.01 { continue; }
+
+        let wall_start_axis = if horizontal { wall.start[0] } else { wall.start[1] };
+        let wall_end_axis = if horizontal { wall.end[0] } else { wall.end[1] };
+        let node_axis = if horizontal { point[0] } else { point[1] };
+        let at_low_coordinate = if at_start { wall_start_axis <= wall_end_axis } else { wall_end_axis <= wall_start_axis };
+        if at_low_coordinate { low = low.max(trim); } else { high = high.max(trim); }
+        let _ = node_axis; // координата узла уже сопоставлена с точным концом оси.
+    }
+    (low, high)
+}
