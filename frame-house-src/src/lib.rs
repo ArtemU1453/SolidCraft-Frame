@@ -215,102 +215,50 @@ fn point_on_wall_segment(point: [f64; 3], wall: &WallAxisDefinition, tolerance: 
 }
 
 fn wall_axis_graph_json(walls: &[WallAxisDefinition]) -> Value {
-    let tolerance = 0.01_f64;
+    // Граф и сегментация используют один расчётный источник.
+    let layout = crate::wall_layout::segments_json(walls);
+    let nodes = layout["узлы_сопряжения"].as_array().cloned().unwrap_or_default();
+    let segments = layout["стеновые_сегменты"].as_array().cloned().unwrap_or_default();
+
     let mut neighbors = vec![BTreeSet::<String>::new(); walls.len()];
     let mut start_nodes = vec![Vec::<String>::new(); walls.len()];
     let mut end_nodes = vec![Vec::<String>::new(); walls.len()];
-    let mut nodes = Vec::<Value>::new();
-    let mut corner_count = 0usize;
-    let mut end_join_count = 0usize;
-    let mut t_count = 0usize;
-    let mut crossing_count = 0usize;
 
-    for i in 0..walls.len() {
-        for j in (i + 1)..walls.len() {
-            let a = &walls[i];
-            let b = &walls[j];
-            if (a.start[2] - b.start[2]).abs() > tolerance
-                || (a.end[2] - b.end[2]).abs() > tolerance { continue; }
-            let av = [a.end[0] - a.start[0], a.end[1] - a.start[1]];
-            let bv = [b.end[0] - b.start[0], b.end[1] - b.start[1]];
-            let al = (av[0] * av[0] + av[1] * av[1]).sqrt();
-            let bl = (bv[0] * bv[0] + bv[1] * bv[1]).sqrt();
-            if al <= tolerance || bl <= tolerance { continue; }
-            let dot = av[0] * bv[0] + av[1] * bv[1];
-            let perpendicular = dot.abs() / (al * bl) <= 0.000001;
-            let (first, second) = if a.id <= b.id { (a.id.clone(), b.id.clone()) } else { (b.id.clone(), a.id.clone()) };
-
-            let endpoints_a = [(true, a.start), (false, a.end)];
-            let endpoints_b = [(true, b.start), (false, b.end)];
-            let mut pair_nodes = Vec::<Value>::new();
-            let non_parallel = (av[0] * bv[1] - av[1] * bv[0]).abs() > tolerance * al.max(bl);
-            if non_parallel {
-            for (a_start, pa) in endpoints_a {
-                if point_on_wall_segment(pa, b, tolerance) {
-                    let at_b_start = ((pa[0]-b.start[0]).powi(2)+(pa[1]-b.start[1]).powi(2)).sqrt() <= tolerance;
-                    let at_b_end = ((pa[0]-b.end[0]).powi(2)+(pa[1]-b.end[1]).powi(2)).sqrt() <= tolerance;
-                    let b_interior = !at_b_start && !at_b_end;
-                    if b_interior {
-                        let node_id = format!("T-{}-{}-{:.2}-{:.2}", first, second, pa[0], pa[1]);
-                        if a_start { start_nodes[i].push(node_id.clone()); } else { end_nodes[i].push(node_id.clone()); }
-                        neighbors[i].insert(b.id.clone()); neighbors[j].insert(a.id.clone());
-                        pair_nodes.push(json!({"узел_id":node_id,"тип_связи":"т_примыкание","стены":[first,second],"координата_привязки_мм":pa,"статус":"топологическая_связь"}));
-                    }
+    for node in &nodes {
+        let ids = node["стены"].as_array().cloned().unwrap_or_default();
+        for a in &ids {
+            for b in &ids {
+                let (Some(a), Some(b)) = (a.as_str(), b.as_str()) else { continue; };
+                if a == b { continue; }
+                if let Some(index) = walls.iter().position(|wall| wall.id == a) {
+                    neighbors[index].insert(b.to_string());
                 }
-            }
-            for (b_start, pb) in endpoints_b {
-                if point_on_wall_segment(pb, a, tolerance) {
-                    let at_a_start = ((pb[0]-a.start[0]).powi(2)+(pb[1]-a.start[1]).powi(2)).sqrt() <= tolerance;
-                    let at_a_end = ((pb[0]-a.end[0]).powi(2)+(pb[1]-a.end[1]).powi(2)).sqrt() <= tolerance;
-                    let a_interior = !at_a_start && !at_a_end;
-                    if a_interior {
-                        let node_id = format!("T-{}-{}-{:.2}-{:.2}", first, second, pb[0], pb[1]);
-                        if b_start { start_nodes[j].push(node_id.clone()); } else { end_nodes[j].push(node_id.clone()); }
-                        neighbors[i].insert(b.id.clone()); neighbors[j].insert(a.id.clone());
-                        pair_nodes.push(json!({"узел_id":node_id,"тип_связи":"т_примыкание","стены":[first,second],"координата_привязки_мм":pb,"статус":"топологическая_связь"}));
-                    }
-                }
-            }
-
-            }
-
-            // Совпадающие концы сегментов образуют угловой или торцевой узел.
-            for (a_start, pa) in endpoints_a {
-                for (b_start, pb) in endpoints_b {
-                    let distance = ((pa[0]-pb[0]).powi(2)+(pa[1]-pb[1]).powi(2)+(pa[2]-pb[2]).powi(2)).sqrt();
-                    if distance > tolerance { continue; }
-                    let node_id = format!("C-{first}-{second}-{:.2}-{:.2}", (pa[0]+pb[0])/2.0, (pa[1]+pb[1])/2.0);
-                    if a_start { start_nodes[i].push(node_id.clone()); } else { end_nodes[i].push(node_id.clone()); }
-                    if b_start { start_nodes[j].push(node_id.clone()); } else { end_nodes[j].push(node_id.clone()); }
-                    neighbors[i].insert(b.id.clone()); neighbors[j].insert(a.id.clone());
-                    let relation = if perpendicular { corner_count += 1; "угол_90" }
-                        else { end_join_count += 1; "стык_по_концам_осей" };
-                    pair_nodes.push(json!({"узел_id":node_id,"тип_связи":relation,"стены":[first,second],"координата_привязки_мм":pa,"статус":"топологическая_связь"}));
-                }
-            }
-
-            // Пересечение внутренних частей двух сегментов (без касания концов).
-            let denom = av[0]*bv[1] - av[1]*bv[0];
-            if denom.abs() > tolerance {
-                let q = [b.start[0]-a.start[0], b.start[1]-a.start[1]];
-                let ta = (q[0]*bv[1]-q[1]*bv[0])/denom;
-                let tb = (q[0]*av[1]-q[1]*av[0])/denom;
-                if ta > tolerance/al && ta < 1.0-tolerance/al && tb > tolerance/bl && tb < 1.0-tolerance/bl {
-                    let point = [a.start[0]+ta*av[0],a.start[1]+ta*av[1],a.start[2]];
-                    let node_id = format!("X-{}-{}-{:.2}-{:.2}",first,second,point[0],point[1]);
-                    neighbors[i].insert(b.id.clone()); neighbors[j].insert(a.id.clone());
-                    pair_nodes.push(json!({"узел_id":node_id,"тип_связи":"пересечение_осей","стены":[first,second],"координата_привязки_мм":point,"статус":"топологическая_связь"}));
-                }
-            }
-            for node in pair_nodes {
-                match node["тип_связи"].as_str().unwrap_or("") {
-                    "т_примыкание" => t_count += 1,
-                    "пересечение_осей" => crossing_count += 1,
-                    _ => {}
-                }
-                nodes.push(node);
             }
         }
+    }
+
+    for segment in &segments {
+        let Some(wall_id) = segment["стена_id"].as_str() else { continue; };
+        let Some(index) = walls.iter().position(|wall| wall.id == wall_id) else { continue; };
+        let start_node = segment["узел_начала_id"].as_str().unwrap_or("");
+        let end_node = segment["узел_конца_id"].as_str().unwrap_or("");
+        if !start_node.starts_with("END-") {
+            start_nodes[index].push(start_node.to_string());
+        }
+        if !end_node.starts_with("END-") {
+            end_nodes[index].push(end_node.to_string());
+        }
+    }
+
+    for node in &nodes {
+        let mut compatible = node.clone();
+        compatible["координата_привязки_мм"] = node["координата_мм"].clone();
+        compatible["статус"] = json!("топологическая_связь");
+        // Сохраняем совместимость старых потребителей графа.
+        if let Some(object) = compatible.as_object_mut() {
+            object.remove("координата_мм");
+        }
+        let _ = compatible;
     }
 
     let wall_items: Vec<Value> = walls.iter().enumerate().map(|(index, wall)| json!({
@@ -320,19 +268,33 @@ fn wall_axis_graph_json(walls: &[WallAxisDefinition]) -> Value {
         "соседние_стены": neighbors[index].iter().cloned().collect::<Vec<_>>(),
         "узел_начала_id": start_nodes[index], "узел_конца_id": end_nodes[index]
     })).collect();
+
+    let compatible_nodes: Vec<Value> = nodes.iter().map(|node| {
+        let mut value = node.clone();
+        value["координата_привязки_мм"] = node["координата_мм"].clone();
+        value["статус"] = json!("топологическая_связь");
+        if let Some(object) = value.as_object_mut() { object.remove("координата_мм"); }
+        value
+    }).collect();
+
     let exterior_count = walls.iter().filter(|wall| wall.wall_type == "наружная").count();
+    let count_relation = |relation: &str| compatible_nodes.iter()
+        .filter(|node| node["тип_связи"].as_str() == Some(relation)).count();
     json!({
-        "схема": 3, "тип_графа":"граф_осей_стен", "единицы":"мм",
-        "стены":wall_items, "узлы_сопряжения":nodes,
+        "схема": 4, "тип_графа":"граф_осей_стен", "единицы":"мм",
+        "стены":wall_items, "узлы_сопряжения":compatible_nodes,
+        "модель_сегментов":layout,
         "сводка":{"всего_стен":walls.len(),"наружных_стен":exterior_count,
             "внутренних_перегородок":walls.len().saturating_sub(exterior_count),
-            "угловых_связей":corner_count,"стыков_по_концам_осей":end_join_count,
-            "т_примыканий":t_count,"пересечений_осей":crossing_count},
+            "угловых_связей":count_relation("угол_90"),
+            "стыков_по_концам_осей":count_relation("стык_по_концам_осей"),
+            "т_примыканий":count_relation("т_примыкание"),
+            "пересечений_осей":count_relation("пересечение_осей")},
         "ограничения":[
-            "Топология определяется в плане XY при совпадении высотных отметок с допуском 0,01 мм.",
-            "Т-узлы распознаются, если конец одной оси попадает на внутреннюю часть другой оси.",
-            "Пересечения распознаются для внутренних частей двух сегментов; коллинеарные наложения не классифицируются.",
-            "Классификация узлов не создаёт физические усиления и не подтверждает крепёж или несущую способность."
+            "Граф стен и список сегментов формируются одной топологической моделью.",
+            "Т-узлы распознаются по пересечению конца одной оси с внутренней частью другой.",
+            "Пересечения распознаются в плане XY при совпадении высотных отметок; коллинеарные наложения требуют отдельной диагностики.",
+            "Топологическая связь не означает, что физическое сопряжение или передача нагрузки уже сформированы."
         ]
     })
 }
