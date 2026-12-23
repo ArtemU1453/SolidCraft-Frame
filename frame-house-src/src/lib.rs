@@ -4108,6 +4108,7 @@ fn build_gable_end_studs(
 ) -> Result<u32, PluginError> {
     let ridge_x = width / 2.0;
     let mut created = 0u32;
+    let mut slope_plans = Vec::<SlopeCutStudPlan>::new();
     for (side, y) in [("Передний фронтон", 0.0), ("Задний фронтон", depth - sd)] {
         for (index, center) in stud_positions(width, sw, spacing).iter().enumerate() {
             let left_x = (*center - sw / 2.0).max(0.0);
@@ -4122,16 +4123,18 @@ fn build_gable_end_studs(
             let top_right = roof_bottom_at(right_x);
             if top_left.min(top_right) - wall_height >= sw {
                 let name = format!("{side} — стойка {}", index + 1);
-                make_slope_cut_stud(
-                    &name, "gable_stud", true, *center, sw, sd,
-                    wall_height, top_left, top_right, [0.0, y, 0.0]
-                )?;
-                *count += 1;
-                *studs += 1;
+                slope_plans.push(SlopeCutStudPlan {
+                    name, role: "gable_stud", along_x: true, position: *center, sw, sd,
+                    z_bottom: wall_height, z_top_left: top_left, z_top_right: top_right,
+                    origin: [0.0, y, 0.0],
+                });
                 created += 1;
             }
         }
     }
+    create_slope_cut_stud_batch(slope_plans)?;
+    *count += created;
+    *studs += created;
     Ok(created)
 }
 
@@ -4518,12 +4521,15 @@ fn build_shed_slope_wall(
 ) -> Result<(), PluginError> {
     // Продольная стена под односкатной крышей: высота стоек меняется
     // линейно от низкого торца к высокому, верхняя обвязка повторяет скат.
+    let mut plans = Vec::<PhysicalMemberPlan>::new();
     let bottom_length = length;
     let (bottom_l, bottom_w) = if along_x { (bottom_length, sd) } else { (sd, bottom_length) };
-    make_box_role(&format!("{label} — нижняя обвязка"), "bottom_plate",
-        bottom_l, bottom_w, sw, origin)?;
-    *count += 1;
-    *plates += 1;
+    let bottom_name = format!("{label} — нижняя обвязка");
+    plans.push(PhysicalMemberPlan {
+        semantic_id: format!("legacy:bottom_plate:{bottom_name}"),
+        name: bottom_name, role: "bottom_plate",
+        length: bottom_l, width: bottom_w, height: sw, corner: origin,
+    });
 
     let positions = stud_positions(length, sw, spacing);
     for (index, position) in positions.iter().enumerate() {
@@ -4541,11 +4547,17 @@ fn build_shed_slope_wall(
             [origin[0], origin[1] + position - sw / 2.0, origin[2] + sw]
         };
         let (l, w) = if along_x { (sw, sd) } else { (sd, sw) };
-        make_box_role(&format!("{label} — стойка {}", index + 1), "wall_stud",
-            l, w, stud_height, corner)?;
-        *count += 1;
-        *studs += 1;
+        let name = format!("{label} — стойка {}", index + 1);
+        plans.push(PhysicalMemberPlan {
+            semantic_id: format!("legacy:wall_stud:{name}"),
+            name, role: "wall_stud", length: l, width: w, height: stud_height, corner,
+        });
     }
+
+    create_physical_box_batch(plans)?;
+    *count += 1 + positions.len() as u32;
+    *plates += 1;
+    *studs += positions.len() as u32;
 
     let sketch = format!("Траектории верхней обвязки — {label}");
     commands::run("sketch.create", &json!({"plane":"XY","name":sketch}).to_string())?;
