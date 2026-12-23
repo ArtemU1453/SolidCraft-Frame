@@ -4197,11 +4197,11 @@ fn build_gable_roof(
             });
         }
         commands::run("sketch.finish", "{}")?;
-        build_named_frame_members_located(
+        build_named_frame_members_located_options(
             ties_sketch,
             "Воротниковая связь",
             json!({"kind":"bar","width":collar_tie_width,"height":collar_tie_height}),
-            &tie_members, Some([collar_tie_width / 2.0, 0.0])
+            &tie_members, Some([collar_tie_width / 2.0, 0.0]), true, true
         )?;
         collar_tie_count = tie_members.len() as u32;
         for member in &tie_members {
@@ -4218,7 +4218,7 @@ fn build_gable_roof(
         // Стропильные затяжки располагаются в нижней трети чердачного пространства.
         // Верхняя грань затяжки совмещается с нижней плоскостью стропила.
         let tie_fraction = 0.25_f64;
-        let roofline_z = wall_height + rise * tie_fraction;
+        let roofline_z = wall_height + rise * tie_fraction - notch_depth;
         let tie_z = roofline_z - rafter_tie_height;
         let left_x = ridge_x * tie_fraction;
         let right_x = width - left_x;
@@ -4239,11 +4239,11 @@ fn build_gable_roof(
             });
         }
         commands::run("sketch.finish", "{}")?;
-        build_named_frame_members_located(
+        build_named_frame_members_located_options(
             ties_sketch,
             "Стропильная затяжка",
             json!({"kind":"bar","width":rafter_tie_width,"height":rafter_tie_height}),
-            &tie_members, Some([rafter_tie_width / 2.0, 0.0])
+            &tie_members, Some([rafter_tie_width / 2.0, 0.0]), true, true
         )?;
         rafter_tie_count = tie_members.len() as u32;
         for member in &tie_members {
