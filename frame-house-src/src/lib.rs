@@ -2487,9 +2487,13 @@ impl Guest for Plugin {
             "объёмных_пересечений":clearance_overlaps.len(),
             "непроверенных_пар":clearance_unchecked.len(),
             "преднамеренных_контактов":clearance_intended.iter().take(80).cloned().collect::<Vec<_>>(),
+            "преднамеренных_контактов_не_показано":clearance_intended.len().saturating_sub(80),
             "контакты_и_сближения":clearance_near.iter().take(80).cloned().collect::<Vec<_>>(),
+            "контактов_и_сближений_не_показано":clearance_near.len().saturating_sub(80),
             "объёмные_пересечения":clearance_overlaps.iter().take(80).cloned().collect::<Vec<_>>(),
+            "объёмных_пересечений_не_показано":clearance_overlaps.len().saturating_sub(80),
             "не_проверено":clearance_unchecked.iter().take(80).cloned().collect::<Vec<_>>(),
+            "непроверенных_пар_не_показано":clearance_unchecked.len().saturating_sub(80),
             "ошибка":exact_clearance_error,
             "допуск_мм":0.1,
             "порог_поиска_зазора_мм":MAX_ROOF_CLEARANCE_MM
