@@ -106,7 +106,7 @@ fn add_node(
         "тип_связи": relation,
         "координата_мм": point,
         "стены": [],
-        "схема_сопряжения": connection_rule
+        "схема_сопряжения": connection_rule.clone()
     }));
     let list = entry["стены"].as_array_mut().expect("список стен создаётся вместе с узлом");
     for wall in [wall_a, wall_b] {
@@ -123,6 +123,7 @@ fn add_node(
     };
     if rank(relation) > rank(entry["тип_связи"].as_str().unwrap_or("")) {
         entry["тип_связи"] = json!(relation);
+        entry["схема_сопряжения"] = connection_rule;
     }
 }
 
