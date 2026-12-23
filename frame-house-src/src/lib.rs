@@ -4544,6 +4544,9 @@ fn make_slope_cut_stud(
     if z_top_left <= z_bottom || z_top_right <= z_bottom {
         return Err(invalid("shed_roof", format!("Недостаточная высота наклонной стойки «{name}».")));
     }
+    let semantic_id = format!("slope:{role}:{name}");
+    reserve_physical_member_key(&semantic_id, name)?;
+    let result = (|| -> Result<(), PluginError> {
     let left = position - sw / 2.0;
     let right = position + sw / 2.0;
     let sketch_name = format!("Профиль — {name}");
@@ -4581,6 +4584,11 @@ fn make_slope_cut_stud(
     };
     record_material_box(name,role,length,width,z_top_left.max(z_top_right)-z_bottom,corner);
     Ok(())
+    })();
+    if result.is_err() {
+        PHYSICAL_MEMBER_KEYS.with(|keys| { keys.borrow_mut().remove(&semantic_id); });
+    }
+    result
 }
 
 fn build_shed_slope_wall_with_openings(
