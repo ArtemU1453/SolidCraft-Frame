@@ -162,6 +162,25 @@ fn clearance_candidate_bounds(part: &MaterialPart) -> ([f64; 3], [f64; 3]) {
     ([0.0; 3], [0.0; 3])
 }
 
+fn annotate_clearance_items(items: &mut [Value], parts_by_body: &BTreeMap<&str, &MaterialPart>) {
+    for item in items {
+        for (body_key, detail_key) in [("a", "деталь_а"), ("b", "деталь_б")] {
+            let Some(body_name) = item[body_key].as_str() else { continue; };
+            let Some(part) = parts_by_body.get(body_name) else { continue; };
+            item[detail_key] = json!({
+                "имя_тела": part.body_name,
+                "наименование": part.name,
+                "марка": part.mark,
+                "роль": part.role,
+                "semantic_id": part.semantic_id,
+                "id": part.id,
+                "сборка": part.assembly_name,
+                "подсборка": part.subassembly_name
+            });
+        }
+    }
+}
+
 fn bounds_distance_mm(a: &MaterialPart, b: &MaterialPart) -> f64 {
     let (amin, amax) = clearance_candidate_bounds(a);
     let (bmin, bmax) = clearance_candidate_bounds(b);
@@ -2376,10 +2395,15 @@ impl Guest for Plugin {
         } else {
             json!({"status":"disabled","near":[],"overlaps":[],"unchecked":[],"unchecked_count":0,"truncated":false})
         };
-        let clearance_near = exact_clearance["near"].as_array().cloned().unwrap_or_default();
-        let clearance_overlaps = exact_clearance["overlaps"].as_array().cloned().unwrap_or_default();
-        let clearance_unchecked = exact_clearance["unchecked"].as_array().cloned().unwrap_or_default();
-        let clearance_intended = exact_clearance["intended"].as_array().cloned().unwrap_or_default();
+        let mut clearance_near = exact_clearance["near"].as_array().cloned().unwrap_or_default();
+        let mut clearance_overlaps = exact_clearance["overlaps"].as_array().cloned().unwrap_or_default();
+        let mut clearance_unchecked = exact_clearance["unchecked"].as_array().cloned().unwrap_or_default();
+        let mut clearance_intended = exact_clearance["intended"].as_array().cloned().unwrap_or_default();
+        // Сохраняем исходные поля ядра и добавляем адресацию к физическому реестру деталей.
+        annotate_clearance_items(&mut clearance_near, &parts_by_body);
+        annotate_clearance_items(&mut clearance_overlaps, &parts_by_body);
+        annotate_clearance_items(&mut clearance_unchecked, &parts_by_body);
+        annotate_clearance_items(&mut clearance_intended, &parts_by_body);
         // Не полагаемся только на число из ответа: сверяем его с фактическим
         // массивом unchecked, чтобы отчёт не мог случайно объявить проверку полной.
         let clearance_unchecked_count = exact_clearance["unchecked_count"].as_u64()
