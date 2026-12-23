@@ -2155,11 +2155,14 @@ impl Guest for Plugin {
             &material_parts, &physical_wall_axes, &physical_wall_segments
         );
         let mut physical_member_registry_metadata = physical_member_registry.clone();
-        if let Some(details) = physical_member_registry_metadata["детали"].as_array_mut() {
+        let registry_detail_counts = if let Some(details) = physical_member_registry_metadata["детали"].as_array_mut() {
             let total = details.len();
             details.truncate(60);
+            Some((total, total.saturating_sub(details.len())))
+        } else { None };
+        if let Some((total, omitted)) = registry_detail_counts {
             physical_member_registry_metadata["всего_деталей"] = json!(total);
-            physical_member_registry_metadata["деталей_не_поместилось"] = json!(total.saturating_sub(details.len()));
+            physical_member_registry_metadata["деталей_не_поместилось"] = json!(omitted);
         }
         let physical_wall_segment_register = json!({
             "количество":physical_wall_segments.len(),
