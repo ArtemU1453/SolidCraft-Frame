@@ -1607,6 +1607,7 @@ impl Guest for Plugin {
         let shed_roof_rise = number(&p, "shed_roof_rise", 1200.0)?;
         let shed_roof_direction = p["shed_roof_direction"].as_str().unwrap_or("по ширине X").to_string();
         let roof_overhang = number(&p, "roof_overhang", 300.0)?;
+        let gable_rake_overhang = number(&p, "gable_rake_overhang", 300.0)?;
         let roof_rise = number(&p, "roof_rise", 1800.0)?;
         let rafter_spacing = number(&p, "rafter_spacing", 600.0)?;
         let rafter_width = number(&p, "rafter_width", 50.0)?;
@@ -1644,6 +1645,7 @@ impl Guest for Plugin {
             || !(300.0..=1000.0).contains(&floor_spacing)
             || !(300.0..=1000.0).contains(&interfloor_spacing)
             || !(0.0..=1000.0).contains(&roof_overhang)
+            || !(0.0..=1000.0).contains(&gable_rake_overhang)
             || !(300.0..=6000.0).contains(&roof_rise)
             || !(300.0..=6000.0).contains(&shed_roof_rise)
             || !["по ширине X", "по глубине Y"].contains(&shed_roof_direction.as_str())
@@ -1780,7 +1782,7 @@ impl Guest for Plugin {
         if interfloor_frame { estimated_members += (width / interfloor_spacing).ceil() + 3.0; }
         if roof_enabled {
             // Число пар стропил соответствует фактическим позициям вдоль конька (ось Y).
-            let rafter_pairs = stud_positions(depth + 2.0 * roof_overhang, rafter_width, rafter_spacing).len() as f64;
+            let rafter_pairs = stud_positions(depth + 2.0 * gable_rake_overhang, rafter_width, rafter_spacing).len() as f64;
             estimated_members += rafter_pairs * 2.0;
             // Коньковая доска — отдельная деталь.
             estimated_members += 1.0;
@@ -1867,7 +1869,8 @@ impl Guest for Plugin {
         let mut gable_studs = 0u32;
         if roof_enabled {
             let roof_lower_offset = (roof_rise / (width / 2.0)) * stud_depth.min((rafter_height / 4.0) / (roof_rise / (width / 2.0)));
-            let result = build_gable_roof(width, depth, wall_height, stud_depth, roof_overhang, roof_rise,
+            let result = build_gable_roof(width, depth, wall_height, stud_depth,
+                roof_overhang, gable_rake_overhang, roof_rise,
                 rafter_spacing, rafter_width, rafter_height,
                 collar_ties_enabled, collar_tie_width, collar_tie_height,
                 rafter_ties_enabled, rafter_tie_width, rafter_tie_height)?;
@@ -4077,7 +4080,8 @@ fn cut_shed_rafter_birdsmouth(
 }
 
 fn build_shed_roof(
-    width: f64, depth: f64, wall_height: f64, wall_thickness: f64, overhang: f64, rise: f64,
+    width: f64, depth: f64, wall_height: f64, wall_thickness: f64,
+    eave_overhang: f64, rake_overhang: f64, rise: f64,
     spacing: f64, rafter_width: f64, rafter_height: f64, direction: &str
 ) -> Result<u32, PluginError> {
     let (positions, span) = if direction == "по ширине X" {
@@ -4109,7 +4113,7 @@ fn build_shed_roof(
     let mut members: Vec<FrameMemberPath> = Vec::with_capacity(positions.len());
     for (index, position) in positions.iter().enumerate() {
         let (base_start, base_end) = if direction == "по ширине X" {
-            let y = position - overhang;
+            let y = position - rake_overhang;
             ([-overhang, y, wall_height - rise * overhang / width - notch_depth],
              [width + overhang, y, wall_height + rise + rise * overhang / width - notch_depth])
         } else {
@@ -4181,7 +4185,7 @@ fn build_gable_roof(
 ) -> Result<(u32, u32, u32), PluginError> {
     let ridge_x = width / 2.0;
     let ridge_z = wall_height + rise;
-    let positions = stud_positions(depth + 2.0 * overhang, rafter_width, spacing);
+    let positions = stud_positions(depth + 2.0 * rake_overhang, rafter_width, spacing);
     let slope = rise / ridge_x;
     let seat_length = wall_thickness.min((rafter_height / 4.0) / slope);
     if !seat_length.is_finite() || seat_length < 38.1 {
@@ -4205,8 +4209,8 @@ fn build_gable_roof(
     let ridge_half = rafter_width / 2.0;
     let ridge_embed = 1.0_f64;
     let ridge_side_offset = ridge_half - ridge_embed;
-    let rafter_run = ridge_x - ridge_side_offset + overhang;
-    let rafter_rise = rise + eave_drop - slope * ridge_side_offset;
+    let rafter_run = ridge_x - ridge_side_offset + eave_overhang;
+    let rafter_rise = rise + (rise * eave_overhang / ridge_x) - slope * ridge_side_offset;
     let rafter_length = (rafter_run.powi(2) + rafter_rise.powi(2)).sqrt();
     // Коньковая доска идёт вдоль всей длины дома, включая торцевые свесы.
     let ridge_sketch = "Траектория коньковой доски";
@@ -4223,15 +4227,15 @@ fn build_gable_roof(
     }
     let ridge_depth = rafter_height / ridge_cos;
     let ridge_bottom_z = ridge_z - notch_depth - slope * ridge_side_offset;
-    let ridge_start = [ridge_x, -overhang, ridge_bottom_z];
-    let ridge_end = [ridge_x, depth + overhang, ridge_bottom_z];
+    let ridge_start = [ridge_x, -rake_overhang, ridge_bottom_z];
+    let ridge_end = [ridge_x, depth + rake_overhang, ridge_bottom_z];
     let ridge_curve = add_frame_line(ridge_sketch, ridge_start, ridge_end)?;
     commands::run("sketch.finish", "{}")?;
     let ridge_member = FrameMemberPath {
         curve_id: ridge_curve,
         body_name: "Коньковая доска".to_string(),
         display_name: "Коньковая доска".to_string(),
-        length: depth + 2.0 * overhang,
+        length: depth + 2.0 * rake_overhang,
         start: ridge_start,
         end: ridge_end
     };
@@ -4312,7 +4316,7 @@ fn build_gable_roof(
         let tie_length = right_x - left_x;
         let mut tie_members: Vec<FrameMemberPath> = Vec::with_capacity(positions.len());
         for (index, position) in positions.iter().enumerate() {
-            let y = position - overhang;
+            let y = position - rake_overhang;
             let start = [left_x, y, tie_z];
             let end = [right_x, y, tie_z];
             let curve_id = add_frame_line(ties_sketch, start, end)?;
@@ -4354,7 +4358,7 @@ fn build_gable_roof(
         let tie_length = right_x - left_x;
         let mut tie_members: Vec<FrameMemberPath> = Vec::with_capacity(positions.len());
         for (index, position) in positions.iter().enumerate() {
-            let y = position - overhang;
+            let y = position - rake_overhang;
             let start = [left_x, y, tie_z];
             let end = [right_x, y, tie_z];
             let curve_id = add_frame_line(ties_sketch, start, end)?;
