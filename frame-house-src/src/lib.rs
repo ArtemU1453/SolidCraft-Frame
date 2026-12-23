@@ -1968,12 +1968,11 @@ impl Guest for Plugin {
                     wall.name
                 )));
             }
-            let physical_segment = physical_wall_segments.iter()
-                .find(|segment| segment.wall_id == wall.id)
-                .cloned()
-                .ok_or_else(|| invalid("internal_walls", format!(
-                    "Для перегородки «{}» не удалось сформировать физический сегмент из общей модели стен.", wall.name
-                )))?;
+            let physical_segment = crate::wall_layout::physical_wall_axis_from_segments(
+                wall, &physical_wall_segments
+            ).ok_or_else(|| invalid("internal_walls", format!(
+                "Для перегородки «{}» не удалось собрать непрерывную физическую ось из сегментов общей модели стен.", wall.name
+            )))?;
             internal_t_ends_trimmed += physical_segment.ends.joint_low as u32
                 + physical_segment.ends.joint_high as u32;
             build_internal_partition(
