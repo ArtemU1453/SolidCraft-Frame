@@ -1048,6 +1048,17 @@ fn build_planned_frame_member_batch(
     members: &[FrameMemberPath],
     plans: &[FrameMemberGeometryPlan]
 ) -> Result<(), PluginError> {
+    build_planned_frame_member_batch_located(sketch, base_name, profile, members, plans, None)
+}
+
+fn build_planned_frame_member_batch_located(
+    sketch: &str,
+    base_name: &str,
+    profile: Value,
+    members: &[FrameMemberPath],
+    plans: &[FrameMemberGeometryPlan],
+    locate: Option<[f64; 2]>
+) -> Result<(), PluginError> {
     if members.len() != plans.len() {
         return Err(invalid("frame_member_plan", "Количество траекторий не совпадает с количеством предварительных планов."));
     }
@@ -1060,7 +1071,7 @@ fn build_planned_frame_member_batch(
         for id in &ids { keys.insert((*id).clone()); }
         Ok(())
     })?;
-    if let Err(error) = build_named_frame_members(sketch, base_name, profile, members) {
+    if let Err(error) = build_named_frame_members_located(sketch, base_name, profile, members, locate) {
         PHYSICAL_MEMBER_KEYS.with(|keys| {
             let mut keys = keys.borrow_mut();
             for id in &ids { keys.remove(id); }
@@ -4372,12 +4383,9 @@ fn build_shed_roof(
     }
     let notch_depth = slope * seat_length;
     let rafter_length = roof_plane.length_between(extended_start, extended_end);
-    let sketch = "Траектории стропил односкатной крыши";
-    commands::run("sketch.create", &json!({"plane":"XY","name":sketch}).to_string())?;
-    commands::run("sketch.options", &json!({"sketch_3d":true}).to_string())?;
-    let mut members: Vec<FrameMemberPath> = Vec::with_capacity(positions.len());
-    for (index, position) in positions.iter().enumerate() {
-        let (base_start, base_end) = if direction == "по ширине X" {
+    // Полный набор осей стропил проверяется до создания эскиза и физических тел.
+    let member_plans: Vec<FrameMemberGeometryPlan> = positions.iter().enumerate().map(|(index, position)| {
+        let (start, end) = if direction == "по ширине X" {
             let y = position - overhang;
             ([-overhang, y, roof_plane.height_at(-overhang) - notch_depth],
              [width + overhang, y, roof_plane.height_at(width + overhang) - notch_depth])
@@ -4386,31 +4394,29 @@ fn build_shed_roof(
             ([x, -overhang, roof_plane.height_at(-overhang) - notch_depth],
              [x, depth + overhang, roof_plane.height_at(depth + overhang) - notch_depth])
         };
-        let start = base_start;
-        let end = base_end;
-        let curve_id = add_frame_line(sketch, start, end)?;
         let name = format!("Стропило односкатной крыши {}", index + 1);
-        members.push(FrameMemberPath {
-            curve_id, body_name: name.clone(), display_name: name,
-            length: rafter_length, start, end
-        });
-    }
+        FrameMemberGeometryPlan {
+            semantic_id: format!("frame-member:rafter:{name}"),
+            name, role: "rafter", width: rafter_width, height: rafter_height, start, end,
+        }
+    }).collect();
+    validate_wall_member_plan(&[], &[], &member_plans)?;
+
+    let sketch = "Траектории стропил односкатной крыши";
+    commands::run("sketch.create", &json!({"plane":"XY","name":sketch}).to_string())?;
+    commands::run("sketch.options", &json!({"sketch_3d":true}).to_string())?;
+    let members = create_planned_frame_member_paths(sketch, &member_plans)?;
     commands::run("sketch.finish", "{}")?;
-    build_named_frame_members_located(
+    build_planned_frame_member_batch_located(
         sketch, "Стропило односкатной крыши",
         json!({"kind":"bar","width":rafter_width,"height":rafter_height}),
-        &members, Some([rafter_width / 2.0, 0.0])
+        &members, &member_plans, Some([rafter_width / 2.0, 0.0])
     )?;
 
     cut_shed_rafter_birdsmouth(
         span, wall_height, rise, overhang, seat_length, notch_depth,
         direction, &members
     )?;
-
-    for member in &members {
-        record_material_member(&member.display_name, &member.body_name, "rafter", member.length,
-            rafter_width, rafter_height, member.start, member.end);
-    }
     Ok(members.len() as u32)
 }
 
