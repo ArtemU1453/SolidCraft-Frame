@@ -1147,10 +1147,10 @@
       }
     ],
     "limits": {
-      "fuel": 1000000000,
-      "memory_mib": 32,
-      "deadline_ms": 10000,
-      "host_calls": 256
+      "fuel": 10000000,
+      "memory_mib": 64,
+      "deadline_ms": 5000,
+      "host_calls": 1024
     }
   },
   "updates": {
