@@ -1982,19 +1982,58 @@ impl Guest for Plugin {
         let material_parts = MATERIAL_PARTS.with(|items| items.borrow().clone());
         let run_exact_checks = false;
         let mut geometric_register = geometry_contact_register_json(&material_parts);
+
+        // Точная проверка ограничена кровельными узлами: стропило—обвязка,
+        // стропило—конёк, стропило—связь и стропило—фронтонная стойка.
+        // Остальные пары не запускаем, чтобы не перегружать построение дома.
+        let body_roles: BTreeMap<String, &str> = material_parts.iter()
+            .filter(|part| !part.body_name.is_empty())
+            .map(|part| (part.body_name.clone(), part.role))
+            .collect();
+        let mut roof_pair_keys = BTreeSet::<(String, String)>::new();
+        if let Some(pairs) = geometric_register["точные_пары_тел"].as_array() {
+            for pair in pairs {
+                let Some(values) = pair.as_array() else { continue; };
+                if values.len() != 2 { continue; }
+                let (Some(a), Some(b)) = (values[0].as_str(), values[1].as_str()) else { continue; };
+                let (Some(role_a), Some(role_b)) = (body_roles.get(a), body_roles.get(b)) else { continue; };
+                let is_rafter = |role: &str| role == "rafter";
+                let is_roof_mate = |role: &str| matches!(role,
+                    "ridge" | "top_plate" | "collar_tie" | "rafter_tie" | "gable_stud");
+                if (is_rafter(role_a) && is_roof_mate(role_b))
+                    || (is_rafter(role_b) && is_roof_mate(role_a)) {
+                    if a <= b { roof_pair_keys.insert((a.to_string(), b.to_string())); }
+                    else { roof_pair_keys.insert((b.to_string(), a.to_string())); }
+                }
+            }
+        }
+        const MAX_ROOF_CLEARANCE_PAIRS: usize = 250;
+        let roof_pair_total = roof_pair_keys.len();
+        let roof_pairs: Vec<Value> = roof_pair_keys.iter().take(MAX_ROOF_CLEARANCE_PAIRS)
+            .map(|(a,b)| json!([a,b])).collect();
+        let roof_pairs_omitted = roof_pair_total.saturating_sub(roof_pairs.len());
+        let roof_pair_set: BTreeSet<(String,String)> = roof_pair_keys.iter()
+            .take(MAX_ROOF_CLEARANCE_PAIRS).cloned().collect();
+        let roof_clearance_enabled = roof_enabled || shed_roof_enabled;
+        let roof_clearance_ran = roof_clearance_enabled && !roof_pairs.is_empty();
+
         let exact_interference = if run_exact_checks {
             exact_interference_json(&initial_body_names, &material_parts)
         } else {
             json!({"статус":"отключено_пользователем","предупреждение":"Точная проверка Boolean-пересечений отключена для снижения числа обращений к API. Геометрический реестр остаётся предварительным."})
         };
         if run_exact_checks { annotate_boolean_status(&mut geometric_register, &exact_interference); }
-        let exact_clearance_raw = if run_exact_checks {
+        let exact_clearance_raw = if roof_clearance_ran {
+            commands::run("inspect.clearance", &json!({
+                "pairs":roof_pairs,"clearance":0.1,"tolerance":0.1,"min_volume":0.01
+            }).to_string())
+        } else if run_exact_checks {
             if let Some(pairs) = geometric_register["точные_пары_тел"].as_array() {
                 commands::run("inspect.clearance", &json!({"pairs":pairs,"clearance":0.1,"tolerance":0.1,"min_volume":0.01}).to_string())
             } else { Ok("{}".to_string()) }
         } else { Ok("{}".to_string()) };
         let exact_clearance_error = exact_clearance_raw.as_ref().err().map(|error| error.to_string());
-        let exact_clearance: Value = if run_exact_checks {
+        let exact_clearance: Value = if roof_clearance_ran || run_exact_checks {
             exact_clearance_raw.ok().and_then(|raw| serde_json::from_str(&raw).ok()).unwrap_or_else(|| json!({"ошибка":"Точная проверка контакта недоступна."}))
         } else {
             json!({"status":"disabled","near":[],"overlaps":[],"unchecked":[],"unchecked_count":0,"truncated":false})
@@ -2002,13 +2041,21 @@ impl Guest for Plugin {
         let clearance_near = exact_clearance["near"].as_array().cloned().unwrap_or_default();
         let clearance_overlaps = exact_clearance["overlaps"].as_array().cloned().unwrap_or_default();
         let clearance_unchecked = exact_clearance["unchecked"].as_array().cloned().unwrap_or_default();
-        let clearance_complete = exact_clearance["unchecked_count"].as_u64() == Some(0) && exact_clearance["truncated"].as_bool() == Some(false);
+        let clearance_complete = (roof_clearance_ran || run_exact_checks)
+            && exact_clearance["unchecked_count"].as_u64() == Some(0)
+            && exact_clearance["truncated"].as_bool() == Some(false)
+            && roof_pairs_omitted == 0;
         for key in ["контакты", "пересечения"] {
             if let Some(items) = geometric_register[key].as_array_mut() {
                 for item in items {
                     let a = item["имя_тела_а"].as_str().unwrap_or("").to_string();
                     let b = item["имя_тела_б"].as_str().unwrap_or("").to_string();
+                    let pair = if a <= b { (a.clone(), b.clone()) } else { (b.clone(), a.clone()) };
                     let has_pair = |v: &[Value]| v.iter().any(|x| (x["a"].as_str()==Some(a.as_str()) && x["b"].as_str()==Some(b.as_str())) || (x["a"].as_str()==Some(b.as_str()) && x["b"].as_str()==Some(a.as_str())));
+                    if !roof_pair_set.contains(&pair) && !run_exact_checks {
+                        item["результат_точной_геометрии"] = json!("не_проверялось_в_кровельном_прогоне");
+                        continue;
+                    }
                     item["результат_точной_геометрии"] = json!(if has_pair(&clearance_overlaps) {"точное_объёмное_пересечение"} else if has_pair(&clearance_near) {"точный_контакт_или_зазор_до_0_1мм"} else if has_pair(&clearance_unchecked) {"точная_проверка_не_выполнена"} else if clearance_complete {"точный_контакт_не_подтверждён"} else {"результат_не_определён"});
                     if let Some(hit) = clearance_near.iter().find(|x| (x["a"].as_str()==Some(a.as_str()) && x["b"].as_str()==Some(b.as_str())) || (x["a"].as_str()==Some(b.as_str()) && x["b"].as_str()==Some(a.as_str()))) {
                         item["расстояние_между_поверхностями_мм"] = hit["distance_mm"].clone();
@@ -2019,8 +2066,11 @@ impl Guest for Plugin {
             }
         }
         let exact_clearance_report = json!({
-            "статус":if clearance_complete {"выполнено"} else {"частично_выполнено"},
-            "пар_кандидатов":geometric_register["точные_пары_тел"].as_array().map_or(0,Vec::len),
+            "статус":if clearance_complete {"выполнено"} else if roof_clearance_enabled {"частично_выполнено"} else {"отключено"},
+            "область":"кровельные узлы",
+            "пар_кандидатов":roof_pair_total,
+            "пар_передано_на_проверку":roof_pairs.len(),
+            "пар_пропущено_по_лимиту":roof_pairs_omitted,
             "контактов_и_сближений":clearance_near.len(),
             "объёмных_пересечений":clearance_overlaps.len(),
             "непроверенных_пар":clearance_unchecked.len(),
