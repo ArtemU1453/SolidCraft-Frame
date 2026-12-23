@@ -4256,11 +4256,11 @@ fn build_gable_roof(
     let mut rafter_members: Vec<FrameMemberPath> = Vec::with_capacity(positions.len() * 2);
     for (index, position) in positions.iter().enumerate() {
         let y = position - rake_overhang;
-        let left_start = [-overhang, y, wall_height - eave_drop - notch_depth];
+        let left_start = [-eave_overhang, y, wall_height - eave_drop - notch_depth];
         let ridge_z_at_side = ridge_z - notch_depth - slope * ridge_side_offset;
         let ridge_left = [ridge_x - ridge_half + ridge_embed, y, ridge_z_at_side];
         let ridge_right = [ridge_x + ridge_half - ridge_embed, y, ridge_z_at_side];
-        let right_end = [width + overhang, y, wall_height - eave_drop - notch_depth];
+        let right_end = [width + eave_overhang, y, wall_height - eave_drop - notch_depth];
         let left_curve = add_frame_line(rafters_sketch, left_start, ridge_left)?;
         let right_curve = add_frame_line(rafters_sketch, ridge_right, right_end)?;
         rafter_members.push(FrameMemberPath {
