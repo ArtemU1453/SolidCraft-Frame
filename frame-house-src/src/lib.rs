@@ -4514,15 +4514,28 @@ fn build_shed_roof(
     // У высокой опоры глубина получается вдвое больше из-за общего
     // вертикального смещения прямого стропила; поэтому базовый сдвиг
     // ограничен 1/8 сечения, а суммарный высокий запил — 1/4.
-    let max_notch_depth = rafter_height / 8.0;
-    let seat_length = wall_thickness.min(max_notch_depth / slope);
+    // Опорная площадка должна проходить через всю толщину несущей стены.
+    // На высокой стороне глубина запила вдвое больше низкой: ось стропила
+    // наклонена относительно горизонтальной площадки, поэтому сокращать
+    // seat_length при крутом уклоне нельзя — останется невыбранная часть
+    // стены, в которую стропило войдёт объёмом.
+    let seat_length = wall_thickness;
     if !seat_length.is_finite() || seat_length < 38.1 {
         return Err(invalid("birdsmouth", format!(
-            "Для односкатной крыши нельзя обеспечить опирание 38,1 мм при ограничении глубины запила 1/4 высоты стропила. Доступная площадка: {:.1} мм.",
+            "Для односкатной крыши толщина опорной стены должна обеспечивать не менее 38,1 мм опирания. Фактическая толщина: {:.1} мм.",
             seat_length
         )));
     }
     let notch_depth = slope * seat_length;
+    let high_notch_depth = 2.0 * notch_depth;
+    let max_high_notch_depth = rafter_height / 4.0;
+    if !notch_depth.is_finite() || !high_notch_depth.is_finite()
+        || high_notch_depth > max_high_notch_depth + 1e-9 {
+        return Err(invalid("birdsmouth", format!(
+            "При опирании по всей толщине стены ({:.1} мм) глубина запила на высокой стороне составит {:.1} мм, что превышает допустимую 1/4 высоты стропила ({:.1} мм). Уменьшите уклон или увеличьте высоту стропила.",
+            seat_length, high_notch_depth, max_high_notch_depth
+        )));
+    }
     // Полный набор осей стропил проверяется до создания эскиза и физических тел.
     let member_plans: Vec<FrameMemberGeometryPlan> = positions.iter().enumerate().map(|(index, position)| {
         let (start, end) = if direction == "по ширине X" {
