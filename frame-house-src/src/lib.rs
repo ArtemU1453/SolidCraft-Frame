@@ -2134,7 +2134,8 @@ impl Guest for Plugin {
             rafter_ties = result.2;
             count += roof_members;
             gable_studs = build_gable_end_studs(width, depth, wall_height, roof_rise,
-                stud_width, stud_depth, spacing, rafter_height, roof_lower_offset, &mut count, &mut studs)?;
+                stud_width, stud_depth, spacing, rafter_width, rafter_height,
+                roof_lower_offset, &mut count, &mut studs)?;
         } else if shed_roof_enabled {
             roof_members = build_shed_roof(width, depth, wall_height, stud_depth, roof_overhang, shed_roof_rise,
                 rafter_spacing, rafter_width, rafter_height, &shed_roof_direction)?;
@@ -4407,10 +4408,17 @@ fn build_wall_bracing(
 
 fn build_gable_end_studs(
     width: f64, depth: f64, wall_height: f64, rise: f64,
-    sw: f64, sd: f64, spacing: f64, rafter_height: f64, lower_offset: f64,
+    sw: f64, sd: f64, spacing: f64, rafter_width: f64,
+    rafter_height: f64, lower_offset: f64,
     count: &mut u32, studs: &mut u32
 ) -> Result<u32, PluginError> {
     let ridge_x = width / 2.0;
+    let slope = rise / ridge_x;
+    let ridge_cos = 1.0 / (1.0 + slope * slope).sqrt();
+    let rafter_vertical_depth = rafter_height * ridge_cos;
+    let ridge_depth = (rafter_vertical_depth / 10.0 - 1e-9).ceil() * 10.0;
+    let rafter_bottom_at_ridge = wall_height + rise - lower_offset - slope * (rafter_width / 2.0);
+    let ridge_bottom_z = rafter_bottom_at_ridge + rafter_vertical_depth - ridge_depth;
     let mut created = 0u32;
     let mut slope_plans = Vec::<SlopeCutStudPlan>::new();
     for (side, y) in [("Передний фронтон", 0.0), ("Задний фронтон", depth - sd)] {
@@ -4423,8 +4431,18 @@ fn build_gable_end_studs(
             // Верх фронтонной стойки повторяет фактический уклон нижней
             // плоскости стропила. Нельзя оставлять горизонтальный торец:
             // он даёт клиновидную щель или пересечение с наклонной ногой.
-            let top_left = roof_bottom_at(left_x);
-            let top_right = roof_bottom_at(right_x);
+            let mut top_left = roof_bottom_at(left_x);
+            let mut top_right = roof_bottom_at(right_x);
+            // Если стойка попадает под ширину коньковой доски, её верх
+            // не должен заходить в тело доски. Нижняя грань конька ниже
+            // линии стропил из-за бокового положения стропил и округления
+            // высоты доски вверх до 10 мм.
+            let ridge_left = ridge_x - rafter_width / 2.0;
+            let ridge_right = ridge_x + rafter_width / 2.0;
+            if right_x >= ridge_left - 1e-6 && left_x <= ridge_right + 1e-6 {
+                top_left = top_left.min(ridge_bottom_z);
+                top_right = top_right.min(ridge_bottom_z);
+            }
             if top_left.min(top_right) - wall_height >= sw {
                 let name = format!("{side} — стойка {}", index + 1);
                 slope_plans.push(SlopeCutStudPlan {
