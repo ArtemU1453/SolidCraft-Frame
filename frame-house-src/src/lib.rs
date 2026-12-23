@@ -1899,6 +1899,15 @@ impl Guest for Plugin {
             WallAxisDefinition { id: "W4".to_string(), name: "Правая стена".to_string(), wall_type: "наружная".to_string(), start: [width, stud_depth, 0.0], end: [width, depth - stud_depth, 0.0], height: wall_height },
         ];
         physical_wall_axes.extend(internal_walls.iter().cloned());
+        if let Some((wall_a, wall_b, point)) = internal_wall_crossing(&physical_wall_axes) {
+            return Err(invalid(
+                "internal_walls",
+                format!(
+                    "Перегородки {} и {} пересекаются в середине обеих осей (X={:.1} мм, Y={:.1} мм). Такой многолучевой узел пока не формируется физически: разделите одну из перегородок на отдельные сегменты с явным Т-примыканием.",
+                    wall_a, wall_b, point[0], point[1]
+                )
+            ));
+        }
         for wall in &internal_walls {
             let dx = wall.end[0] - wall.start[0];
             let dy = wall.end[1] - wall.start[1];
@@ -4724,6 +4733,37 @@ fn build_floor_frame(
 // ветвь заканчивается на грани после sd/2. Ось наружной стены задана по
 // наружной грани здания, поэтому ветвь должна доходить до внутренней грани
 // стены: отступ равен полной толщине sd.
+// Проверяет пересечения двух внутренних ортогональных осей в середине сегментов.
+// Генератор пока не умеет разрезать обвязки и стойки в таком узле; лучше явно
+// остановить построение, чем молча создать две наложенные стены.
+fn internal_wall_crossing(walls: &[WallAxisDefinition]) -> Option<(String, String, [f64; 2])> {
+    for (index, a) in walls.iter().enumerate().filter(|(_, wall)| wall.wall_type == "внутренняя") {
+        let adx = a.end[0] - a.start[0];
+        let ady = a.end[1] - a.start[1];
+        let a_horizontal = ady.abs() <= 0.01 && adx.abs() > 0.01;
+        let a_vertical = adx.abs() <= 0.01 && ady.abs() > 0.01;
+        if !a_horizontal && !a_vertical { continue; }
+        for b in walls.iter().skip(index + 1).filter(|wall| wall.wall_type == "внутренняя") {
+            let bdx = b.end[0] - b.start[0];
+            let bdy = b.end[1] - b.start[1];
+            let b_horizontal = bdy.abs() <= 0.01 && bdx.abs() > 0.01;
+            let b_vertical = bdx.abs() <= 0.01 && bdy.abs() > 0.01;
+            if !((a_horizontal && b_vertical) || (a_vertical && b_horizontal)) { continue; }
+            let (horizontal, vertical) = if a_horizontal { (a, b) } else { (b, a) };
+            let point = [vertical.start[0], horizontal.start[1]];
+            let inside = |value: f64, start: f64, end: f64| {
+                value > start.min(end) + 0.1 && value < start.max(end) - 0.1
+            };
+            if inside(point[0], horizontal.start[0], horizontal.end[0])
+                && inside(point[1], vertical.start[1], vertical.end[1])
+                && a.height.min(b.height) > 0.0 {
+                return Some((a.id.clone(), b.id.clone(), point));
+            }
+        }
+    }
+    None
+}
+
 fn internal_partition_t_ends(
     wall: &WallAxisDefinition, all: &[WallAxisDefinition], sd: f64
 ) -> (f64, f64) {
