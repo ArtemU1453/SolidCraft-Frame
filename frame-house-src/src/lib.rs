@@ -4112,7 +4112,7 @@ fn build_shed_roof(
     let mut members: Vec<FrameMemberPath> = Vec::with_capacity(positions.len());
     for (index, position) in positions.iter().enumerate() {
         let (base_start, base_end) = if direction == "по ширине X" {
-            let y = position - rake_overhang;
+            let y = position - overhang;
             ([-overhang, y, wall_height - rise * overhang / width - notch_depth],
              [width + overhang, y, wall_height + rise + rise * overhang / width - notch_depth])
         } else {
@@ -4291,7 +4291,7 @@ fn build_gable_roof(
     // на верхнюю обвязку и вертикальный упор. Ограничиваем глубину 1/4
     // высоты стропила и сохраняем минимум 38,1 мм опирания на древесину.
     cut_gable_rafter_birdsmouth(
-        width, wall_height, overhang, seat_length, notch_depth, &rafter_members
+        width, wall_height, rake_overhang, seat_length, notch_depth, &rafter_members
     )?;
 
     for member in &rafter_members {
