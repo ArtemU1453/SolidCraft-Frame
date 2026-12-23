@@ -4187,10 +4187,13 @@ fn build_gable_roof(
     // заходит в верхнюю обвязку на глубину запила, после чего вырез
     // формирует горизонтальную площадку и вертикальный упор.
 
-    let ridge_half = rafter_width / 2.0;
     let eave_drop = rise * overhang / ridge_x;
-    let rafter_run = ridge_x + overhang - ridge_half;
-    let rafter_rise = rise + eave_drop - slope * ridge_half;
+    // Ось стропила доводим до оси коньковой доски, а не останавливаем
+    // на её боковой грани. Так стропило гарантированно пересекает доску,
+    // после чего fit_ends + coped формируют фактический торцевой запил
+    // по её боковой поверхности.
+    let rafter_run = ridge_x + overhang;
+    let rafter_rise = rise + eave_drop;
     let rafter_length = (rafter_run.powi(2) + rafter_rise.powi(2)).sqrt();
     // Коньковая доска идёт вдоль всей длины дома, включая торцевые свесы.
     let ridge_sketch = "Траектория коньковой доски";
@@ -4226,8 +4229,9 @@ fn build_gable_roof(
     for (index, position) in positions.iter().enumerate() {
         let y = position - overhang;
         let left_start = [-overhang, y, wall_height - eave_drop - notch_depth];
-        let ridge_left = [ridge_x - ridge_half, y, ridge_z - notch_depth - slope * ridge_half];
-        let ridge_right = [ridge_x + ridge_half, y, ridge_z - notch_depth - slope * ridge_half];
+        let ridge_axis = [ridge_x, y, ridge_z - notch_depth];
+        let ridge_left = ridge_axis;
+        let ridge_right = ridge_axis;
         let right_end = [width + overhang, y, wall_height - eave_drop - notch_depth];
         let left_curve = add_frame_line(rafters_sketch, left_start, ridge_left)?;
         let right_curve = add_frame_line(rafters_sketch, ridge_right, right_end)?;
