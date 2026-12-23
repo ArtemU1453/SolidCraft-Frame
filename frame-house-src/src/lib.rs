@@ -3921,7 +3921,6 @@ fn build_shed_roof(
     };
     // Базовая ось задаёт нижнюю плоскость стропила; locate ставит нижнюю
     // середину сечения точно на эту ось, без смещения по нормали.
-    let slope = rise / span;
     let extended_span = span + 2.0 * overhang;
     let extended_rise = rise * (1.0 + 2.0 * overhang / span);
     let rafter_length = (extended_span.powi(2) + extended_rise.powi(2)).sqrt();
@@ -4022,8 +4021,8 @@ fn build_gable_roof(
     let ridge_sketch = "Траектория коньковой доски";
     commands::run("sketch.create", &json!({"plane":"XY","name":ridge_sketch}).to_string())?;
     commands::run("sketch.options", &json!({"sketch_3d":true}).to_string())?;
-    let ridge_start = [ridge_x, -overhang, ridge_z - rafter_height];
-    let ridge_end = [ridge_x, depth + overhang, ridge_z - rafter_height];
+    let ridge_start = [ridge_x, -overhang, ridge_z];
+    let ridge_end = [ridge_x, depth + overhang, ridge_z];
     let ridge_curve = add_frame_line(ridge_sketch, ridge_start, ridge_end)?;
     commands::run("sketch.finish", "{}")?;
     let ridge_member = FrameMemberPath {
