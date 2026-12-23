@@ -4169,6 +4169,9 @@ fn build_gable_roof(
             rafter_width, rafter_height, member.start, member.end);
     }
 
+    // Небольшой геометрический заход концов связей в тело стропила
+    // нужен для реального торцевого сопряжения; fit_ends/coped подрезает его по профилю.
+    let tie_embed = 20.0_f64;
     let mut collar_tie_count = 0u32;
     if collar_ties_enabled {
         let ties_sketch = "Траектории воротниковых связей";
@@ -4177,7 +4180,7 @@ fn build_gable_roof(
         // Воротниковые связи располагаются в верхней трети чердачного пространства.
         let tie_fraction = 0.72_f64;
         let roofline_z = wall_height + rise * tie_fraction - notch_depth;
-        let tie_z = roofline_z - collar_tie_height;
+        let tie_z = roofline_z + tie_embed - collar_tie_height;
         let left_x = ridge_x * tie_fraction;
         let right_x = width - left_x;
         let tie_length = right_x - left_x;
@@ -4219,7 +4222,7 @@ fn build_gable_roof(
         // Верхняя грань затяжки совмещается с нижней плоскостью стропила.
         let tie_fraction = 0.25_f64;
         let roofline_z = wall_height + rise * tie_fraction - notch_depth;
-        let tie_z = roofline_z - rafter_tie_height;
+        let tie_z = roofline_z + tie_embed - rafter_tie_height;
         let left_x = ridge_x * tie_fraction;
         let right_x = width - left_x;
         let tie_length = right_x - left_x;
