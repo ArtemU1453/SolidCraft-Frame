@@ -4742,10 +4742,16 @@ fn internal_partition_t_ends(
         if (horizontal && !host_vertical) || (vertical && !host_horizontal) { continue; }
         for endpoint in [wall.start, wall.end] {
             if !point_on_wall_segment(endpoint, host, 0.1) { continue; }
-            // Конец ветви должен приходиться на внутреннюю часть оси хозяина.
+            // Для Т-узла хозяин должен проходить через внутреннюю часть оси.
+            // Для L-узла допускаем конец хозяина только когда он горизонтальный:
+            // ось X имеет приоритет непрерывности, вертикальная ветвь укорачивается
+            // до грани хозяина. Обратный порядок даёт тот же результат независимо
+            // от порядка стен во входном массиве.
             let host_at_end = (endpoint[0] - host.start[0]).hypot(endpoint[1] - host.start[1]) <= 0.1
                 || (endpoint[0] - host.end[0]).hypot(endpoint[1] - host.end[1]) <= 0.1;
-            if host_at_end { continue; }
+            if host_at_end && !(host_horizontal && vertical && host.wall_type == "внутренняя") {
+                continue;
+            }
             let trim = if host.wall_type == "наружная" { sd } else { sd / 2.0 };
             if horizontal {
                 if endpoint[0] <= wall.start[0].min(wall.end[0]) + 0.1 { low = low.max(trim); }
