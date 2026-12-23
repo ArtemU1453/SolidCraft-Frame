@@ -1849,6 +1849,7 @@ impl Guest for Plugin {
         let mut rafter_ties = 0u32;
         let mut gable_studs = 0u32;
         if roof_enabled {
+            let roof_lower_offset = (roof_rise / (width / 2.0)) * stud_depth.min((rafter_height / 4.0) / (roof_rise / (width / 2.0)));
             let result = build_gable_roof(width, depth, wall_height, stud_depth, roof_overhang, roof_rise,
                 rafter_spacing, rafter_width, rafter_height,
                 collar_ties_enabled, collar_tie_width, collar_tie_height,
@@ -1858,9 +1859,9 @@ impl Guest for Plugin {
             rafter_ties = result.2;
             count += roof_members;
             gable_studs = build_gable_end_studs(width, depth, wall_height, roof_rise,
-                stud_width, stud_depth, spacing, rafter_height, &mut count, &mut studs)?;
+                stud_width, stud_depth, spacing, rafter_height, roof_lower_offset, &mut count, &mut studs)?;
         } else if shed_roof_enabled {
-            roof_members = build_shed_roof(width, depth, wall_height, stud_depth, roof_overhang, shed_roof_rise,
+            roof_members = build_shed_roof(width, depth, wall_height, roof_overhang, shed_roof_rise,
                 rafter_spacing, rafter_width, rafter_height, &shed_roof_direction)?;
             count += roof_members;
         }
@@ -3886,7 +3887,7 @@ fn build_wall_bracing(
 
 fn build_gable_end_studs(
     width: f64, depth: f64, wall_height: f64, rise: f64,
-    sw: f64, sd: f64, spacing: f64, rafter_height: f64,
+    sw: f64, sd: f64, spacing: f64, rafter_height: f64, lower_offset: f64,
     count: &mut u32, studs: &mut u32
 ) -> Result<u32, PluginError> {
     let ridge_x = width / 2.0;
@@ -3895,7 +3896,7 @@ fn build_gable_end_studs(
         for (index, center) in stud_positions(width, sw, spacing).iter().enumerate() {
             let roof_line = wall_height + rise * (1.0 - (center - ridge_x).abs() / ridge_x);
             // Стойка фронтона доходит до нижней плоскости стропила.
-            let top = roof_line;
+            let top = roof_line - lower_offset;
             let height = top - wall_height;
             if height >= sw {
                 make_box_role(&format!("{side} — стойка {}", index + 1), "gable_stud", sw, sd, height,
@@ -3911,48 +3912,8 @@ fn build_gable_end_studs(
 
 
 
-fn cut_shed_rafter_birdsmouth(
-    span: f64, wall_height: f64, rise: f64, overhang: f64, seat_length: f64,
-    notch_depth: f64, direction: &str, rafters: &[FrameMemberPath]
-) -> Result<(), PluginError> {
-    if rafters.is_empty() { return Ok(()); }
-    let along_x = direction == "по ширине X";
-    let plane = if along_x { "XZ" } else { "YZ" };
-    let sketch = "Запилы стропил односкатной крыши — птичий клюв";
-    commands::run("sketch.create", &json!({"plane":plane,"offset":-overhang,"name":sketch}).to_string())?;
-    if along_x {
-        let high_z = wall_height + rise;
-        commands::run("sketch.line", &json!({
-            "points":[[0.0,-wall_height],[seat_length,-wall_height],[0.0,-(wall_height-notch_depth)]],
-            "closed":true,"sketch":sketch
-        }).to_string())?;
-        commands::run("sketch.line", &json!({
-            "points":[[span,-high_z],[span-seat_length,-high_z],[span,-(high_z-notch_depth)]],
-            "closed":true,"sketch":sketch
-        }).to_string())?;
-    } else {
-        let high_z = wall_height + rise;
-        commands::run("sketch.line", &json!({
-            "points":[[0.0,wall_height],[seat_length,wall_height],[0.0,wall_height-notch_depth]],
-            "closed":true,"sketch":sketch
-        }).to_string())?;
-        commands::run("sketch.line", &json!({
-            "points":[[span,high_z],[span-seat_length,high_z],[span,high_z-notch_depth]],
-            "closed":true,"sketch":sketch
-        }).to_string())?;
-    }
-    commands::run("sketch.finish", "{}")?;
-    let targets: Vec<String> = rafters.iter().map(|member| member.body_name.clone()).collect();
-    commands::run("solid.extrude", &json!({
-        "sketch":sketch,"profiles":"all","through_all":true,
-        "operation":"cut","targets":targets,
-        "name":"Запилы стропил односкатной крыши — опорные площадки"
-    }).to_string())?;
-    Ok(())
-}
-
 fn build_shed_roof(
-    width: f64, depth: f64, wall_height: f64, wall_thickness: f64, overhang: f64, rise: f64,
+    width: f64, depth: f64, wall_height: f64, overhang: f64, rise: f64,
     spacing: f64, rafter_width: f64, rafter_height: f64, direction: &str
 ) -> Result<u32, PluginError> {
     let (positions, span) = if direction == "по ширине X" {
@@ -3964,15 +3925,6 @@ fn build_shed_roof(
     // середину сечения точно на эту ось, без смещения по нормали.
     let extended_span = span + 2.0 * overhang;
     let extended_rise = rise * (1.0 + 2.0 * overhang / span);
-    let slope = rise / span;
-    let seat_length = wall_thickness.min((rafter_height / 4.0) / slope);
-    if !seat_length.is_finite() || seat_length < 38.1 {
-        return Err(invalid("birdsmouth", format!(
-            "Для односкатной крыши нельзя обеспечить опирание 38,1 мм при ограничении глубины запила 1/4 высоты стропила. Доступная площадка: {:.1} мм.",
-            seat_length
-        )));
-    }
-    let notch_depth = slope * seat_length;
     let rafter_length = (extended_span.powi(2) + extended_rise.powi(2)).sqrt();
     let sketch = "Траектории стропил односкатной крыши";
     commands::run("sketch.create", &json!({"plane":"XY","name":sketch}).to_string())?;
@@ -3981,12 +3933,12 @@ fn build_shed_roof(
     for (index, position) in positions.iter().enumerate() {
         let (base_start, base_end) = if direction == "по ширине X" {
             let y = position - overhang;
-            ([-overhang, y, wall_height - rise * overhang / width - notch_depth],
-             [width + overhang, y, wall_height + rise + rise * overhang / width - notch_depth])
+            ([-overhang, y, wall_height - rise * overhang / width],
+             [width + overhang, y, wall_height + rise + rise * overhang / width])
         } else {
             let x = position - overhang;
-            ([x, -overhang, wall_height - rise * overhang / depth - notch_depth],
-             [x, depth + overhang, wall_height + rise + rise * overhang / depth - notch_depth])
+            ([x, -overhang, wall_height - rise * overhang / depth],
+             [x, depth + overhang, wall_height + rise + rise * overhang / depth])
         };
         let start = base_start;
         let end = base_end;
@@ -4004,9 +3956,6 @@ fn build_shed_roof(
         &members, Some([rafter_width / 2.0, rafter_height])
     )?;
 
-    cut_shed_rafter_birdsmouth(
-        span, wall_height, rise, overhang, seat_length, notch_depth, direction, &members
-    )?;
     for member in &members {
         record_material_member(&member.display_name, &member.body_name, "rafter", member.length,
             rafter_width, rafter_height, member.start, member.end);
