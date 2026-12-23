@@ -4686,26 +4686,27 @@ fn build_shed_slope_wall_with_openings(
     let slope_plane = crate::geometry::SlopePlane::new(length, rise, base_height)
         .ok_or_else(|| invalid("shed_roof", format!("Невозможно определить плоскость верхней обвязки стены «{label}».")))?;
     let local_top = |position: f64| slope_plane.height_at(position.clamp(0.0, length));
-    let box_at = |name: &str, role: &'static str, position: f64, span: f64, depth: f64,
-                  height: f64, z: f64| -> Result<(), PluginError> {
-        if along_x {
-            make_box_role_scoped(label, name, role, span, depth, height,
-                [origin[0] + position, origin[1], origin[2] + z])
+    let mut box_plans = Vec::<PhysicalMemberPlan>::new();
+    let mut slope_plans = Vec::<SlopeCutStudPlan>::new();
+    let box_at = |plans: &mut Vec<PhysicalMemberPlan>, name: &str, role: &'static str, position: f64,
+                  span: f64, depth: f64, height: f64, z: f64| {
+        let (member_length, member_width, corner) = if along_x {
+            (span, depth, [origin[0] + position, origin[1], origin[2] + z])
         } else {
-            make_box_role_scoped(label, name, role, depth, span, height,
-                [origin[0], origin[1] + position, origin[2] + z])
-        }
+            (depth, span, [origin[0], origin[1] + position, origin[2] + z])
+        };
+        push_physical_box_plan(plans, label, name, role, member_length, member_width, height, corner);
     };
 
     // Нижняя обвязка прерывается только дверным проёмом.
     if let Some(d) = door {
-        box_at(&format!("{label} — нижняя обвязка слева от двери"), "bottom_plate",
+        box_at(&mut box_plans, &format!("{label} — нижняя обвязка слева от двери"), "bottom_plate",
             0.0, d.left, sd, sw, 0.0)?;
-        box_at(&format!("{label} — нижняя обвязка справа от двери"), "bottom_plate",
+        box_at(&mut box_plans, &format!("{label} — нижняя обвязка справа от двери"), "bottom_plate",
             d.right(), length - d.right(), sd, sw, 0.0)?;
         *count += 2; *plates += 2;
     } else {
-        box_at(&format!("{label} — нижняя обвязка"), "bottom_plate",
+        box_at(&mut box_plans, &format!("{label} — нижняя обвязка"), "bottom_plate",
             0.0, length, sd, sw, 0.0)?;
         *count += 1; *plates += 1;
     }
@@ -4726,8 +4727,11 @@ fn build_shed_slope_wall_with_openings(
         }
         let top_left = local_top(left) - top_count as f64 * sw;
         let top_right = local_top(right) - top_count as f64 * sw;
-        make_slope_cut_stud(&format!("{label} — стойка {}", index + 1), "wall_stud",
-            along_x, *position, sw, sd, sw, top_left, top_right, origin)?;
+        slope_plans.push(SlopeCutStudPlan {
+            name: format!("{label} — стойка {}", index + 1), role: "wall_stud", along_x,
+            position: *position, sw, sd, z_bottom: sw, z_top_left: top_left,
+            z_top_right: top_right, origin,
+        });
         *count += 1; *studs += 1;
     }
 
@@ -4743,8 +4747,11 @@ fn build_shed_slope_wall_with_openings(
                     if top_left <= 2.0 * sw || top_right <= 2.0 * sw {
                         return Err(invalid("shed_roof", format!("Проём «{tag}» слишком близко к низкой части ската.")));
                     }
-                    make_slope_cut_stud(&format!("{tag} — {side} полноразмерная стойка {}", index + 1), "king_stud",
-                        along_x, pos + sw / 2.0, sw, sd, sw, top_left, top_right, origin)?;
+                    slope_plans.push(SlopeCutStudPlan {
+                        name: format!("{tag} — {side} полноразмерная стойка {}", index + 1),
+                        role: "king_stud", along_x, position: pos + sw / 2.0, sw, sd,
+                        z_bottom: sw, z_top_left: top_left, z_top_right: top_right, origin,
+                    });
                     *count += 1; *studs += 1;
                 }
             }
@@ -4759,19 +4766,19 @@ fn build_shed_slope_wall_with_openings(
             for layer in 0..support_layers {
                 let layer_depth = sd / support_layers as f64;
                 if along_x {
-                    make_box_role_scoped(label, &format!("{tag} — левая опорная стойка — слой {}", layer + 1),
+                    push_physical_box_plan(&mut box_plans, label, &format!("{tag} — левая опорная стойка — слой {}", layer + 1),
                         "jack_stud", sw, layer_depth, jack_height,
-                        [origin[0] + o.left - sw, origin[1] + layer as f64 * layer_depth, origin[2] + sw])?;
-                    make_box_role_scoped(label, &format!("{tag} — правая опорная стойка — слой {}", layer + 1),
+                        [origin[0] + o.left - sw, origin[1] + layer as f64 * layer_depth, origin[2] + sw]);
+                    push_physical_box_plan(&mut box_plans, label, &format!("{tag} — правая опорная стойка — слой {}", layer + 1),
                         "jack_stud", sw, layer_depth, jack_height,
-                        [origin[0] + o.right(), origin[1] + layer as f64 * layer_depth, origin[2] + sw])?;
+                        [origin[0] + o.right(), origin[1] + layer as f64 * layer_depth, origin[2] + sw]);
                 } else {
-                    make_box_role_scoped(label, &format!("{tag} — левая опорная стойка — слой {}", layer + 1),
+                    push_physical_box_plan(&mut box_plans, label, &format!("{tag} — левая опорная стойка — слой {}", layer + 1),
                         "jack_stud", layer_depth, sw, jack_height,
-                        [origin[0] + layer as f64 * layer_depth, origin[1] + o.left - sw, origin[2] + sw])?;
-                    make_box_role_scoped(label, &format!("{tag} — правая опорная стойка — слой {}", layer + 1),
+                        [origin[0] + layer as f64 * layer_depth, origin[1] + o.left - sw, origin[2] + sw]);
+                    push_physical_box_plan(&mut box_plans, label, &format!("{tag} — правая опорная стойка — слой {}", layer + 1),
                         "jack_stud", layer_depth, sw, jack_height,
-                        [origin[0] + layer as f64 * layer_depth, origin[1] + o.right(), origin[2] + sw])?;
+                        [origin[0] + layer as f64 * layer_depth, origin[1] + o.right(), origin[2] + sw]);
                 }
                 *count += 2; *studs += 2;
             }
@@ -4781,31 +4788,32 @@ fn build_shed_slope_wall_with_openings(
             let header_length = o.width + 2.0 * sw;
             for layer in 0..header_layers {
                 if along_x {
-                    make_box_role_scoped(label, &format!("{tag} — перемычка — слой {}", layer + 1),
-                        "header", header_length, ply_depth, header_height,
-                        [origin[0] + o.left - sw, origin[1] + (sd - effective_depth) / 2.0 + layer as f64 * ply_depth,
-                         origin[2] + o.top()])?;
-                } else {
-                    make_box_role_scoped(label, &format!("{tag} — перемычка — слой {}", layer + 1),
-                        "header", ply_depth, header_length, header_height,
-                        [origin[0] + (sd - effective_depth) / 2.0 + layer as f64 * ply_depth,
-                         origin[1] + o.left - sw, origin[2] + o.top()])?;
-                }
+                    let name = format!("{tag} — перемычка — слой {}", layer + 1);
+                    if along_x {
+                        push_physical_box_plan(&mut box_plans, label, &name, "header", header_length, ply_depth, header_height,
+                            [origin[0] + o.left - sw, origin[1] + (sd - effective_depth) / 2.0 + layer as f64 * ply_depth,
+                             origin[2] + o.top()]);
+                    } else {
+                        push_physical_box_plan(&mut box_plans, label, &name, "header", ply_depth, header_length, header_height,
+                            [origin[0] + (sd - effective_depth) / 2.0 + layer as f64 * ply_depth,
+                             origin[1] + o.left - sw, origin[2] + o.top()]);
+                    }
                 *count += 1; *headers += 1;
             }
 
             if !o.is_door {
+                let sill_name = format!("{tag} — подоконная доска");
                 if along_x {
-                    make_box_role_scoped(label, &format!("{tag} — подоконная доска"), "sill", o.width, sd, sw,
-                        [origin[0] + o.left, origin[1], origin[2] + o.bottom])?;
+                    push_physical_box_plan(&mut box_plans, label, &sill_name, "sill", o.width, sd, sw,
+                        [origin[0] + o.left, origin[1], origin[2] + o.bottom]);
                 } else {
-                    make_box_role_scoped(label, &format!("{tag} — подоконная доска"), "sill", sd, o.width, sw,
-                        [origin[0], origin[1] + o.left, origin[2] + o.bottom])?;
+                    push_physical_box_plan(&mut box_plans, label, &sill_name, "sill", sd, o.width, sw,
+                        [origin[0], origin[1] + o.left, origin[2] + o.bottom]);
                 }
                 *count += 1; *plates += 1;
                 let mut p = o.left + spacing;
                 while p < o.right() - sw / 2.0 {
-                    box_at(&format!("{tag} — короткая стойка под подоконником"), "cripple_stud",
+                    box_at(&mut box_plans, &format!("{tag} — короткая стойка под подоконником"), "cripple_stud",
                         p - sw / 2.0, sw, sd, (o.bottom - sw).max(0.0), sw)?;
                     *count += 1; *studs += 1;
                     p += spacing;
@@ -4819,8 +4827,11 @@ fn build_shed_slope_wall_with_openings(
                 let top_right = local_top(p + sw / 2.0) - top_count as f64 * sw;
                 let z_bottom = o.top() + header_height;
                 if top_left - z_bottom >= sw && top_right - z_bottom >= sw {
-                    make_slope_cut_stud(&format!("{tag} — короткая стойка над перемычкой {cripple_index}"),
-                        "cripple_stud", along_x, p, sw, sd, z_bottom, top_left, top_right, origin)?;
+                    slope_plans.push(SlopeCutStudPlan {
+                        name: format!("{tag} — короткая стойка над перемычкой {cripple_index}"),
+                        role: "cripple_stud", along_x, position: p, sw, sd,
+                        z_bottom, z_top_left: top_left, z_top_right: top_right, origin,
+                    });
                     *count += 1; *studs += 1;
                     cripple_index += 1;
                 }
@@ -4828,6 +4839,30 @@ fn build_shed_slope_wall_with_openings(
             }
         }
     }
+
+    // Полный смешанный план стены проверяется до создания первого физического тела.
+    let mut all_ids = BTreeSet::<String>::new();
+    for plan in &box_plans {
+        plan.validate()?;
+        if !all_ids.insert(plan.semantic_id.clone()) {
+            return Err(invalid("physical_member_id", format!("В плане стены повторяется ID детали «{}».", plan.semantic_id)));
+        }
+    }
+    for plan in &slope_plans {
+        plan.validate()?;
+        if !all_ids.insert(plan.semantic_id()) {
+            return Err(invalid("physical_member_id", format!("В плане стены повторяется ID детали «{}».", plan.name)));
+        }
+    }
+    PHYSICAL_MEMBER_KEYS.with(|keys| {
+        let keys = keys.borrow();
+        if let Some(id) = all_ids.iter().find(|id| keys.contains(*id)) {
+            return Err(invalid("physical_member_id", format!("ID детали «{}» уже зарезервирован до построения стены.", id)));
+        }
+        Ok(())
+    })?;
+    create_physical_box_batch(box_plans)?;
+    create_slope_cut_stud_batch(slope_plans)?;
 
     // Верхняя обвязка строится по наклонной линии ската.
     let sketch = format!("Траектории верхней обвязки — {label}");
@@ -5305,6 +5340,16 @@ fn add_side_cripples(
 
 fn stud_positions(length: f64, stud_width: f64, spacing: f64) -> Vec<f64> {
     crate::geometry::grid_positions(length, stud_width, spacing)
+}
+
+fn push_physical_box_plan(
+    plans: &mut Vec<PhysicalMemberPlan>, scope: &str, name: &str, role: &'static str,
+    length: f64, width: f64, height: f64, corner: [f64; 3]
+) {
+    plans.push(PhysicalMemberPlan {
+        semantic_id: format!("wall:{scope}:{role}:{name}"),
+        name: name.to_string(), role, length, width, height, corner,
+    });
 }
 
 fn make_box_role(name: &str, role: &'static str, length: f64, width: f64, height: f64, corner: [f64; 3]) -> Result<(), PluginError> {
