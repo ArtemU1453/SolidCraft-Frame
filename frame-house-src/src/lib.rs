@@ -4363,9 +4363,7 @@ fn build_shed_slope_wall(
     *count += 1;
     *plates += 1;
 
-    let mut positions = stud_positions(length, sw, spacing);
-    if trim_low && !positions.is_empty() { positions.remove(0); }
-    if trim_high && !positions.is_empty() { positions.pop(); }
+    let positions = stud_positions(length, sw, spacing);
     for (index, position) in positions.iter().enumerate() {
         let t = (*position / length).clamp(0.0, 1.0);
         let local_top = base_height + rise * t;
@@ -4726,7 +4724,7 @@ fn internal_partition_t_ends(wall: &WallAxisDefinition, all: &[WallAxisDefinitio
         let host_horizontal = hy.abs() <= 0.01 && hx.abs() > 0.01;
         let host_vertical = hx.abs() <= 0.01 && hy.abs() > 0.01;
         if (horizontal && !host_vertical) || (vertical && !host_horizontal) { continue; }
-        for (endpoint, is_start) in [(wall.start, true), (wall.end, false)] {
+        for endpoint in [wall.start, wall.end] {
             if !point_on_wall_segment(endpoint, host, 0.1) { continue; }
             // Конец ветви должен приходиться на внутреннюю часть оси хозяина.
             let host_at_end = (endpoint[0] - host.start[0]).hypot(endpoint[1] - host.start[1]) <= 0.1
@@ -4784,7 +4782,9 @@ fn build_internal_partition(
         *plates += 1;
     }
 
-    let positions = stud_positions(length, sw, spacing);
+    let mut positions = stud_positions(length, sw, spacing);
+    if trim_low && !positions.is_empty() { positions.remove(0); }
+    if trim_high && !positions.is_empty() { positions.pop(); }
     for (index, position) in positions.iter().enumerate() {
         let (stud_length, stud_width, corner) = if along_x {
             (sw, sd, [base_x + position - sw / 2.0, base_y - sd / 2.0, sw])
