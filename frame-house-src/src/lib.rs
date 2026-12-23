@@ -22,6 +22,39 @@ struct FrameMemberPath {
 }
 
 #[derive(Clone)]
+struct FrameMemberGeometryPlan {
+    semantic_id: String,
+    name: String,
+    role: &'static str,
+    width: f64,
+    height: f64,
+    start: [f64; 3],
+    end: [f64; 3],
+}
+
+impl FrameMemberGeometryPlan {
+    fn length(&self) -> f64 {
+        let dx = self.end[0] - self.start[0];
+        let dy = self.end[1] - self.start[1];
+        let dz = self.end[2] - self.start[2];
+        (dx * dx + dy * dy + dz * dz).sqrt()
+    }
+
+    fn validate(&self) -> Result<(), PluginError> {
+        let values = [self.width, self.height, self.start[0], self.start[1], self.start[2],
+            self.end[0], self.end[1], self.end[2], self.length()];
+        if self.semantic_id.trim().is_empty() || self.name.trim().is_empty()
+            || !values.iter().all(|value| value.is_finite())
+            || self.width <= 0.0 || self.height <= 0.0 || self.length() <= 0.0 {
+            return Err(invalid("frame_member_plan", format!(
+                "План линейной детали «{}» содержит пустой ID, некорректное сечение или недопустимую ось.", self.name
+            )));
+        }
+        Ok(())
+    }
+}
+
+#[derive(Clone)]
 struct PhysicalMemberPlan {
     semantic_id: String,
     name: String,
@@ -888,7 +921,8 @@ fn record_material_box(semantic_id: &str, name: &str, role: &'static str, length
     }));
 }
 
-fn record_material_member(name: &str, body_name: &str, role: &'static str, length: f64, width: f64, height: f64, start: [f64; 3], end: [f64; 3]) {
+fn record_material_member_with_identity(semantic_id: &str, name: &str, body_name: &str, role: &'static str,
+    length: f64, width: f64, height: f64, start: [f64; 3], end: [f64; 3]) {
     let dx = end[0] - start[0];
     let dy = end[1] - start[1];
     let dz = end[2] - start[2];
@@ -900,10 +934,16 @@ fn record_material_member(name: &str, body_name: &str, role: &'static str, lengt
     let (id, mark) = material_identity(name, role);
     let (assembly_id, assembly_name, subassembly_id, subassembly_name) = material_assembly(name, role);
     MATERIAL_PARTS.with(|parts| parts.borrow_mut().push(MaterialPart {
-        id, semantic_id: format!("frame-member:{role}:{name}"), mark, name: name.to_string(), body_name: body_name.to_string(), role,
+        id, semantic_id: semantic_id.to_string(), mark, name: name.to_string(), body_name: body_name.to_string(), role,
         assembly_id, assembly_name, subassembly_id, subassembly_name,
         length: cut_length, width, height, corner: None, axis: Some([start, end])
     }));
+}
+
+fn record_material_member(name: &str, body_name: &str, role: &'static str, length: f64, width: f64, height: f64,
+    start: [f64; 3], end: [f64; 3]) {
+    let semantic_id = format!("frame-member:{role}:{name}");
+    record_material_member_with_identity(&semantic_id, name, body_name, role, length, width, height, start, end);
 }
 
 // sketch.line3d возвращает ID кривой. Именуем каждую балку по этому ID,
@@ -922,6 +962,116 @@ fn add_frame_line(sketch: &str, start: [f64; 3], end: [f64; 3]) -> Result<String
     }
     curves[0].as_str().filter(|id| !id.is_empty()).map(str::to_string)
         .ok_or_else(|| invalid("sketch.line3d", "SolidCraft вернул пустой или некорректный ID линии."))
+}
+
+fn shed_slope_top_plate_plans(
+    label: &str, length: f64, along_x: bool, origin: [f64; 3],
+    base_height: f64, rise: f64, sw: f64, sd: f64, top_count: u32
+) -> Vec<FrameMemberGeometryPlan> {
+    let slope = rise / length;
+    let normal_len = (1.0 + slope * slope).sqrt();
+    let nx = -slope / normal_len;
+    let nz = 1.0 / normal_len;
+    (0..top_count).map(|layer| {
+        let offset = (layer as f64 + 0.5) * sw;
+        let (start, end) = if along_x {
+            ([origin[0] + nx * offset, origin[1] + sd / 2.0, origin[2] + base_height - offset * nz],
+             [origin[0] + length + nx * offset, origin[1] + sd / 2.0, origin[2] + base_height + rise - offset * nz])
+        } else {
+            ([origin[0] + sd / 2.0, origin[1] + nx * offset, origin[2] + base_height - offset * nz],
+             [origin[0] + sd / 2.0, origin[1] + length + nx * offset, origin[2] + base_height + rise - offset * nz])
+        };
+        let name = format!("{label} — верхняя обвязка {}", layer + 1);
+        FrameMemberGeometryPlan {
+            semantic_id: format!("frame-member:top_plate:{name}"),
+            name, role: "top_plate", width: sd, height: sw, start, end,
+        }
+    }).collect()
+}
+
+// Проверяет коробчатые, наклонные и линейные детали стены одним списком ID
+// до первой команды, создающей физическую геометрию.
+fn validate_wall_member_plan(
+    boxes: &[PhysicalMemberPlan],
+    slopes: &[SlopeCutStudPlan],
+    frame_members: &[FrameMemberGeometryPlan]
+) -> Result<(), PluginError> {
+    let mut ids = BTreeSet::<String>::new();
+    for plan in boxes {
+        plan.validate()?;
+        if !ids.insert(plan.semantic_id.clone()) {
+            return Err(invalid("physical_member_id", format!("В плане стены повторяется ID детали «{}».", plan.semantic_id)));
+        }
+    }
+    for plan in slopes {
+        plan.validate()?;
+        if !ids.insert(plan.semantic_id()) {
+            return Err(invalid("physical_member_id", format!("В плане стены повторяется ID детали «{}».", plan.name)));
+        }
+    }
+    for plan in frame_members {
+        plan.validate()?;
+        if !ids.insert(plan.semantic_id.clone()) {
+            return Err(invalid("physical_member_id", format!("В плане стены повторяется ID линейной детали «{}».", plan.name)));
+        }
+    }
+    PHYSICAL_MEMBER_KEYS.with(|keys| {
+        let keys = keys.borrow();
+        if let Some(id) = ids.iter().find(|id| keys.contains(*id)) {
+            return Err(invalid("physical_member_id", format!(
+                "ID детали «{}» уже зарезервирован до построения стены.", id
+            )));
+        }
+        Ok(())
+    })
+}
+
+fn create_planned_frame_member_paths(
+    sketch: &str,
+    plans: &[FrameMemberGeometryPlan]
+) -> Result<Vec<FrameMemberPath>, PluginError> {
+    let mut members = Vec::with_capacity(plans.len());
+    for plan in plans {
+        let curve_id = add_frame_line(sketch, plan.start, plan.end)?;
+        members.push(FrameMemberPath {
+            curve_id, body_name: plan.name.clone(), display_name: plan.name.clone(),
+            length: plan.length(), start: plan.start, end: plan.end,
+        });
+    }
+    Ok(members)
+}
+
+fn build_planned_frame_member_batch(
+    sketch: &str,
+    base_name: &str,
+    profile: Value,
+    members: &[FrameMemberPath],
+    plans: &[FrameMemberGeometryPlan]
+) -> Result<(), PluginError> {
+    if members.len() != plans.len() {
+        return Err(invalid("frame_member_plan", "Количество траекторий не совпадает с количеством предварительных планов."));
+    }
+    let ids: Vec<String> = plans.iter().map(|plan| plan.semantic_id.clone()).collect();
+    PHYSICAL_MEMBER_KEYS.with(|keys| {
+        let mut keys = keys.borrow_mut();
+        if let Some(id) = ids.iter().find(|id| keys.contains(*id)) {
+            return Err(invalid("physical_member_id", format!("ID линейной детали «{}» уже зарезервирован.", id)));
+        }
+        for id in &ids { keys.insert((*id).clone()); }
+        Ok(())
+    })?;
+    if let Err(error) = build_named_frame_members(sketch, base_name, profile, members) {
+        PHYSICAL_MEMBER_KEYS.with(|keys| {
+            let mut keys = keys.borrow_mut();
+            for id in &ids { keys.remove(id); }
+        });
+        return Err(error);
+    }
+    for (member, plan) in members.iter().zip(plans) {
+        record_material_member_with_identity(&plan.semantic_id, &member.display_name, &member.body_name,
+            plan.role, member.length, plan.width, plan.height, member.start, member.end);
+    }
+    Ok(())
 }
 
 fn created_bodies_from_reply(raw: &str, expected: usize) -> Result<Vec<String>, PluginError> {
@@ -4554,53 +4704,24 @@ fn build_shed_slope_wall(
         });
     }
 
+    let top_plate_plans = shed_slope_top_plate_plans(label, length, along_x, origin,
+        base_height, rise, sw, sd, top_count);
+    validate_wall_member_plan(&plans, &[], &top_plate_plans)?;
+
     create_physical_box_batch(plans)?;
-    *count += 1 + positions.len() as u32;
-    *plates += 1;
-    *studs += positions.len() as u32;
 
     let sketch = format!("Траектории верхней обвязки — {label}");
     commands::run("sketch.create", &json!({"plane":"XY","name":sketch}).to_string())?;
     commands::run("sketch.options", &json!({"sketch_3d":true}).to_string())?;
-    let mut members = Vec::with_capacity(top_count as usize);
-    let slope = rise / length;
-    let normal_len = (1.0 + slope * slope).sqrt();
-    let (nx, nz) = if along_x {
-        (-slope / normal_len, 1.0 / normal_len)
-    } else {
-        (-slope / normal_len, 1.0 / normal_len)
-    };
-    for layer in 0..top_count {
-        let offset = (layer as f64 + 0.5) * sw;
-        let (start, end) = if along_x {
-            ([origin[0] + nx * offset, origin[1] + sd / 2.0,
-              origin[2] + base_height - offset * nz],
-             [origin[0] + length + nx * offset, origin[1] + sd / 2.0,
-              origin[2] + base_height + rise - offset * nz])
-        } else {
-            ([origin[0] + sd / 2.0, origin[1] + nx * offset,
-              origin[2] + base_height - offset * nz],
-             [origin[0] + sd / 2.0, origin[1] + length + nx * offset,
-              origin[2] + base_height + rise - offset * nz])
-        };
-        let curve_id = add_frame_line(&sketch, start, end)?;
-        let name = format!("{label} — верхняя обвязка {}", layer + 1);
-        members.push(FrameMemberPath {
-            curve_id, body_name: name.clone(), display_name: name,
-            length: (length * length + rise * rise).sqrt(), start, end
-        });
-    }
+    let members = create_planned_frame_member_paths(&sketch, &top_plate_plans)?;
     commands::run("sketch.finish", "{}")?;
-    build_named_frame_members(
+    build_planned_frame_member_batch(
         &sketch, "Верхняя обвязка односкатной стены",
-        json!({"kind":"bar","width":sd,"height":sw}), &members
+        json!({"kind":"bar","width":sd,"height":sw}), &members, &top_plate_plans
     )?;
-    for member in &members {
-        record_material_member(&member.display_name, &member.body_name, "top_plate",
-            member.length, sd, sw, member.start, member.end);
-    }
-    *count += top_count;
-    *plates += top_count;
+    *count += 1 + positions.len() as u32 + top_count;
+    *plates += 1 + top_count;
+    *studs += positions.len() as u32;
     Ok(())
 }
 
@@ -4844,60 +4965,23 @@ fn build_shed_slope_wall_with_openings(
         }
     }
 
-    // Полный смешанный план стены проверяется до создания первого физического тела.
-    let mut all_ids = BTreeSet::<String>::new();
-    for plan in &box_plans {
-        plan.validate()?;
-        if !all_ids.insert(plan.semantic_id.clone()) {
-            return Err(invalid("physical_member_id", format!("В плане стены повторяется ID детали «{}».", plan.semantic_id)));
-        }
-    }
-    for plan in &slope_plans {
-        plan.validate()?;
-        if !all_ids.insert(plan.semantic_id()) {
-            return Err(invalid("physical_member_id", format!("В плане стены повторяется ID детали «{}».", plan.name)));
-        }
-    }
-    PHYSICAL_MEMBER_KEYS.with(|keys| {
-        let keys = keys.borrow();
-        if let Some(id) = all_ids.iter().find(|id| keys.contains(*id)) {
-            return Err(invalid("physical_member_id", format!("ID детали «{}» уже зарезервирован до построения стены.", id)));
-        }
-        Ok(())
-    })?;
+    // Верхние обвязки входят в тот же предварительный план, что и коробчатые
+    // детали и наклонные стойки. Проверка выполняется до первой команды solid.box.
+    let top_plate_plans = shed_slope_top_plate_plans(label, length, along_x, origin,
+        base_height, rise, sw, sd, top_count);
+    validate_wall_member_plan(&box_plans, &slope_plans, &top_plate_plans)?;
     create_physical_box_batch(box_plans)?;
     create_slope_cut_stud_batch(slope_plans)?;
 
-    // Верхняя обвязка строится по наклонной линии ската.
     let sketch = format!("Траектории верхней обвязки — {label}");
     commands::run("sketch.create", &json!({"plane":"XY","name":sketch}).to_string())?;
     commands::run("sketch.options", &json!({"sketch_3d":true}).to_string())?;
-    let mut members = Vec::with_capacity(top_count as usize);
-    let slope = rise / length;
-    let normal_len = (1.0 + slope * slope).sqrt();
-    let nx = -slope / normal_len;
-    let nz = 1.0 / normal_len;
-    for layer in 0..top_count {
-        let offset = (layer as f64 + 0.5) * sw;
-        let (start, end) = if along_x {
-            ([origin[0] + nx * offset, origin[1] + sd / 2.0, origin[2] + base_height - offset * nz],
-             [origin[0] + length + nx * offset, origin[1] + sd / 2.0, origin[2] + base_height + rise - offset * nz])
-        } else {
-            ([origin[0] + sd / 2.0, origin[1] + nx * offset, origin[2] + base_height - offset * nz],
-             [origin[0] + sd / 2.0, origin[1] + length + nx * offset, origin[2] + base_height + rise - offset * nz])
-        };
-        let curve_id = add_frame_line(&sketch, start, end)?;
-        let name = format!("{label} — верхняя обвязка {}", layer + 1);
-        members.push(FrameMemberPath { curve_id, body_name:name.clone(), display_name:name,
-            length:(length * length + rise * rise).sqrt(), start, end });
-    }
+    let members = create_planned_frame_member_paths(&sketch, &top_plate_plans)?;
     commands::run("sketch.finish", "{}")?;
-    build_named_frame_members(&sketch, "Верхняя обвязка односкатной стены",
-        json!({"kind":"bar","width":sd,"height":sw}), &members)?;
-    for member in &members {
-        record_material_member(&member.display_name, &member.body_name, "top_plate",
-            member.length, sd, sw, member.start, member.end);
-    }
+    build_planned_frame_member_batch(
+        &sketch, "Верхняя обвязка односкатной стены",
+        json!({"kind":"bar","width":sd,"height":sw}), &members, &top_plate_plans
+    )?;
     *count += planned_count + top_count;
     *studs += planned_studs;
     *plates += planned_plates + top_count;
