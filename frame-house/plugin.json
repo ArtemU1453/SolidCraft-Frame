@@ -1,7 +1,7 @@
 {
   "id": "solidcraft-frame",
   "name": "Каркасное строительство",
-  "version": "2.13.74",
+  "version": "2.13.75",
   "description": "Параметрическое проектирование каркасных домов: геометрия основания, стен, проёмов и кровли.",
   "capabilities": [
     "commands@0.2"
@@ -731,7 +731,7 @@
             },
             "roof_overhang": {
               "type": "number",
-              "title": "Свес крыши",
+              "title": "Карнизный свес / свес односкатной крыши",
               "default": 300,
               "minimum": 0,
               "maximum": 1000,
@@ -747,7 +747,8 @@
                     "eq": true
                   }
                 ]
-              }
+              },
+              "description": "Горизонтальный вынос по карнизу двускатной крыши или по краям односкатной крыши."
             },
             "roof_rise": {
               "type": "number",
@@ -1106,6 +1107,19 @@
               "x-solidcraft-section": "Нормативные условия — IRC 2021",
               "x-solidcraft-visible-when": {
                 "field": "show_advanced_options",
+                "eq": true
+              }
+            },
+            "gable_rake_overhang": {
+              "type": "number",
+              "title": "Фронтонный свес двускатной крыши",
+              "description": "Горизонтальный вынос за плоскость фронтонной стены вдоль конька. Независим от карнизного свеса.",
+              "default": 300,
+              "minimum": 0,
+              "maximum": 1000,
+              "unit": "mm",
+              "x-solidcraft-visible-when": {
+                "field": "include_gable_roof",
                 "eq": true
               }
             }
