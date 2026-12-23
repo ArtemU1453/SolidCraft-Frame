@@ -1997,8 +1997,8 @@ impl Guest for Plugin {
                 if values.len() != 2 { continue; }
                 let (Some(a), Some(b)) = (values[0].as_str(), values[1].as_str()) else { continue; };
                 let (Some(role_a), Some(role_b)) = (body_roles.get(a), body_roles.get(b)) else { continue; };
-                let is_rafter = |role: &str| role == "rafter";
-                let is_roof_mate = |role: &str| matches!(role,
+                let is_rafter = |role: &&str| *role == "rafter";
+                let is_roof_mate = |role: &&str| matches!(*role,
                     "ridge" | "top_plate" | "collar_tie" | "rafter_tie" | "gable_stud");
                 if (is_rafter(role_a) && is_roof_mate(role_b))
                     || (is_rafter(role_b) && is_roof_mate(role_a)) {
