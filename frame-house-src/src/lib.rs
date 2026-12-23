@@ -4903,6 +4903,9 @@ fn build_internal_partition(
     let length = physical_segment.length;
     if length <= 2.0 * sw { return Err(invalid("internal_walls", format!("После учёта сопряжений физический сегмент {} стены «{}» слишком короткий.", physical_segment.segment_id, wall.name))); }
     let stud_height = wall.height - (top_count as f64 + 1.0) * sw;
+    if !stud_height.is_finite() || stud_height <= 0.0 {
+        return Err(invalid("internal_walls", format!("Недостаточная высота стойки в перегородке «{}».", wall.name)));
+    }
     let base_x = physical_segment.start[0].min(physical_segment.end[0]);
     let base_y = physical_segment.start[1].min(physical_segment.end[1]);
     let physical_ends = physical_segment.ends;
@@ -4911,45 +4914,46 @@ fn build_internal_partition(
     } else {
         (sd, length, [base_x - sd / 2.0, base_y, 0.0])
     };
-
     let partition_label = format!("Перегородка {} — {}", wall.id, wall.name);
-    make_box_role_with_identity(
-        &format!("wall:{}:segment:{}:bottom_plate:run:0", wall.id, physical_segment.segment_id),
-        &format!("{} — нижняя обвязка", partition_label),
-        "bottom_plate", plate_length, plate_width, sw, plate_corner
-    )?;
-    *count += 1;
-    *plates += 1;
-
+    let mut plans = Vec::<PhysicalMemberPlan>::new();
+    plans.push(PhysicalMemberPlan {
+        semantic_id: format!("wall:{}:segment:{}:bottom_plate:run:0", wall.id, physical_segment.segment_id),
+        name: format!("{} — нижняя обвязка", partition_label), role: "bottom_plate",
+        length: plate_length, width: plate_width, height: sw, corner: plate_corner,
+    });
     for layer in 0..top_count {
         let mut corner = plate_corner;
         corner[2] = sw + stud_height + layer as f64 * sw;
-        make_box_role_with_identity(
-            &format!("wall:{}:segment:{}:top_plate:layer:{}", wall.id, physical_segment.segment_id, layer),
-            &format!("{} — верхняя обвязка {}", partition_label, layer + 1),
-            "top_plate", plate_length, plate_width, sw, corner
-        )?;
-        *count += 1;
-        *plates += 1;
+        plans.push(PhysicalMemberPlan {
+            semantic_id: format!("wall:{}:segment:{}:top_plate:layer:{}", wall.id, physical_segment.segment_id, layer),
+            name: format!("{} — верхняя обвязка {}", partition_label, layer + 1), role: "top_plate",
+            length: plate_length, width: plate_width, height: sw, corner,
+        });
     }
-
     let mut positions = stud_positions(length, sw, spacing);
     if physical_ends.joint_low && !positions.is_empty() { positions.remove(0); }
     if physical_ends.joint_high && !positions.is_empty() { positions.pop(); }
     for (index, position) in positions.iter().enumerate() {
-        let (stud_length, stud_width, corner) = if along_x {
+        let (member_length, member_width, corner) = if along_x {
             (sw, sd, [base_x + position - sw / 2.0, base_y - sd / 2.0, sw])
         } else {
             (sd, sw, [base_x - sd / 2.0, base_y + position - sw / 2.0, sw])
         };
-        make_box_role_with_identity(
-            &format!("wall:{}:segment:{}:stud:index:{}", wall.id, physical_segment.segment_id, index),
-            &format!("{} — стойка {}", partition_label, index + 1),
-            "wall_stud", stud_length, stud_width, stud_height, corner
-        )?;
-        *count += 1;
-        *studs += 1;
+        plans.push(PhysicalMemberPlan {
+            semantic_id: format!("wall:{}:segment:{}:stud:index:{}", wall.id, physical_segment.segment_id, index),
+            name: format!("{} — стойка {}", partition_label, index + 1), role: "wall_stud",
+            length: member_length, width: member_width, height: stud_height, corner,
+        });
     }
+
+    // Весь сегмент проверяется до создания первой доски.
+    let plan_count = plans.len();
+    let plate_count = 1 + top_count;
+    let stud_count = plan_count.saturating_sub(plate_count as usize) as u32;
+    create_physical_box_batch(plans)?;
+    *count += plan_count as u32;
+    *plates += plate_count;
+    *studs += stud_count;
     Ok(())
 }
 
@@ -5289,6 +5293,42 @@ fn create_physical_box(plan: PhysicalMemberPlan) -> Result<(), PluginError> {
     }
     record_material_box(&plan.semantic_id, &plan.name, plan.role,
         plan.length, plan.width, plan.height, plan.corner);
+    Ok(())
+}
+
+// Сначала проверяем и резервируем весь пакет, и только затем создаём первое тело.
+fn create_physical_box_batch(plans: Vec<PhysicalMemberPlan>) -> Result<(), PluginError> {
+    let mut batch_ids = BTreeSet::new();
+    for plan in &plans {
+        plan.validate()?;
+        if !batch_ids.insert(plan.semantic_id.clone()) {
+            return Err(invalid("physical_member_id", format!("В одном плане повторяется ID детали «{}».", plan.semantic_id)));
+        }
+    }
+    PHYSICAL_MEMBER_KEYS.with(|keys| {
+        let mut keys = keys.borrow_mut();
+        if let Some(plan) = plans.iter().find(|plan| keys.contains(&plan.semantic_id)) {
+            return Err(invalid("physical_member_id", format!("ID детали «{}» уже зарезервирован до начала построения пакета.", plan.semantic_id)));
+        }
+        for plan in &plans { keys.insert(plan.semantic_id.clone()); }
+        Ok(())
+    })?;
+
+    for (index, plan) in plans.iter().enumerate() {
+        let args = json!({
+            "length": plan.length, "width": plan.width, "height": plan.height,
+            "corner": plan.corner, "body_name": plan.name
+        });
+        if let Err(error) = commands::run("solid.box", &args.to_string()) {
+            PHYSICAL_MEMBER_KEYS.with(|keys| {
+                let mut keys = keys.borrow_mut();
+                for pending in plans.iter().skip(index) { keys.remove(&pending.semantic_id); }
+            });
+            return Err(error);
+        }
+        record_material_box(&plan.semantic_id, &plan.name, plan.role,
+            plan.length, plan.width, plan.height, plan.corner);
+    }
     Ok(())
 }
 
