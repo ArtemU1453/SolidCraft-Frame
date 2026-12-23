@@ -1059,6 +1059,21 @@ fn build_planned_frame_member_batch_located(
     plans: &[FrameMemberGeometryPlan],
     locate: Option<[f64; 2]>
 ) -> Result<(), PluginError> {
+    build_planned_frame_member_batch_located_options(
+        sketch, base_name, profile, members, plans, locate, false, false
+    )
+}
+
+fn build_planned_frame_member_batch_located_options(
+    sketch: &str,
+    base_name: &str,
+    profile: Value,
+    members: &[FrameMemberPath],
+    plans: &[FrameMemberGeometryPlan],
+    locate: Option<[f64; 2]>,
+    fit_ends: bool,
+    coped: bool
+) -> Result<(), PluginError> {
     if members.len() != plans.len() {
         return Err(invalid("frame_member_plan", "Количество траекторий не совпадает с количеством предварительных планов."));
     }
@@ -1071,7 +1086,9 @@ fn build_planned_frame_member_batch_located(
         for id in &ids { keys.insert((*id).clone()); }
         Ok(())
     })?;
-    if let Err(error) = build_named_frame_members_located(sketch, base_name, profile, members, locate) {
+    if let Err(error) = build_named_frame_members_located_options(
+        sketch, base_name, profile, members, locate, fit_ends, coped
+    ) {
         PHYSICAL_MEMBER_KEYS.with(|keys| {
             let mut keys = keys.borrow_mut();
             for id in &ids { keys.remove(id); }
@@ -4522,9 +4539,52 @@ fn build_gable_roof(
             start: ridge_right, end: right_end,
         });
     }
-    let mut roof_plans = Vec::with_capacity(1 + rafter_plans.len());
+    // Координаты связей рассчитываются теми же формулами, что и раньше,
+    // но теперь входят в полный предварительный план до создания первого тела крыши.
+    let tie_embed = 20.0_f64;
+    let mut collar_tie_plans = Vec::<FrameMemberGeometryPlan>::new();
+    if collar_ties_enabled {
+        let tie_fraction = 0.72_f64;
+        let roofline_z = wall_height + rise * tie_fraction - notch_depth;
+        let tie_z = roofline_z + tie_embed - collar_tie_height;
+        let left_x = ridge_x * tie_fraction;
+        let right_x = width - left_x;
+        for (index, position) in positions.iter().enumerate() {
+            let y = position - rake_overhang;
+            let name = format!("Воротниковая связь {}", index + 1);
+            collar_tie_plans.push(FrameMemberGeometryPlan {
+                semantic_id: format!("frame-member:collar_tie:{name}"),
+                name, role: "collar_tie", width: collar_tie_width, height: collar_tie_height,
+                start: [left_x, y, tie_z], end: [right_x, y, tie_z],
+            });
+        }
+    }
+
+    let mut rafter_tie_plans = Vec::<FrameMemberGeometryPlan>::new();
+    if rafter_ties_enabled {
+        let tie_fraction = 0.25_f64;
+        let roofline_z = wall_height + rise * tie_fraction - notch_depth;
+        let tie_z = roofline_z + tie_embed - rafter_tie_height;
+        let left_x = ridge_x * tie_fraction;
+        let right_x = width - left_x;
+        for (index, position) in positions.iter().enumerate() {
+            let y = position - rake_overhang;
+            let name = format!("Стропильная затяжка {}", index + 1);
+            rafter_tie_plans.push(FrameMemberGeometryPlan {
+                semantic_id: format!("frame-member:rafter_tie:{name}"),
+                name, role: "rafter_tie", width: rafter_tie_width, height: rafter_tie_height,
+                start: [left_x, y, tie_z], end: [right_x, y, tie_z],
+            });
+        }
+    }
+
+    let mut roof_plans = Vec::with_capacity(
+        1 + rafter_plans.len() + collar_tie_plans.len() + rafter_tie_plans.len()
+    );
     roof_plans.push(ridge_plan.clone());
     roof_plans.extend(rafter_plans.iter().cloned());
+    roof_plans.extend(collar_tie_plans.iter().cloned());
+    roof_plans.extend(rafter_tie_plans.iter().cloned());
     validate_wall_member_plan(&[], &[], &roof_plans)?;
 
     commands::run("sketch.create", &json!({"plane":"XY","name":ridge_sketch}).to_string())?;
@@ -4557,90 +4617,34 @@ fn build_gable_roof(
         width, wall_height, rake_overhang, seat_length, notch_depth, &rafter_members
     )?;
 
-    // Небольшой геометрический заход концов связей в тело стропила
-    // нужен для реального торцевого сопряжения; fit_ends/coped подрезает его по профилю.
-    let tie_embed = 20.0_f64;
     let mut collar_tie_count = 0u32;
-    if collar_ties_enabled {
+    if !collar_tie_plans.is_empty() {
         let ties_sketch = "Траектории воротниковых связей";
         commands::run("sketch.create", &json!({"plane":"XY","name":ties_sketch}).to_string())?;
         commands::run("sketch.options", &json!({"sketch_3d":true}).to_string())?;
-        // Воротниковые связи располагаются в верхней трети чердачного пространства.
-        let tie_fraction = 0.72_f64;
-        let roofline_z = wall_height + rise * tie_fraction - notch_depth;
-        let tie_z = roofline_z + tie_embed - collar_tie_height;
-        let left_x = ridge_x * tie_fraction;
-        let right_x = width - left_x;
-        let tie_length = right_x - left_x;
-        let mut tie_members: Vec<FrameMemberPath> = Vec::with_capacity(positions.len());
-        for (index, position) in positions.iter().enumerate() {
-            let y = position - rake_overhang;
-            let start = [left_x, y, tie_z];
-            let end = [right_x, y, tie_z];
-            let curve_id = add_frame_line(ties_sketch, start, end)?;
-            tie_members.push(FrameMemberPath {
-                curve_id,
-                body_name: format!("Воротниковая связь {}", index + 1),
-                display_name: format!("Воротниковая связь {}", index + 1),
-                length: tie_length,
-                start,
-                end
-            });
-        }
+        let tie_members = create_planned_frame_member_paths(ties_sketch, &collar_tie_plans)?;
         commands::run("sketch.finish", "{}")?;
-        build_named_frame_members_located_options(
-            ties_sketch,
-            "Воротниковая связь",
+        build_planned_frame_member_batch_located_options(
+            ties_sketch, "Воротниковая связь",
             json!({"kind":"bar","width":collar_tie_width,"height":collar_tie_height}),
-            &tie_members, Some([collar_tie_width / 2.0, 0.0]), true, true
+            &tie_members, &collar_tie_plans, Some([collar_tie_width / 2.0, 0.0]), true, true
         )?;
         collar_tie_count = tie_members.len() as u32;
-        for member in &tie_members {
-            record_material_member(&member.display_name, &member.body_name, "collar_tie", member.length,
-                collar_tie_width, collar_tie_height, member.start, member.end);
-        }
     }
 
     let mut rafter_tie_count = 0u32;
-    if rafter_ties_enabled {
+    if !rafter_tie_plans.is_empty() {
         let ties_sketch = "Траектории стропильных затяжек";
         commands::run("sketch.create", &json!({"plane":"XY","name":ties_sketch}).to_string())?;
         commands::run("sketch.options", &json!({"sketch_3d":true}).to_string())?;
-        // Стропильные затяжки располагаются в нижней трети чердачного пространства.
-        // Верхняя грань затяжки совмещается с нижней плоскостью стропила.
-        let tie_fraction = 0.25_f64;
-        let roofline_z = wall_height + rise * tie_fraction - notch_depth;
-        let tie_z = roofline_z + tie_embed - rafter_tie_height;
-        let left_x = ridge_x * tie_fraction;
-        let right_x = width - left_x;
-        let tie_length = right_x - left_x;
-        let mut tie_members: Vec<FrameMemberPath> = Vec::with_capacity(positions.len());
-        for (index, position) in positions.iter().enumerate() {
-            let y = position - rake_overhang;
-            let start = [left_x, y, tie_z];
-            let end = [right_x, y, tie_z];
-            let curve_id = add_frame_line(ties_sketch, start, end)?;
-            tie_members.push(FrameMemberPath {
-                curve_id,
-                body_name: format!("Стропильная затяжка {}", index + 1),
-                display_name: format!("Стропильная затяжка {}", index + 1),
-                length: tie_length,
-                start,
-                end
-            });
-        }
+        let tie_members = create_planned_frame_member_paths(ties_sketch, &rafter_tie_plans)?;
         commands::run("sketch.finish", "{}")?;
-        build_named_frame_members_located_options(
-            ties_sketch,
-            "Стропильная затяжка",
+        build_planned_frame_member_batch_located_options(
+            ties_sketch, "Стропильная затяжка",
             json!({"kind":"bar","width":rafter_tie_width,"height":rafter_tie_height}),
-            &tie_members, Some([rafter_tie_width / 2.0, 0.0]), true, true
+            &tie_members, &rafter_tie_plans, Some([rafter_tie_width / 2.0, 0.0]), true, true
         )?;
         rafter_tie_count = tie_members.len() as u32;
-        for member in &tie_members {
-            record_material_member(&member.display_name, &member.body_name, "rafter_tie", member.length,
-                rafter_tie_width, rafter_tie_height, member.start, member.end);
-        }
     }
 
     let total = (positions.len() as u32) * 2 + 1 + collar_tie_count + rafter_tie_count;
