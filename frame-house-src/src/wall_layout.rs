@@ -14,6 +14,31 @@ pub(crate) struct WallAxis {
     pub(crate) height: f64,
 }
 
+/// Раскладка прямоугольного периметра для схемы «передняя/задняя стены непрерывные,
+/// боковые стены примыкают между ними». Используется тем же правилом, что и узлы W1–W4.
+pub(crate) struct RectangularPerimeterLayout {
+    pub(crate) side_wall_start_y: f64,
+    pub(crate) side_wall_length: f64,
+    pub(crate) left_side_x: f64,
+    pub(crate) right_side_x: f64,
+}
+
+impl RectangularPerimeterLayout {
+    pub(crate) fn new(width: f64, depth: f64, wall_thickness: f64) -> Option<Self> {
+        if !width.is_finite() || !depth.is_finite() || !wall_thickness.is_finite()
+            || width <= wall_thickness || depth <= 2.0 * wall_thickness
+            || wall_thickness <= 0.0 {
+            return None;
+        }
+        Some(Self {
+            side_wall_start_y: wall_thickness,
+            side_wall_length: depth - 2.0 * wall_thickness,
+            left_side_x: 0.0,
+            right_side_x: width - wall_thickness,
+        })
+    }
+}
+
 #[derive(Clone)]
 struct CutPoint {
     t: f64,
