@@ -364,14 +364,13 @@ pub(crate) fn segments_json(walls: &[WallAxis]) -> Value {
 /// Физические смещения торцов оси стены, вычисленные по общей топологии.
 /// Возвращаемые значения относятся к меньшей и большей координате оси
 /// (X для горизонтальной, Y для вертикальной стены), а не к start/end.
-pub(crate) fn physical_end_trims(wall: &WallAxis, all: &[WallAxis], thickness: f64) -> (f64, f64) {
+pub(crate) fn physical_end_trims(wall: &WallAxis, all: &[WallAxis], layout: &Value, thickness: f64) -> (f64, f64) {
     let dx = wall.end[0] - wall.start[0];
     let dy = wall.end[1] - wall.start[1];
     let horizontal = dy.abs() <= 0.01 && dx.abs() > 0.01;
     let vertical = dx.abs() <= 0.01 && dy.abs() > 0.01;
     if !horizontal && !vertical { return (0.0, 0.0); }
 
-    let layout = segments_json(all);
     let nodes = layout["узлы_сопряжения"].as_array().cloned().unwrap_or_default();
     let mut low = 0.0f64;
     let mut high = 0.0f64;
@@ -425,10 +424,8 @@ pub(crate) fn physical_end_trims(wall: &WallAxis, all: &[WallAxis], thickness: f
 
         let wall_start_axis = if horizontal { wall.start[0] } else { wall.start[1] };
         let wall_end_axis = if horizontal { wall.end[0] } else { wall.end[1] };
-        let node_axis = if horizontal { point[0] } else { point[1] };
         let at_low_coordinate = if at_start { wall_start_axis <= wall_end_axis } else { wall_end_axis <= wall_start_axis };
         if at_low_coordinate { low = low.max(trim); } else { high = high.max(trim); }
-        let _ = node_axis; // координата узла уже сопоставлена с точным концом оси.
     }
     (low, high)
 }
