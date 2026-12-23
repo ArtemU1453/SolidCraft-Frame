@@ -4700,6 +4700,7 @@ fn build_shed_slope_wall_with_openings(
     let local_top = |position: f64| slope_plane.height_at(position.clamp(0.0, length));
     let mut box_plans = Vec::<PhysicalMemberPlan>::new();
     let mut slope_plans = Vec::<SlopeCutStudPlan>::new();
+    let (mut planned_count, mut planned_studs, mut planned_plates, mut planned_headers) = (0u32, 0u32, 0u32, 0u32);
     let box_at = |plans: &mut Vec<PhysicalMemberPlan>, name: &str, role: &'static str, position: f64,
                   span: f64, depth: f64, height: f64, z: f64| -> Result<(), PluginError> {
         let (member_length, member_width, corner) = if along_x {
@@ -4717,11 +4718,11 @@ fn build_shed_slope_wall_with_openings(
             0.0, d.left, sd, sw, 0.0)?;
         box_at(&mut box_plans, &format!("{label} — нижняя обвязка справа от двери"), "bottom_plate",
             d.right(), length - d.right(), sd, sw, 0.0)?;
-        *count += 2; *plates += 2;
+        planned_count += 2; planned_plates += 2;
     } else {
         box_at(&mut box_plans, &format!("{label} — нижняя обвязка"), "bottom_plate",
             0.0, length, sd, sw, 0.0)?;
-        *count += 1; *plates += 1;
+        planned_count += 1; planned_plates += 1;
     }
 
     let mut positions = stud_positions(length, sw, spacing);
@@ -4745,7 +4746,7 @@ fn build_shed_slope_wall_with_openings(
             position: *position, sw, sd, z_bottom: sw, z_top_left: top_left,
             z_top_right: top_right, origin,
         });
-        *count += 1; *studs += 1;
+        planned_count += 1; planned_studs += 1;
     }
 
     for (kind, opening) in [("дверь", door), ("окно", window)] {
@@ -4765,7 +4766,7 @@ fn build_shed_slope_wall_with_openings(
                         role: "king_stud", along_x, position: pos + sw / 2.0, sw, sd,
                         z_bottom: sw, z_top_left: top_left, z_top_right: top_right, origin,
                     });
-                    *count += 1; *studs += 1;
+                    planned_count += 1; planned_studs += 1;
                 }
             }
 
@@ -4793,7 +4794,7 @@ fn build_shed_slope_wall_with_openings(
                         "jack_stud", layer_depth, sw, jack_height,
                         [origin[0] + layer as f64 * layer_depth, origin[1] + o.right(), origin[2] + sw]);
                 }
-                *count += 2; *studs += 2;
+                planned_count += 2; planned_studs += 2;
             }
 
             let effective_depth = door_header_depth;
@@ -4810,7 +4811,7 @@ fn build_shed_slope_wall_with_openings(
                         [origin[0] + (sd - effective_depth) / 2.0 + layer as f64 * ply_depth,
                          origin[1] + o.left - sw, origin[2] + o.top()]);
                 }
-                *count += 1; *headers += 1;
+                planned_count += 1; planned_headers += 1;
             }
 
             if !o.is_door {
@@ -4822,13 +4823,13 @@ fn build_shed_slope_wall_with_openings(
                     push_physical_box_plan(&mut box_plans, label, &sill_name, "sill", sd, o.width, sw,
                         [origin[0], origin[1] + o.left, origin[2] + o.bottom]);
                 }
-                *count += 1; *plates += 1;
+                planned_count += 1; planned_plates += 1;
                 let mut p = o.left + spacing;
                 let mut sill_cripple_index = 1u32;
                 while p < o.right() - sw / 2.0 {
                     box_at(&mut box_plans, &format!("{tag} — короткая стойка под подоконником {sill_cripple_index}"), "cripple_stud",
                         p - sw / 2.0, sw, sd, (o.bottom - sw).max(0.0), sw)?;
-                    *count += 1; *studs += 1;
+                    planned_count += 1; planned_studs += 1;
                     sill_cripple_index += 1;
                     p += spacing;
                 }
@@ -4846,7 +4847,7 @@ fn build_shed_slope_wall_with_openings(
                         role: "cripple_stud", along_x, position: p, sw, sd,
                         z_bottom, z_top_left: top_left, z_top_right: top_right, origin,
                     });
-                    *count += 1; *studs += 1;
+                    planned_count += 1; planned_studs += 1;
                     cripple_index += 1;
                 }
                 p += spacing;
@@ -4908,7 +4909,10 @@ fn build_shed_slope_wall_with_openings(
         record_material_member(&member.display_name, &member.body_name, "top_plate",
             member.length, sd, sw, member.start, member.end);
     }
-    *count += top_count; *plates += top_count;
+    *count += planned_count + top_count;
+    *studs += planned_studs;
+    *plates += planned_plates + top_count;
+    *headers += planned_headers;
     Ok(())
 }
 
