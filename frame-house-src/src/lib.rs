@@ -4080,8 +4080,7 @@ fn cut_shed_rafter_birdsmouth(
 }
 
 fn build_shed_roof(
-    width: f64, depth: f64, wall_height: f64, wall_thickness: f64,
-    eave_overhang: f64, rake_overhang: f64, rise: f64,
+    width: f64, depth: f64, wall_height: f64, wall_thickness: f64, overhang: f64, rise: f64,
     spacing: f64, rafter_width: f64, rafter_height: f64, direction: &str
 ) -> Result<u32, PluginError> {
     let (positions, span) = if direction == "по ширине X" {
@@ -4178,7 +4177,8 @@ fn cut_gable_rafter_birdsmouth(
 }
 
 fn build_gable_roof(
-    width: f64, depth: f64, wall_height: f64, wall_thickness: f64, overhang: f64, rise: f64,
+    width: f64, depth: f64, wall_height: f64, wall_thickness: f64,
+    eave_overhang: f64, rake_overhang: f64, rise: f64,
     spacing: f64, rafter_width: f64, rafter_height: f64,
     collar_ties_enabled: bool, collar_tie_width: f64, collar_tie_height: f64,
     rafter_ties_enabled: bool, rafter_tie_width: f64, rafter_tie_height: f64
@@ -4200,7 +4200,7 @@ fn build_gable_roof(
     // заходит в верхнюю обвязку на глубину запила, после чего вырез
     // формирует горизонтальную площадку и вертикальный упор.
 
-    let eave_drop = rise * overhang / ridge_x;
+    let eave_drop = rise * eave_overhang / ridge_x;
     // Противоположные стропила НЕ должны иметь общую конечную точку:
     // иначе frame.member трактует их как один butt-узел между собой.
     // Каждое стропило заходит на 1 мм за свою боковую плоскость коньковой
@@ -4255,7 +4255,7 @@ fn build_gable_roof(
     commands::run("sketch.options", &json!({"sketch_3d":true}).to_string())?;
     let mut rafter_members: Vec<FrameMemberPath> = Vec::with_capacity(positions.len() * 2);
     for (index, position) in positions.iter().enumerate() {
-        let y = position - overhang;
+        let y = position - rake_overhang;
         let left_start = [-overhang, y, wall_height - eave_drop - notch_depth];
         let ridge_z_at_side = ridge_z - notch_depth - slope * ridge_side_offset;
         let ridge_left = [ridge_x - ridge_half + ridge_embed, y, ridge_z_at_side];
