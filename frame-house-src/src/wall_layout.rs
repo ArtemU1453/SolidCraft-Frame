@@ -40,12 +40,44 @@ fn add_node(
     relation: &str,
     wall_a: &WallAxis,
     wall_b: &WallAxis,
+    a_interior: bool,
+    b_interior: bool,
 ) {
+    let connection_rule = match relation {
+        "т_примыкание" => {
+            let (continuous, branch) = if a_interior { (&wall_a.id, &wall_b.id) } else { (&wall_b.id, &wall_a.id) };
+            json!({
+                "непрерывная_стена_id": continuous,
+                "примыкающая_стена_id": branch,
+                "правило": "стена, ось которой проходит через внутреннюю часть, сохраняет непрерывность"
+            })
+        },
+        "угол_90" | "стык_по_концам_осей" => {
+            // Для наружного прямоугольного контура X-стена проходит через угол,
+            // а Y-стена примыкает к ней. Для остальных узлов действует тот же
+            // детерминированный приоритет: наружная, затем ось X, затем ID.
+            let a_is_y = (wall_a.end[1] - wall_a.start[1]).abs() > (wall_a.end[0] - wall_a.start[0]).abs();
+            let b_is_y = (wall_b.end[1] - wall_b.start[1]).abs() > (wall_b.end[0] - wall_b.start[0]).abs();
+            let a_key = (wall_a.wall_type != "наружная", a_is_y, wall_a.id.as_str());
+            let b_key = (wall_b.wall_type != "наружная", b_is_y, wall_b.id.as_str());
+            let (continuous, branch) = if a_key <= b_key { (&wall_a.id, &wall_b.id) } else { (&wall_b.id, &wall_a.id) };
+            json!({
+                "непрерывная_стена_id": continuous,
+                "примыкающая_стена_id": branch,
+                "правило": "приоритет наружной стены, затем оси X, затем стабильного ID"
+            })
+        },
+        _ => json!({
+            "статус": "требуется_явное_решение",
+            "правило": "пересечение не получает автоматического приоритета непрерывности"
+        })
+    };
     let entry = nodes.entry(id.to_string()).or_insert_with(|| json!({
         "узел_id": id,
         "тип_связи": relation,
         "координата_мм": point,
-        "стены": []
+        "стены": [],
+        "схема_сопряжения": connection_rule
     }));
     let list = entry["стены"].as_array_mut().expect("список стен создаётся вместе с узлом");
     for wall in [wall_a, wall_b] {
@@ -128,7 +160,7 @@ pub(crate) fn segments_json(walls: &[WallAxis]) -> Value {
             let id = node_id(point);
             add_cut(&mut cuts, i, ta, &id);
             add_cut(&mut cuts, j, tb, &id);
-            add_node(&mut nodes, &id, point, relation, a, b);
+            add_node(&mut nodes, &id, point, relation, a, b, !a_end, !b_end);
         }
     }
 
