@@ -250,17 +250,6 @@ fn wall_axis_graph_json(walls: &[WallAxisDefinition]) -> Value {
         }
     }
 
-    for node in &nodes {
-        let mut compatible = node.clone();
-        compatible["координата_привязки_мм"] = node["координата_мм"].clone();
-        compatible["статус"] = json!("топологическая_связь");
-        // Сохраняем совместимость старых потребителей графа.
-        if let Some(object) = compatible.as_object_mut() {
-            object.remove("координата_мм");
-        }
-        let _ = compatible;
-    }
-
     let wall_items: Vec<Value> = walls.iter().enumerate().map(|(index, wall)| json!({
         "стена_id": wall.id, "наименование": wall.name, "тип": wall.wall_type,
         "ось_привязки": if (wall.end[0]-wall.start[0]).abs() >= (wall.end[1]-wall.start[1]).abs() {"X"} else {"Y"},
@@ -412,11 +401,7 @@ fn perimeter_wall_graph_json(width: f64, depth: f64, wall_height: f64, internal_
     ];
     let mut all_walls = walls;
     all_walls.extend_from_slice(internal_walls);
-    let mut graph = wall_axis_graph_json(&all_walls);
-    // Единая раскладка осей на сегменты: каждая точка пересечения
-    // становится границей сегментов и получает устойчивый ID узла.
-    graph["модель_сегментов"] = crate::wall_layout::segments_json(&all_walls);
-    graph
+    wall_axis_graph_json(&all_walls)
 }
 
 // C27: адресный реестр геометрических кандидатов опирания дверных перемычек.
