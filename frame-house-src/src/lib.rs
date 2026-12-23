@@ -1680,7 +1680,7 @@ impl Guest for Plugin {
             }
         }
 
-        let side_length = depth - 2.0 * stud_depth;
+        let side_length = perimeter_layout.side_wall_length;
         let assign_full_height = |opening: Option<Opening>| -> Option<Opening> {
             opening.map(|mut o| { o.full_height_studs = required_full_height_studs(o.width, ultimate_wind_speed_mph, wind_exposure).unwrap_or(1); o })
         };
@@ -1713,7 +1713,9 @@ impl Guest for Plugin {
 
         // C22: предварительная оценка до первого создания тела. Это диапазон,
         // а не счётчик фактических host calls: стоимость зависит от реализации SolidCraft.
-        let side_length_estimate = depth - 2.0 * stud_depth;
+        let perimeter_layout = crate::wall_layout::RectangularPerimeterLayout::new(width, depth, stud_depth)
+            .ok_or_else(|| invalid("wall_layout", "Толщина наружной стены не помещается в габариты прямоугольного периметра."))?;
+        let side_length_estimate = perimeter_layout.side_wall_length;
         let mut estimated_members = 2.0 * ((width / spacing).ceil() + 1.0)
             + 2.0 * ((side_length_estimate / spacing).ceil() + 1.0)
             + 4.0 * (top_plates as f64 + 1.0)
@@ -1863,13 +1865,13 @@ impl Guest for Plugin {
             wall_height + shed_roof_rise
         } else { wall_height };
         if shed_roof_enabled && shed_roof_direction == "по глубине Y" {
-            let side_start_height = wall_height + shed_roof_rise * stud_depth / depth;
+            let side_start_height = wall_height + shed_roof_rise * perimeter_layout.side_wall_start_y / depth;
             let side_rise = shed_roof_rise * side_length / depth;
-            build_shed_slope_wall_with_openings("Левая стена", side_length, false, [0.0, stud_depth, 0.0],
+            build_shed_slope_wall_with_openings("Левая стена", side_length, false, [perimeter_layout.left_side_x, perimeter_layout.side_wall_start_y, 0.0],
                 side_start_height, side_rise, stud_width, stud_depth, spacing, top_plates, corner_posts,
                 left_door, left_window, door_header_height, door_header_depth, door_header_layers, door_support_layers,
                 &mut count, &mut studs, &mut plates, &mut headers)?;
-            build_shed_slope_wall_with_openings("Правая стена", side_length, false, [width - stud_depth, stud_depth, 0.0],
+            build_shed_slope_wall_with_openings("Правая стена", side_length, false, [perimeter_layout.right_side_x, perimeter_layout.side_wall_start_y, 0.0],
                 side_start_height, side_rise, stud_width, stud_depth, spacing, top_plates, corner_posts,
                 right_door, right_window, door_header_height, door_header_depth, door_header_layers, door_support_layers,
                 &mut count, &mut studs, &mut plates, &mut headers)?;
