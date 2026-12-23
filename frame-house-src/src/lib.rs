@@ -4230,11 +4230,12 @@ fn build_gable_roof(
     // Нижняя грань доски совмещается с продолжением нижней плоскости
     // стропила именно до боковой грани доски (x = ось ± половина ширины).
     let ridge_bottom_z = ridge_z - notch_depth - slope * ridge_half;
-    // locate=[width/2, 0] для бруса ставит нижний левый угол профиля
-    // на линию. При направлении линии вдоль +Y ось профиля X направлена
-    // поперёк здания, поэтому сдвигаем линию на половину ширины влево,
-    // чтобы тело коньковой доски было центрировано относительно ridge_x.
-    let ridge_profile_origin_x = ridge_x - rafter_width / 2.0;
+    // Для линии вдоль +Y локальная ось X профиля направлена в -X мира
+    // (X × Yпрофиля = направление линии). locate=[width/2, 0] ставит
+    // середину нижней кромки профиля на линию, поэтому начало траектории
+    // нужно сместить вправо на половину ширины, чтобы доска была
+    // центрирована относительно оси конька.
+    let ridge_profile_origin_x = ridge_x + rafter_width / 2.0;
     let ridge_start = [ridge_profile_origin_x, -rake_overhang, ridge_bottom_z];
     let ridge_end = [ridge_profile_origin_x, depth + rake_overhang, ridge_bottom_z];
     let ridge_curve = add_frame_line(ridge_sketch, ridge_start, ridge_end)?;
