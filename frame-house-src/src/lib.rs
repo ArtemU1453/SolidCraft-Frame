@@ -1044,12 +1044,16 @@ fn shed_slope_top_plate_plans(
     let nz = 1.0 / normal_len;
     (0..top_count).map(|layer| {
         let offset = (layer as f64 + 0.5) * sw;
+        // Линия задаёт верхнюю плоскость обвязки. Центр профиля каждой доски
+        // смещаем от неё вниз по локальной оси -Y профиля: Y направлена вверх
+        // настолько, насколько позволяет наклон линии. Поэтому горизонтальная
+        // координата смещается против nx, а высота — против nz.
         let (start, end) = if along_x {
-            ([origin[0] + nx * offset, origin[1] + sd / 2.0, origin[2] + base_height - offset * nz],
-             [origin[0] + length + nx * offset, origin[1] + sd / 2.0, origin[2] + base_height + rise - offset * nz])
+            ([origin[0] - nx * offset, origin[1] + sd / 2.0, origin[2] + base_height - offset * nz],
+             [origin[0] + length - nx * offset, origin[1] + sd / 2.0, origin[2] + base_height + rise - offset * nz])
         } else {
-            ([origin[0] + sd / 2.0, origin[1] + nx * offset, origin[2] + base_height - offset * nz],
-             [origin[0] + sd / 2.0, origin[1] + length + nx * offset, origin[2] + base_height + rise - offset * nz])
+            ([origin[0] + sd / 2.0, origin[1] - nx * offset, origin[2] + base_height - offset * nz],
+             [origin[0] + sd / 2.0, origin[1] + length - nx * offset, origin[2] + base_height + rise - offset * nz])
         };
         let name = format!("{label} — верхняя обвязка {}", layer + 1);
         FrameMemberGeometryPlan {
