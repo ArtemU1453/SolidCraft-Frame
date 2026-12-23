@@ -5009,12 +5009,12 @@ fn build_front_wall(
         }
     }
     if let Some(o) = door {
-        add_opening_frame(&format!("{wall_label} — дверь"), wall_label, o, sw, sd, stud_height, spacing, origin,
+        add_opening_frame(&format!("{wall_label} — дверь"), o, sw, sd, stud_height, spacing, origin,
             door_header_height, door_header_depth, door_header_layers, door_support_layers,
             &mut plans, &mut planned_count, &mut planned_studs, &mut planned_plates, &mut planned_headers)?;
     }
     if let Some(o) = window {
-        add_opening_frame(&format!("{wall_label} — окно"), wall_label, o, sw, sd, stud_height, spacing, origin,
+        add_opening_frame(&format!("{wall_label} — окно"), o, sw, sd, stud_height, spacing, origin,
             door_header_height, door_header_depth, door_header_layers, door_support_layers,
             &mut plans, &mut planned_count, &mut planned_studs, &mut planned_plates, &mut planned_headers)?;
     }
@@ -5025,7 +5025,7 @@ fn build_front_wall(
 }
 
 fn add_opening_frame(
-    label: &str, scope: &str, o: Opening, sw: f64, sd: f64, stud_height: f64,
+    label: &str, o: Opening, sw: f64, sd: f64, stud_height: f64,
     spacing: f64, origin: [f64; 3], header_height: f64, header_depth: f64, header_layers: u32, support_layers: u32,
     plans: &mut Vec<PhysicalMemberPlan>, count: &mut u32, studs: &mut u32, plates: &mut u32, headers: &mut u32
 ) -> Result<(), PluginError> {
@@ -5063,7 +5063,7 @@ fn add_opening_frame(
         push_scoped_box_plan(plans, label, &format!("{label} — подоконная доска"), "sill", o.width, sd, sw,
             [origin[0] + o.left, origin[1], origin[2] + o.bottom]);
         *count += 1; *plates += 1;
-        add_cripples(label, label, o.left, o.right(), origin[2] + sw, origin[2] + o.bottom,
+        add_cripples(label, o.left, o.right(), origin[2] + sw, origin[2] + o.bottom,
             sw, sd, spacing, origin[1], plans, count, studs)?;
     }
     let upper_start = o.top() + header_height;
@@ -5074,7 +5074,7 @@ fn add_opening_frame(
 }
 
 fn add_cripples(
-    label: &str, scope: &str, left: f64, right: f64, z_start: f64, z_end: f64,
+    label: &str, left: f64, right: f64, z_start: f64, z_end: f64,
     sw: f64, sd: f64, spacing: f64, y: f64,
     plans: &mut Vec<PhysicalMemberPlan>, count: &mut u32, studs: &mut u32
 ) -> Result<(), PluginError> {
@@ -5213,10 +5213,10 @@ fn build_side_wall_openings(
                 push_scoped_box_plan(&mut plans, label, &format!("{tag} — подоконная доска"), "sill", sd, o.width, sw,
                     [origin[0], origin[1] + o.left, origin[2] + o.bottom]);
                 planned_count += 1; planned_plates += 1;
-                add_side_cripples(&format!("{tag} — короткие стойки под подоконником"), label,
+                add_side_cripples(&format!("{tag} — короткие стойки под подоконником"),
                     o.left, o.right(), sw, o.bottom, sw, sd, spacing, origin, &mut plans, &mut planned_count, &mut planned_studs)?;
             }
-            add_side_cripples(&format!("{tag} — короткие стойки над перемычкой"), label,
+            add_side_cripples(&format!("{tag} — короткие стойки над перемычкой"),
                 o.left, o.right(), o.top() + door_header_height, stud_height + sw, sw, sd, spacing, origin,
                 &mut plans, &mut planned_count, &mut planned_studs)?;
         }
