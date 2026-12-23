@@ -364,16 +364,29 @@ pub(crate) fn segments_json(walls: &[WallAxis]) -> Value {
 /// Физические смещения торцов оси стены, вычисленные по общей топологии.
 /// Возвращаемые значения относятся к меньшей и большей координате оси
 /// (X для горизонтальной, Y для вертикальной стены), а не к start/end.
-pub(crate) fn physical_end_trims(wall: &WallAxis, all: &[WallAxis], layout: &Value, thickness: f64) -> (f64, f64) {
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct PhysicalWallEnds {
+    pub(crate) trim_low: f64,
+    pub(crate) trim_high: f64,
+    pub(crate) joint_low: bool,
+    pub(crate) joint_high: bool,
+}
+
+/// Возвращает подрезки и явные признаки конструктивно обработанных торцов.
+/// Стойка удаляется только на торце, который топология признала примыканием,
+/// а не просто из-за ненулевого числового смещения.
+pub(crate) fn physical_end_trims(wall: &WallAxis, all: &[WallAxis], layout: &Value, thickness: f64) -> PhysicalWallEnds {
     let dx = wall.end[0] - wall.start[0];
     let dy = wall.end[1] - wall.start[1];
     let horizontal = dy.abs() <= 0.01 && dx.abs() > 0.01;
     let vertical = dx.abs() <= 0.01 && dy.abs() > 0.01;
-    if !horizontal && !vertical { return (0.0, 0.0); }
+    if !horizontal && !vertical { return PhysicalWallEnds::default(); }
 
-    let Some(nodes) = layout["узлы_сопряжения"].as_array() else { return (0.0, 0.0); };
+    let Some(nodes) = layout["узлы_сопряжения"].as_array() else { return PhysicalWallEnds::default(); };
     let mut low = 0.0f64;
     let mut high = 0.0f64;
+    let mut joint_low = false;
+    let mut joint_high = false;
 
     for node in nodes {
         let Some(values) = node["координата_мм"].as_array() else { continue; };
@@ -425,7 +438,7 @@ pub(crate) fn physical_end_trims(wall: &WallAxis, all: &[WallAxis], layout: &Val
         let wall_start_axis = if horizontal { wall.start[0] } else { wall.start[1] };
         let wall_end_axis = if horizontal { wall.end[0] } else { wall.end[1] };
         let at_low_coordinate = if at_start { wall_start_axis <= wall_end_axis } else { wall_end_axis <= wall_start_axis };
-        if at_low_coordinate { low = low.max(trim); } else { high = high.max(trim); }
+        if at_low_coordinate { low = low.max(trim); joint_low = true; } else { high = high.max(trim); joint_high = true; }
     }
-    (low, high)
+    PhysicalWallEnds { trim_low: low, trim_high: high, joint_low, joint_high }
 }
