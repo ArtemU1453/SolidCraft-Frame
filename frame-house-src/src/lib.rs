@@ -4188,12 +4188,16 @@ fn build_gable_roof(
     // формирует горизонтальную площадку и вертикальный упор.
 
     let eave_drop = rise * overhang / ridge_x;
-    // Ось стропила доводим до оси коньковой доски, а не останавливаем
-    // на её боковой грани. Так стропило гарантированно пересекает доску,
-    // после чего fit_ends + coped формируют фактический торцевой запил
-    // по её боковой поверхности.
-    let rafter_run = ridge_x + overhang;
-    let rafter_rise = rise + eave_drop;
+    // Противоположные стропила НЕ должны иметь общую конечную точку:
+    // иначе frame.member трактует их как один butt-узел между собой.
+    // Каждое стропило заходит на 1 мм за свою боковую плоскость коньковой
+    // доски; fit_ends + coped подрезают его по фактической поверхности
+    // ранее созданной коньковой доски.
+    let ridge_half = rafter_width / 2.0;
+    let ridge_embed = 1.0_f64;
+    let ridge_side_offset = ridge_half - ridge_embed;
+    let rafter_run = ridge_x - ridge_side_offset + overhang;
+    let rafter_rise = rise + eave_drop - slope * ridge_side_offset;
     let rafter_length = (rafter_run.powi(2) + rafter_rise.powi(2)).sqrt();
     // Коньковая доска идёт вдоль всей длины дома, включая торцевые свесы.
     let ridge_sketch = "Траектория коньковой доски";
@@ -4229,9 +4233,9 @@ fn build_gable_roof(
     for (index, position) in positions.iter().enumerate() {
         let y = position - overhang;
         let left_start = [-overhang, y, wall_height - eave_drop - notch_depth];
-        let ridge_axis = [ridge_x, y, ridge_z - notch_depth];
-        let ridge_left = ridge_axis;
-        let ridge_right = ridge_axis;
+        let ridge_z_at_side = ridge_z - notch_depth - slope * ridge_side_offset;
+        let ridge_left = [ridge_x - ridge_half + ridge_embed, y, ridge_z_at_side];
+        let ridge_right = [ridge_x + ridge_half - ridge_embed, y, ridge_z_at_side];
         let right_end = [width + overhang, y, wall_height - eave_drop - notch_depth];
         let left_curve = add_frame_line(rafters_sketch, left_start, ridge_left)?;
         let right_curve = add_frame_line(rafters_sketch, ridge_right, right_end)?;
