@@ -4786,33 +4786,81 @@ fn internal_partition_t_ends(
     let horizontal = dy.abs() <= 0.01 && dx.abs() > 0.01;
     let vertical = dx.abs() <= 0.01 && dy.abs() > 0.01;
     if !horizontal && !vertical { return (0.0, 0.0); }
+
+    // Физическая подрезка теперь выводится из полной инцидентности узла,
+    // а не из независимого перебора пар стен.
+    let layout = crate::wall_layout::segments_json(all);
+    let nodes = layout["узлы_сопряжения"].as_array().cloned().unwrap_or_default();
     let mut low = 0.0f64;
     let mut high = 0.0f64;
-    for host in all.iter().filter(|candidate| candidate.id != wall.id && candidate.height - wall.height >= -0.01) {
-        let hx = host.end[0] - host.start[0];
-        let hy = host.end[1] - host.start[1];
-        let host_horizontal = hy.abs() <= 0.01 && hx.abs() > 0.01;
-        let host_vertical = hx.abs() <= 0.01 && hy.abs() > 0.01;
-        if (horizontal && !host_vertical) || (vertical && !host_horizontal) { continue; }
-        for endpoint in [wall.start, wall.end] {
-            if !point_on_wall_segment(endpoint, host, 0.1) { continue; }
-            // Для Т-узла хозяин должен проходить через внутреннюю часть оси.
-            // Для L-узла допускаем конец хозяина только когда он горизонтальный:
-            // ось X имеет приоритет непрерывности, вертикальная ветвь укорачивается
-            // до грани хозяина. Обратный порядок даёт тот же результат независимо
-            // от порядка стен во входном массиве.
-            let host_at_end = (endpoint[0] - host.start[0]).hypot(endpoint[1] - host.start[1]) <= 0.1
-                || (endpoint[0] - host.end[0]).hypot(endpoint[1] - host.end[1]) <= 0.1;
-            if host_at_end && !(host_horizontal && vertical && host.wall_type == "внутренняя") {
-                continue;
+
+    for node in &nodes {
+        let Some(point_values) = node["координата_мм"].as_array() else { continue; };
+        if point_values.len() != 3 { continue; }
+        let Some(x) = point_values[0].as_f64() else { continue; };
+        let Some(y) = point_values[1].as_f64() else { continue; };
+        let Some(z) = point_values[2].as_f64() else { continue; };
+        let point = [x, y, z];
+
+        let at_start = (point[0] - wall.start[0]).hypot(point[1] - wall.start[1]) <= 0.1
+            && (point[2] - wall.start[2]).abs() <= 0.1;
+        let at_end = (point[0] - wall.end[0]).hypot(point[1] - wall.end[1]) <= 0.1
+            && (point[2] - wall.end[2]).abs() <= 0.1;
+        if !at_start && !at_end { continue; }
+
+        let terminating = node["стены_с_торцом_в_узле_id"].as_array()
+            .map(|items| items.iter().filter_map(Value::as_str).collect::<Vec<_>>())
+            .unwrap_or_default();
+        if !terminating.contains(&wall.id.as_str()) { continue; }
+
+        let through = node["стены_непрерывные_id"].as_array()
+            .map(|items| items.iter().filter_map(Value::as_str).collect::<Vec<_>>())
+            .unwrap_or_default();
+
+        // Т-узел: все ветви, заканчивающиеся в узле, получают смещение
+        // относительно непрерывной стены. Это поддерживает несколько ветвей
+        // у одного непрерывного хозяина, если сама геометрия однозначна.
+        let mut trim = 0.0f64;
+        if !through.is_empty() {
+            for host_id in &through {
+                let Some(host) = all.iter().find(|candidate| candidate.id == *host_id) else { continue; };
+                if host.height - wall.height < -0.01 { continue; }
+                let host_dx = host.end[0] - host.start[0];
+                let host_dy = host.end[1] - host.start[1];
+                let host_horizontal = host_dy.abs() <= 0.01 && host_dx.abs() > 0.01;
+                let host_vertical = host_dx.abs() <= 0.01 && host_dy.abs() > 0.01;
+                if (horizontal && !host_vertical) || (vertical && !host_horizontal) { continue; }
+                trim = trim.max(if host.wall_type == "наружная" { sd } else { sd / 2.0 });
             }
-            let trim = if host.wall_type == "наружная" { sd } else { sd / 2.0 };
-            if horizontal {
-                if endpoint[0] <= wall.start[0].min(wall.end[0]) + 0.1 { low = low.max(trim); }
-                else { high = high.max(trim); }
-            } else if endpoint[1] <= wall.start[1].min(wall.end[1]) + 0.1 {
+        } else if terminating.len() == 2 {
+            // L-узел: используем выбранную топологией непрерывную ось.
+            // В текущем физическом правиле X остаётся непрерывной,
+            // а вертикальная внутренняя ветвь подрезается на половину толщины.
+            let host_id = node["схема_сопряжения"]["непрерывная_стена_id"].as_str();
+            if let Some(host) = host_id.and_then(|id| all.iter().find(|candidate| candidate.id == id)) {
+                let host_dx = host.end[0] - host.start[0];
+                let host_dy = host.end[1] - host.start[1];
+                let host_horizontal = host_dy.abs() <= 0.01 && host_dx.abs() > 0.01;
+                if host.wall_type == "внутренняя" && vertical && host_horizontal
+                    && host.height - wall.height >= -0.01 {
+                    trim = sd / 2.0;
+                }
+            }
+        }
+
+        if trim <= 0.01 { continue; }
+        if at_start {
+            if (if horizontal { wall.start[0] } else { wall.start[1] })
+                <= (if horizontal { wall.end[0] } else { wall.end[1] }) {
                 low = low.max(trim);
-            } else { high = high.max(trim); }
+            } else {
+                high = high.max(trim);
+            }
+        } else if (if horizontal { wall.end[0] } else { wall.end[1] })
+            >= (if horizontal { wall.start[0] } else { wall.start[1] }) {
+            high = high.max(trim);
+        } else {
+            low = low.max(trim);
         }
     }
     (low, high)
