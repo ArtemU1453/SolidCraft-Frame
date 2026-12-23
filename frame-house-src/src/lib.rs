@@ -4566,11 +4566,6 @@ fn build_gable_roof(
         width, wall_height, rake_overhang, seat_length, notch_depth, &rafter_members
     )?;
 
-    for member in &rafter_members {
-        record_material_member(&member.display_name, &member.body_name, "rafter", member.length,
-            rafter_width, rafter_height, member.start, member.end);
-    }
-
     // Небольшой геометрический заход концов связей в тело стропила
     // нужен для реального торцевого сопряжения; fit_ends/coped подрезает его по профилю.
     let tie_embed = 20.0_f64;
