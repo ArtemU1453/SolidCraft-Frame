@@ -2074,7 +2074,7 @@ impl Guest for Plugin {
                     } else if has_pair(&clearance_unchecked) {
                         "точная_проверка_не_выполнена"
                     } else if clearance_complete {
-                        "точный_контакт_не_подтверждён"
+                        "контакт_не_обнаружен_в_допуске_0_1мм"
                     } else {
                         "результат_не_определён"
                     };
