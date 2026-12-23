@@ -466,6 +466,53 @@ pub(crate) fn physical_wall_segments(
     result
 }
 
+/// Собирает непрерывную физическую ось стены из её топологических сегментов.
+/// Точки Т-примыканий остаются в списке сегментов, но не разрывают саму
+/// непрерывную деталь стены без отдельного конструктивного правила.
+pub(crate) fn physical_wall_axis_from_segments(
+    wall: &WallAxis,
+    segments: &[PhysicalWallSegment],
+) -> Option<PhysicalWallSegment> {
+    let mut parts: Vec<&PhysicalWallSegment> = segments.iter()
+        .filter(|segment| segment.wall_id == wall.id)
+        .collect();
+    if parts.is_empty() { return None; }
+    let dx = wall.end[0] - wall.start[0];
+    let dy = wall.end[1] - wall.start[1];
+    let dz = wall.end[2] - wall.start[2];
+    parts.sort_by(|a, b| {
+        let projection = |point: [f64; 3]| (point[0]-wall.start[0])*dx
+            + (point[1]-wall.start[1])*dy + (point[2]-wall.start[2])*dz;
+        projection(a.start).partial_cmp(&projection(b.start)).unwrap_or(std::cmp::Ordering::Equal)
+    });
+    for pair in parts.windows(2) {
+        let gap = ((pair[0].end[0]-pair[1].start[0]).powi(2)
+            + (pair[0].end[1]-pair[1].start[1]).powi(2)
+            + (pair[0].end[2]-pair[1].start[2]).powi(2)).sqrt();
+        if gap > 0.1 { return None; }
+    }
+    let first = parts.first()?;
+    let last = parts.last()?;
+    Some(PhysicalWallSegment {
+        segment_id: format!("{}-PHYS-AXIS", wall.id),
+        wall_id: wall.id.clone(),
+        start: first.start,
+        end: last.end,
+        length: parts.iter().map(|segment| segment.length).sum(),
+        ends: PhysicalWallEnds {
+            trim_low: first.ends.trim_low,
+            trim_high: last.ends.trim_high,
+            joint_low: first.ends.joint_low,
+            joint_high: last.ends.joint_high,
+        },
+        node_start_id: first.node_start_id.clone(),
+        node_end_id: last.node_end_id.clone(),
+        layout_status: if parts.iter().any(|segment| segment.layout_status == "требует_отдельного_конструктивного_решения") {
+            "требует_отдельного_конструктивного_решения".to_string()
+        } else { "непрерывная_ось_из_топологических_сегментов".to_string() },
+    })
+}
+
 /// Возвращает подрезки и явные признаки конструктивно обработанных торцов.
 /// Стойка удаляется только на торце, который топология признала примыканием,
 /// а не просто из-за ненулевого числового смещения.
