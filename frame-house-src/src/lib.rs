@@ -1962,7 +1962,7 @@ impl Guest for Plugin {
                     wall.name
                 )));
             }
-            let (trim_low, trim_high) = crate::wall_layout::physical_end_trims(wall, &physical_wall_axes, stud_depth);
+            let (trim_low, trim_high) = crate::wall_layout::physical_end_trims(wall, &physical_wall_axes, &wall_topology, stud_depth);
             internal_t_ends_trimmed += (trim_low > 0.01) as u32 + (trim_high > 0.01) as u32;
             build_internal_partition(
                 wall, along_x, stud_width, stud_depth, spacing, top_plates, trim_low, trim_high,
