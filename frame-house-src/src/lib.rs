@@ -4743,6 +4743,21 @@ fn build_gable_roof(
         width, wall_height, rake_overhang, seat_length, notch_depth, &rafter_members
     )?;
 
+    // Концы стропил должны прилегать к боковым плоскостям коньковой доски.
+    // Обычный конец frame.member перпендикулярен оси стропила и оставляет
+    // клиновидный зазор у вертикальной боковой грани конька. frame.trim
+    // перестраивает торец по фактической боковой поверхности целевого члена.
+    let ridge_rafter_names: Vec<String> = rafter_members.iter()
+        .map(|member| member.body_name.clone())
+        .collect();
+    commands::run("frame.trim", &json!({
+        "members": ridge_rafter_names,
+        "to": {"member": "Коньковая доска"},
+        "end": "auto",
+        "gap": 0.0,
+        "name": "Торцевые запилы стропил по коньковой доске"
+    }).to_string())?;
+
     let mut collar_tie_count = 0u32;
     if !collar_tie_plans.is_empty() {
         let ties_sketch = "Траектории воротниковых связей";
