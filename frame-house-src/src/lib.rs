@@ -1899,6 +1899,36 @@ impl Guest for Plugin {
             WallAxisDefinition { id: "W4".to_string(), name: "Правая стена".to_string(), wall_type: "наружная".to_string(), start: [width, stud_depth, 0.0], end: [width, depth - stud_depth, 0.0], height: wall_height },
         ];
         physical_wall_axes.extend(internal_walls.iter().cloned());
+
+        // Узлы с тремя и более стенами пока не имеют утверждённой деревянной
+        // раскладки. Не позволяем генератору молча оставить в них наложение
+        // цельных обвязок или придумать приоритет только по порядку стен.
+        let wall_topology = crate::wall_layout::segments_json(&physical_wall_axes);
+        if let Some(nodes) = wall_topology["узлы_сопряжения"].as_array() {
+            for node in nodes {
+                let incident = node["стены"].as_array().cloned().unwrap_or_default();
+                let has_internal_wall = incident.iter().filter_map(Value::as_str)
+                    .any(|id| internal_walls.iter().any(|wall| wall.id == id));
+                let incident_count = node["количество_стен"].as_u64().unwrap_or(0);
+                if has_internal_wall && incident_count > 2 {
+                    let ids = incident.iter().filter_map(Value::as_str).collect::<Vec<_>>().join(", ");
+                    let point = node["координата_мм"].as_array().map(|values| {
+                        let x = values.get(0).and_then(Value::as_f64).unwrap_or(0.0);
+                        let y = values.get(1).and_then(Value::as_f64).unwrap_or(0.0);
+                        format!("X={x:.1} мм, Y={y:.1} мм")
+                    }).unwrap_or_else(|| "координата неизвестна".to_string());
+                    let kind = node["геометрический_тип_узла"].as_str().unwrap_or("многолучевой узел");
+                    return Err(invalid(
+                        "internal_walls",
+                        format!(
+                            "Узел {} ({}) включает стены {}. Физическая раскладка узлов с тремя и более стенами пока не реализована; измените оси, чтобы получить отдельные Т- или L-примыкания.",
+                            kind, point, ids
+                        )
+                    ));
+                }
+            }
+        }
+
         if let Some((wall_a, wall_b, kind, point)) = internal_wall_axis_conflict(&physical_wall_axes) {
             return Err(invalid(
                 "internal_walls",
