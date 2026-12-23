@@ -5034,9 +5034,9 @@ fn add_opening_frame(
     let left_king = o.left - 2.0 * sw;
     let right_king = o.right() + sw;
     for index in 0..o.full_height_studs {
-        push_scoped_box_plan(plans, scope, &format!("{label} — левая полноразмерная стойка {}", index + 1), "king_stud", sw, sd, stud_height,
+        push_scoped_box_plan(plans, label, &format!("{label} — левая полноразмерная стойка {}", index + 1), "king_stud", sw, sd, stud_height,
             [origin[0] + left_king - index as f64 * sw, origin[1], origin[2] + sw]);
-        push_scoped_box_plan(plans, scope, &format!("{label} — правая полноразмерная стойка {}", index + 1), "king_stud", sw, sd, stud_height,
+        push_scoped_box_plan(plans, label, &format!("{label} — правая полноразмерная стойка {}", index + 1), "king_stud", sw, sd, stud_height,
             [origin[0] + right_king + index as f64 * sw, origin[1], origin[2] + sw]);
     }
     *count += 2 * o.full_height_studs; *studs += 2 * o.full_height_studs;
@@ -5045,9 +5045,9 @@ fn add_opening_frame(
     let support_depth = sd / support_layers as f64;
     for layer in 0..support_layers {
         let y = origin[1] + layer as f64 * support_depth;
-        push_scoped_box_plan(plans, scope, &format!("{label} — левая опорная стойка — слой {}", layer + 1), "jack_stud", sw, support_depth, jack_height,
+        push_scoped_box_plan(plans, label, &format!("{label} — левая опорная стойка — слой {}", layer + 1), "jack_stud", sw, support_depth, jack_height,
             [origin[0] + left_jack, y, origin[2] + sw]);
-        push_scoped_box_plan(plans, scope, &format!("{label} — правая опорная стойка — слой {}", layer + 1), "jack_stud", sw, support_depth, jack_height,
+        push_scoped_box_plan(plans, label, &format!("{label} — правая опорная стойка — слой {}", layer + 1), "jack_stud", sw, support_depth, jack_height,
             [origin[0] + right_jack, y, origin[2] + sw]);
         *count += 2; *studs += 2;
     }
@@ -5055,20 +5055,20 @@ fn add_opening_frame(
     let header_y = origin[1] + (sd - header_depth) / 2.0;
     let header_length = o.width + 2.0 * sw;
     for layer in 0..header_layers {
-        push_scoped_box_plan(plans, scope, &format!("{label} — перемычка — слой {}", layer + 1), "header", header_length, ply_depth, header_height,
+        push_scoped_box_plan(plans, label, &format!("{label} — перемычка — слой {}", layer + 1), "header", header_length, ply_depth, header_height,
             [origin[0] + left_jack, header_y + layer as f64 * ply_depth, header_z]);
         *count += 1; *headers += 1;
     }
     if !o.is_door {
-        push_scoped_box_plan(plans, scope, &format!("{label} — подоконная доска"), "sill", o.width, sd, sw,
+        push_scoped_box_plan(plans, label, &format!("{label} — подоконная доска"), "sill", o.width, sd, sw,
             [origin[0] + o.left, origin[1], origin[2] + o.bottom]);
         *count += 1; *plates += 1;
-        add_cripples(label, scope, o.left, o.right(), origin[2] + sw, origin[2] + o.bottom,
+        add_cripples(label, label, o.left, o.right(), origin[2] + sw, origin[2] + o.bottom,
             sw, sd, spacing, origin[1], plans, count, studs)?;
     }
     let upper_start = o.top() + header_height;
     let upper_end = stud_height + sw;
-    add_cripples(label, scope, o.left, o.right(), origin[2] + upper_start, origin[2] + upper_end,
+    add_cripples(label, label, o.left, o.right(), origin[2] + upper_start, origin[2] + upper_end,
         sw, sd, spacing, origin[1], plans, count, studs)?;
     Ok(())
 }
@@ -5083,7 +5083,7 @@ fn add_cripples(
     let mut x = left + spacing;
     let mut index = 1u32;
     while x < right - sw / 2.0 {
-        push_scoped_box_plan(plans, scope, &format!("{label} {}", index), "cripple_stud", sw, sd, height,
+        push_scoped_box_plan(plans, label, &format!("{label} {}", index), "cripple_stud", sw, sd, height,
             [x - sw / 2.0, y, z_start]);
         *count += 1; *studs += 1;
         index += 1;
@@ -5237,7 +5237,7 @@ fn add_side_cripples(
     let mut y = left + spacing;
     let mut index = 1u32;
     while y < right - sw / 2.0 {
-        push_scoped_box_plan(plans, scope, &format!("{label} {index}"), "cripple_stud", sd, sw, h,
+        push_scoped_box_plan(plans, label, &format!("{label} {index}"), "cripple_stud", sd, sw, h,
             [origin[0], origin[1] + y - sw / 2.0, origin[2] + z_start]);
         *count += 1; *studs += 1;
         index += 1;
