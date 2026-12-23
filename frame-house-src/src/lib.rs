@@ -4622,7 +4622,11 @@ fn build_gable_roof(
     if !ridge_cos.is_finite() || ridge_cos <= 0.0 {
         return Err(invalid("ridge_board", "Невозможно определить глубину торцевого среза стропила."));
     }
-    let rafter_vertical_depth = rafter_height / ridge_cos;
+    // Высота профиля стропила задана перпендикулярно его оси.
+    // Для наклонной детали вертикальная проекция равна height * cos(угла ската),
+    // а не height / cos(угла): последняя формула завышает конёк и оставляет
+    // стропила ниже верхней грани коньковой доски.
+    let rafter_vertical_depth = rafter_height * ridge_cos;
     let ridge_depth = (rafter_vertical_depth / 10.0 - 1e-9).ceil() * 10.0;
     // Нижняя кромка стропила на боковой грани коньковой доски.
     let rafter_bottom_at_ridge = ridge_z - notch_depth - slope * ridge_half;
