@@ -1176,6 +1176,36 @@ fn build_planned_frame_member_batch_located_options(
     Ok(())
 }
 
+fn trim_roof_ties_to_rafter_pairs(
+    ties: &[FrameMemberPath], rafters: &[FrameMemberPath], label: &str
+) -> Result<(), PluginError> {
+    if rafters.len() != ties.len() * 2 {
+        return Err(invalid("roof_tie_joint", format!(
+            "Для {label} ожидалось по два стропила на каждую связь: связей {}, стропил {}.",
+            ties.len(), rafters.len()
+        )));
+    }
+    for (index, tie) in ties.iter().enumerate() {
+        let left_rafter = &rafters[index * 2].body_name;
+        let right_rafter = &rafters[index * 2 + 1].body_name;
+        commands::run("frame.trim", &json!({
+            "members": [tie.body_name.clone()],
+            "to": {"member": left_rafter},
+            "end": "start",
+            "gap": 0.0,
+            "name": format!("{} {} — примыкание к левому стропилу", label, index + 1)
+        }).to_string())?;
+        commands::run("frame.trim", &json!({
+            "members": [tie.body_name.clone()],
+            "to": {"member": right_rafter},
+            "end": "end",
+            "gap": 0.0,
+            "name": format!("{} {} — примыкание к правому стропилу", label, index + 1)
+        }).to_string())?;
+    }
+    Ok(())
+}
+
 fn created_bodies_from_reply(raw: &str, expected: usize) -> Result<Vec<String>, PluginError> {
     let value: Value = serde_json::from_str(raw)
         .map_err(|e| invalid("frame.member", format!("Не удалось разобрать список созданных тел: {e}")))?;
@@ -4823,6 +4853,9 @@ fn build_gable_roof(
             json!({"kind":"bar","width":collar_tie_width,"height":collar_tie_height}),
             &tie_members, &collar_tie_plans, Some([collar_tie_width / 2.0, 0.0]), true, true
         )?;
+        // Торцы связи подрезаются по фактическим боковым поверхностям
+        // соответствующей пары стропил, а не остаются внутри их объёма.
+        trim_roof_ties_to_rafter_pairs(&tie_members, &rafter_members, "Воротниковая связь")?;
         collar_tie_count = tie_members.len() as u32;
     }
 
@@ -4838,6 +4871,9 @@ fn build_gable_roof(
             json!({"kind":"bar","width":rafter_tie_width,"height":rafter_tie_height}),
             &tie_members, &rafter_tie_plans, Some([rafter_tie_width / 2.0, 0.0]), true, true
         )?;
+        // Стропильные затяжки также заканчиваются точно по телу
+        // левого и правого стропила своей пары.
+        trim_roof_ties_to_rafter_pairs(&tie_members, &rafter_members, "Стропильная затяжка")?;
         rafter_tie_count = tie_members.len() as u32;
     }
 
