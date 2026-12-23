@@ -1,6 +1,8 @@
 #![recursion_limit = "256"]
 wit_bindgen::generate!({ path: "wit", world: "command-plugin" });
 
+mod geometry;
+
 use craft::plugin::commands;
 use craft::plugin::types::{FieldFailure, PluginError};
 use exports::craft::plugin::entry::Guest;
@@ -4090,9 +4092,13 @@ fn build_shed_roof(
     };
     // Базовая ось задаёт нижнюю кромку стропила; locate ставит нижнюю
     // середину сечения точно на неё. Опорные пятки формируются отдельным Boolean-вырезом.
-    let extended_span = span + 2.0 * overhang;
-    let extended_rise = rise * (1.0 + 2.0 * overhang / span);
-    let slope = rise / span;
+    let roof_plane = crate::geometry::SlopePlane::new(span, rise, wall_height)
+        .ok_or_else(|| invalid("shed_roof", "Невозможно построить плоскость односкатной крыши: проверьте пролёт и подъём."))?;
+    let extended_start = -overhang;
+    let extended_end = span + overhang;
+    let extended_span = extended_end - extended_start;
+    let extended_rise = roof_plane.height_at(extended_end) - roof_plane.height_at(extended_start);
+    let slope = roof_plane.slope();
     // У высокой опоры глубина получается вдвое больше из-за общего
     // вертикального смещения прямого стропила; поэтому базовый сдвиг
     // ограничен 1/8 сечения, а суммарный высокий запил — 1/4.
@@ -4113,12 +4119,12 @@ fn build_shed_roof(
     for (index, position) in positions.iter().enumerate() {
         let (base_start, base_end) = if direction == "по ширине X" {
             let y = position - overhang;
-            ([-overhang, y, wall_height - rise * overhang / width - notch_depth],
-             [width + overhang, y, wall_height + rise + rise * overhang / width - notch_depth])
+            ([-overhang, y, roof_plane.height_at(-overhang) - notch_depth],
+             [width + overhang, y, roof_plane.height_at(width + overhang) - notch_depth])
         } else {
             let x = position - overhang;
-            ([x, -overhang, wall_height - rise * overhang / depth - notch_depth],
-             [x, depth + overhang, wall_height + rise + rise * overhang / depth - notch_depth])
+            ([x, -overhang, roof_plane.height_at(-overhang) - notch_depth],
+             [x, depth + overhang, roof_plane.height_at(depth + overhang) - notch_depth])
         };
         let start = base_start;
         let end = base_end;
@@ -5088,18 +5094,7 @@ fn add_side_cripples(
 }
 
 fn stud_positions(length: f64, stud_width: f64, spacing: f64) -> Vec<f64> {
-    let mut result = Vec::new();
-    let start = stud_width / 2.0;
-    let end = length - stud_width / 2.0;
-    let mut position = start;
-    while position <= end + 0.001 {
-        result.push(position);
-        position += spacing;
-    }
-    if result.last().map(|v| end - *v > stud_width).unwrap_or(true) {
-        result.push(end);
-    }
-    result
+    crate::geometry::grid_positions(length, stud_width, spacing)
 }
 
 fn make_box_role(name: &str, role: &'static str, length: f64, width: f64, height: f64, corner: [f64; 3]) -> Result<(), PluginError> {
