@@ -4780,6 +4780,37 @@ fn build_gable_roof(
         "name": "Торцевые запилы стропил по коньковой доске"
     }).to_string())?;
 
+    // Карнизные хвосты должны иметь отвесный торец, а не срез,
+    // перпендикулярный наклонной оси стропила. Левые стропила идут
+    // от карниза к коньку, правые — от конька к карнизу.
+    let left_eave_rafter_names: Vec<String> = rafter_members.iter()
+        .step_by(2)
+        .map(|member| member.body_name.clone())
+        .collect();
+    let right_eave_rafter_names: Vec<String> = rafter_members.iter()
+        .skip(1)
+        .step_by(2)
+        .map(|member| member.body_name.clone())
+        .collect();
+    if !left_eave_rafter_names.is_empty() {
+        commands::run("frame.trim", &json!({
+            "members": left_eave_rafter_names,
+            "to": {"plane": {"origin": [-eave_overhang, 0.0, 0.0], "normal": [1.0, 0.0, 0.0]}},
+            "end": "start",
+            "gap": 0.0,
+            "name": "Отвесные торцы левых карнизных свесов"
+        }).to_string())?;
+    }
+    if !right_eave_rafter_names.is_empty() {
+        commands::run("frame.trim", &json!({
+            "members": right_eave_rafter_names,
+            "to": {"plane": {"origin": [width + eave_overhang, 0.0, 0.0], "normal": [1.0, 0.0, 0.0]}},
+            "end": "end",
+            "gap": 0.0,
+            "name": "Отвесные торцы правых карнизных свесов"
+        }).to_string())?;
+    }
+
     let mut collar_tie_count = 0u32;
     if !collar_tie_plans.is_empty() {
         let ties_sketch = "Траектории воротниковых связей";
