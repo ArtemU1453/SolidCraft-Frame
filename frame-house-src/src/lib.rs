@@ -3949,7 +3949,12 @@ fn cut_shed_rafter_birdsmouth(
             "closed":true,"sketch":sketch
         }).to_string())?;
         commands::run("sketch.line", &json!({
-            "points":[[span,-high_z],[span-seat_length,-high_z],[span,-(high_z-notch_depth)]],
+            "points":[
+                [span-seat_length,-high_z],
+                [span,-high_z],
+                [span,-(high_z-notch_depth)],
+                [span-seat_length,-(high_z-2.0*notch_depth)]
+            ],
             "closed":true,"sketch":sketch
         }).to_string())?;
     } else {
@@ -3958,7 +3963,12 @@ fn cut_shed_rafter_birdsmouth(
             "closed":true,"sketch":sketch
         }).to_string())?;
         commands::run("sketch.line", &json!({
-            "points":[[span,high_z],[span-seat_length,high_z],[span,high_z-notch_depth]],
+            "points":[
+                [span-seat_length,high_z],
+                [span,high_z],
+                [span,high_z-notch_depth],
+                [span-seat_length,high_z-2.0*notch_depth]
+            ],
             "closed":true,"sketch":sketch
         }).to_string())?;
     }
@@ -3986,7 +3996,10 @@ fn build_shed_roof(
     let extended_span = span + 2.0 * overhang;
     let extended_rise = rise * (1.0 + 2.0 * overhang / span);
     let slope = rise / span;
-    let max_notch_depth = rafter_height / 4.0;
+    // У высокой опоры глубина получается вдвое больше из-за общего
+    // вертикального смещения прямого стропила; поэтому базовый сдвиг
+    // ограничен 1/8 сечения, а суммарный высокий запил — 1/4.
+    let max_notch_depth = rafter_height / 8.0;
     let seat_length = wall_thickness.min(max_notch_depth / slope);
     if !seat_length.is_finite() || seat_length < 38.1 {
         return Err(invalid("birdsmouth", format!(
