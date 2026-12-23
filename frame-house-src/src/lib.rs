@@ -2066,7 +2066,7 @@ impl Guest for Plugin {
             }
         }
         let exact_clearance_report = json!({
-            "статус":if clearance_complete {"выполнено"} else if roof_clearance_enabled {"частично_выполнено"} else {"отключено"},
+            "статус":if !roof_clearance_enabled {"отключено"} else if roof_pair_total == 0 {"нет_кандидатов"} else if clearance_complete {"выполнено"} else {"частично_выполнено"},
             "область":"кровельные узлы",
             "пар_кандидатов":roof_pair_total,
             "пар_передано_на_проверку":roof_pairs.len(),
