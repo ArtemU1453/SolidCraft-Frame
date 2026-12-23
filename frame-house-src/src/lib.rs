@@ -1912,8 +1912,9 @@ impl Guest for Plugin {
                     wall.name
                 )));
             }
+            let (trim_low, trim_high) = internal_partition_t_ends(wall, &internal_walls, stud_depth);
             build_internal_partition(
-                wall, along_x, stud_width, stud_depth, spacing, top_plates,
+                wall, along_x, stud_width, stud_depth, spacing, top_plates, trim_low, trim_high,
                 &mut count, &mut studs, &mut plates
             )?;
             internal_wall_count += 1;
@@ -4362,7 +4363,9 @@ fn build_shed_slope_wall(
     *count += 1;
     *plates += 1;
 
-    let positions = stud_positions(length, sw, spacing);
+    let mut positions = stud_positions(length, sw, spacing);
+    if trim_low && !positions.is_empty() { positions.remove(0); }
+    if trim_high && !positions.is_empty() { positions.pop(); }
     for (index, position) in positions.iter().enumerate() {
         let t = (*position / length).clamp(0.0, 1.0);
         let local_top = base_height + rise * t;
@@ -4705,19 +4708,57 @@ fn build_floor_frame(
     Ok(())
 }
 
+// Возвращает признаки Т-примыканий концов внутренних перегородок.
+// Для первого физического прохода обрабатываются только ортогональные стены
+// одинаковой высоты: основная стена остаётся непрерывной, ветвь укорачивается
+// до её грани, а торцевая стойка ветви не дублирует стойку основной стены.
+fn internal_partition_t_ends(wall: &WallAxisDefinition, all: &[WallAxisDefinition], sd: f64) -> (bool, bool) {
+    let dx = wall.end[0] - wall.start[0];
+    let dy = wall.end[1] - wall.start[1];
+    let horizontal = dy.abs() <= 0.01 && dx.abs() > 0.01;
+    let vertical = dx.abs() <= 0.01 && dy.abs() > 0.01;
+    if !horizontal && !vertical { return (false, false); }
+    let mut low = false;
+    let mut high = false;
+    for host in all.iter().filter(|candidate| candidate.id != wall.id && candidate.height - wall.height >= -0.01) {
+        let hx = host.end[0] - host.start[0];
+        let hy = host.end[1] - host.start[1];
+        let host_horizontal = hy.abs() <= 0.01 && hx.abs() > 0.01;
+        let host_vertical = hx.abs() <= 0.01 && hy.abs() > 0.01;
+        if (horizontal && !host_vertical) || (vertical && !host_horizontal) { continue; }
+        for (endpoint, is_start) in [(wall.start, true), (wall.end, false)] {
+            if !point_on_wall_segment(endpoint, host, 0.1) { continue; }
+            // Конец ветви должен приходиться на внутреннюю часть оси хозяина.
+            let host_at_end = (endpoint[0] - host.start[0]).hypot(endpoint[1] - host.start[1]) <= 0.1
+                || (endpoint[0] - host.end[0]).hypot(endpoint[1] - host.end[1]) <= 0.1;
+            if host_at_end { continue; }
+            if horizontal {
+                if endpoint[0] <= wall.start[0].min(wall.end[0]) + 0.1 { low = true; } else { high = true; }
+            } else if endpoint[1] <= wall.start[1].min(wall.end[1]) + 0.1 { low = true; } else { high = true; }
+        }
+    }
+    // sd/2 переводит торец ветви с оси хозяина на его грань.
+    let _ = sd;
+    (low, high)
+}
+
 fn build_internal_partition(
     wall: &WallAxisDefinition, along_x: bool, sw: f64, sd: f64,
-    spacing: f64, top_count: u32,
+    spacing: f64, top_count: u32, trim_low: bool, trim_high: bool,
     count: &mut u32, studs: &mut u32, plates: &mut u32
 ) -> Result<(), PluginError> {
-    let length = if along_x {
+    let raw_length = if along_x {
         (wall.end[0] - wall.start[0]).abs()
     } else {
         (wall.end[1] - wall.start[1]).abs()
     };
+    let trim_start = if trim_low { sd / 2.0 } else { 0.0 };
+    let trim_end = if trim_high { sd / 2.0 } else { 0.0 };
+    let length = raw_length - trim_start - trim_end;
+    if length <= 2.0 * sw { return Err(invalid("internal_walls", format!("После учёта Т-примыканий перегородка «{}» слишком короткая.", wall.name))); }
     let stud_height = wall.height - (top_count as f64 + 1.0) * sw;
-    let base_x = wall.start[0].min(wall.end[0]);
-    let base_y = wall.start[1].min(wall.end[1]);
+    let base_x = wall.start[0].min(wall.end[0]) + if along_x { trim_start } else { 0.0 };
+    let base_y = wall.start[1].min(wall.end[1]) + if along_x { 0.0 } else { trim_start };
     let (plate_length, plate_width, plate_corner) = if along_x {
         (length, sd, [base_x, base_y - sd / 2.0, 0.0])
     } else {
