@@ -208,6 +208,54 @@ pub(crate) fn segments_json(walls: &[WallAxis]) -> Value {
         }
     }
 
+    // Коллинеарные наложения нельзя безопасно превращать в узел пересечения:
+    // фиксируем их отдельно, чтобы физический генератор не создавал дублирующие стены.
+    let mut collinear_overlaps = Vec::<Value>::new();
+    for i in 0..walls.len() {
+        for j in (i + 1)..walls.len() {
+            let a = &walls[i];
+            let b = &walls[j];
+            let a0 = [a.start[0], a.start[1]];
+            let a1 = [a.end[0], a.end[1]];
+            let b0 = [b.start[0], b.start[1]];
+            let b1 = [b.end[0], b.end[1]];
+            let axis = sub(a1, a0);
+            let length = axis[0].hypot(axis[1]);
+            if length <= 0.01 { continue; }
+            let unit = [axis[0] / length, axis[1] / length];
+            let distance = |point: [f64; 2]| cross(sub(point, a0), unit).abs();
+            if distance(b0) > 0.1 || distance(b1) > 0.1 { continue; }
+            let project = |point: [f64; 2]| {
+                let delta = sub(point, a0);
+                delta[0] * unit[0] + delta[1] * unit[1]
+            };
+            let b_start = project(b0);
+            let b_end = project(b1);
+            let overlap_start = 0.0_f64.max(b_start.min(b_end));
+            let overlap_end = length.min(b_start.max(b_end));
+            let overlap = overlap_end - overlap_start;
+            if overlap <= 0.1 { continue; }
+            let z_a0 = a.start[2] + (a.end[2] - a.start[2]) * (overlap_start / length);
+            let z_a1 = a.start[2] + (a.end[2] - a.start[2]) * (overlap_end / length);
+            let b_t = |distance: f64| {
+                let denom = b_end - b_start;
+                if denom.abs() <= 0.01 { 0.0 } else { ((distance - b_start) / denom).clamp(0.0, 1.0) }
+            };
+            let z_b0 = b.start[2] + (b.end[2] - b.start[2]) * b_t(overlap_start);
+            let z_b1 = b.start[2] + (b.end[2] - b.start[2]) * b_t(overlap_end);
+            collinear_overlaps.push(json!({
+                "стена_a_id": a.id,
+                "стена_b_id": b.id,
+                "начало_наложения_xy_мм": [a0[0] + unit[0] * overlap_start, a0[1] + unit[1] * overlap_start],
+                "конец_наложения_xy_мм": [a0[0] + unit[0] * overlap_end, a0[1] + unit[1] * overlap_end],
+                "длина_наложения_мм": overlap,
+                "разница_отметок_на_начале_мм": (z_a0 - z_b0).abs(),
+                "разница_отметок_на_конце_мм": (z_a1 - z_b1).abs(),
+                "статус": "коллинеарное_наложение_осей_требует_разрешения"
+            }));
+        }
+    }
+
     let mut segments = Vec::<Value>::new();
     for (index, wall) in walls.iter().enumerate() {
         cuts[index].sort_by(|a, b| a.t.partial_cmp(&b.t).unwrap_or(std::cmp::Ordering::Equal));
@@ -251,11 +299,11 @@ pub(crate) fn segments_json(walls: &[WallAxis]) -> Value {
         "количество_узлов": node_list.len(),
         "стеновые_сегменты": segments,
         "узлы_сопряжения": node_list,
-        "конфликты_отметок": level_conflicts,
+        "конфликты_отметок": level_conflicts,\n        "коллинеарные_наложения": collinear_overlaps,
         "ограничения": [
             "Разбиение выполняется по пересечениям осей в плане с интерполяцией высотной отметки в точке пересечения.",
             "Пересечения в плане на разных высотах регистрируются отдельно и не объединяются в общий узел.",
-            "Коллинеарные наложения и физические пересечения объёмов требуют отдельной проверки.",
+            "Коллинеарные наложения осей перечисляются отдельно и не объединяются автоматически; физические пересечения объёмов требуют отдельной проверки.",
             "Топологический узел не означает, что конструктивное соединение уже сформировано."
         ]
     })
