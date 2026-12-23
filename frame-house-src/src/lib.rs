@@ -1899,12 +1899,12 @@ impl Guest for Plugin {
             WallAxisDefinition { id: "W4".to_string(), name: "Правая стена".to_string(), wall_type: "наружная".to_string(), start: [width, stud_depth, 0.0], end: [width, depth - stud_depth, 0.0], height: wall_height },
         ];
         physical_wall_axes.extend(internal_walls.iter().cloned());
-        if let Some((wall_a, wall_b, point)) = internal_wall_crossing(&physical_wall_axes) {
+        if let Some((wall_a, wall_b, kind, point)) = internal_wall_axis_conflict(&physical_wall_axes) {
             return Err(invalid(
                 "internal_walls",
                 format!(
-                    "Перегородки {} и {} пересекаются в середине обеих осей (X={:.1} мм, Y={:.1} мм). Такой многолучевой узел пока не формируется физически: разделите одну из перегородок на отдельные сегменты с явным Т-примыканием.",
-                    wall_a, wall_b, point[0], point[1]
+                    "Перегородки {} и {}: обнаружено {} в точке X={:.1} мм, Y={:.1} мм. Физическая раскладка такого узла пока не реализована; измените оси так, чтобы получить однозначное Т- или L-примыкание без наложения сегментов.",
+                    wall_a, wall_b, kind, point[0], point[1]
                 )
             ));
         }
@@ -4736,28 +4736,42 @@ fn build_floor_frame(
 // Проверяет пересечения двух внутренних ортогональных осей в середине сегментов.
 // Генератор пока не умеет разрезать обвязки и стойки в таком узле; лучше явно
 // остановить построение, чем молча создать две наложенные стены.
-fn internal_wall_crossing(walls: &[WallAxisDefinition]) -> Option<(String, String, [f64; 2])> {
+fn internal_wall_axis_conflict(walls: &[WallAxisDefinition]) -> Option<(String, String, String, [f64; 2])> {
     for (index, a) in walls.iter().enumerate().filter(|(_, wall)| wall.wall_type == "внутренняя") {
-        let adx = a.end[0] - a.start[0];
-        let ady = a.end[1] - a.start[1];
-        let a_horizontal = ady.abs() <= 0.01 && adx.abs() > 0.01;
-        let a_vertical = adx.abs() <= 0.01 && ady.abs() > 0.01;
-        if !a_horizontal && !a_vertical { continue; }
+        let ar = [a.end[0] - a.start[0], a.end[1] - a.start[1]];
+        let al = ar[0].hypot(ar[1]);
+        if al <= 0.01 { continue; }
         for b in walls.iter().skip(index + 1).filter(|wall| wall.wall_type == "внутренняя") {
-            let bdx = b.end[0] - b.start[0];
-            let bdy = b.end[1] - b.start[1];
-            let b_horizontal = bdy.abs() <= 0.01 && bdx.abs() > 0.01;
-            let b_vertical = bdx.abs() <= 0.01 && bdy.abs() > 0.01;
-            if !((a_horizontal && b_vertical) || (a_vertical && b_horizontal)) { continue; }
-            let (horizontal, vertical) = if a_horizontal { (a, b) } else { (b, a) };
-            let point = [vertical.start[0], horizontal.start[1]];
-            let inside = |value: f64, start: f64, end: f64| {
-                value > start.min(end) + 0.1 && value < start.max(end) - 0.1
-            };
-            if inside(point[0], horizontal.start[0], horizontal.end[0])
-                && inside(point[1], vertical.start[1], vertical.end[1])
-                && a.height.min(b.height) > 0.0 {
-                return Some((a.id.clone(), b.id.clone(), point));
+            if (a.height - b.height).abs() > 0.01 { continue; }
+            let br = [b.end[0] - b.start[0], b.end[1] - b.start[1]];
+            let bl = br[0].hypot(br[1]);
+            if bl <= 0.01 { continue; }
+            let cross = ar[0] * br[1] - ar[1] * br[0];
+            let dot = ar[0] * br[0] + ar[1] * br[1];
+            if cross.abs() <= 1e-6 * (al * bl).max(1.0) {
+                // Проверяем коллинеарность и длину общего участка проекцией на ось A.
+                let offset = ((b.start[0] - a.start[0]) * ar[1]
+                    - (b.start[1] - a.start[1]) * ar[0]).abs() / al;
+                if offset > 0.1 { continue; }
+                let unit = [ar[0] / al, ar[1] / al];
+                let project = |p: [f64; 3]| (p[0] - a.start[0]) * unit[0] + (p[1] - a.start[1]) * unit[1];
+                let b0 = project(b.start);
+                let b1 = project(b.end);
+                let overlap_start = 0.0_f64.max(b0.min(b1));
+                let overlap_end = al.min(b0.max(b1));
+                if overlap_end - overlap_start > 0.1 {
+                    let point = [a.start[0] + unit[0] * overlap_start, a.start[1] + unit[1] * overlap_start];
+                    return Some((a.id.clone(), b.id.clone(), "коллинеарное наложение".to_string(), point));
+                }
+            } else {
+                let t = ((b.start[0] - a.start[0]) * br[1] - (b.start[1] - a.start[1]) * br[0]) / cross;
+                let u = ((b.start[0] - a.start[0]) * ar[1] - (b.start[1] - a.start[1]) * ar[0]) / cross;
+                if t > 0.001 && t < 0.999 && u > 0.001 && u < 0.999 {
+                    let point = [a.start[0] + t * ar[0], a.start[1] + t * ar[1]];
+                    let perpendicular = dot.abs() <= 1e-6 * (al * bl).max(1.0);
+                    let kind = if perpendicular { "крестовое пересечение" } else { "внутреннее пересечение осей" };
+                    return Some((a.id.clone(), b.id.clone(), kind.to_string(), point));
+                }
             }
         }
     }
