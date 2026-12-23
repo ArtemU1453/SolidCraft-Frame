@@ -951,6 +951,18 @@ fn build_named_frame_members_located(
     members: &[FrameMemberPath],
     locate: Option<[f64; 2]>
 ) -> Result<(), PluginError> {
+    build_named_frame_members_located_options(sketch, base_name, profile, members, locate, false, false)
+}
+
+fn build_named_frame_members_located_options(
+    sketch: &str,
+    base_name: &str,
+    profile: Value,
+    members: &[FrameMemberPath],
+    locate: Option<[f64; 2]>,
+    fit_ends: bool,
+    coped: bool
+) -> Result<(), PluginError> {
     if members.is_empty() { return Ok(()); }
     let lines: Vec<String> = members.iter().map(|member| member.curve_id.clone()).collect();
     let names: BTreeMap<String, String> = members.iter()
@@ -965,6 +977,11 @@ fn build_named_frame_members_located(
     });
     if let Some(point) = locate {
         args["locate"] = json!(point);
+    }
+    if fit_ends { args["fit_ends"] = json!(true); }
+    if coped {
+        args["corner"] = json!("butt");
+        args["coped"] = json!(true);
     }
     let reply = commands::run("frame.member", &args.to_string())?;
     let created = created_bodies_from_reply(&reply, members.len())?;
@@ -1098,7 +1115,7 @@ fn classify_geometric_contact(a: &MaterialPart, b: &MaterialPart, approximate: b
         ("cripple_stud" | "jack_stud" | "king_stud" | "wall_stud", "sill") =>
             ("W-SILL-FRAME", "Подоконная доска — каркас проёма"),
         ("rafter", "ridge") => ("R-RAFTER-RIDGE", "Стропило — коньковая доска"),
-        ("collar_tie", "rafter") => ("R-RAFTER-TIE", "Стропило — затяжка"),
+        ("collar_tie" | "rafter_tie", "rafter") => ("R-RAFTER-TIE", "Стропило — затяжка"),
         ("brace", "bottom_plate" | "gable_stud" | "king_stud" | "top_plate" | "wall_stud") =>
             ("W-BRACE-FRAME", "Укосина — каркас стены"),
         ("blocking", "floor_joist" | "floor_rim") =>
@@ -1849,7 +1866,8 @@ impl Guest for Plugin {
         let mut rafter_ties = 0u32;
         let mut gable_studs = 0u32;
         if roof_enabled {
-            let result = build_gable_roof(width, depth, wall_height, roof_overhang, roof_rise,
+            let roof_lower_offset = (roof_rise / (width / 2.0)) * stud_depth.min((rafter_height / 4.0) / (roof_rise / (width / 2.0)));
+            let result = build_gable_roof(width, depth, wall_height, stud_depth, roof_overhang, roof_rise,
                 rafter_spacing, rafter_width, rafter_height,
                 collar_ties_enabled, collar_tie_width, collar_tie_height,
                 rafter_ties_enabled, rafter_tie_width, rafter_tie_height)?;
@@ -1858,9 +1876,9 @@ impl Guest for Plugin {
             rafter_ties = result.2;
             count += roof_members;
             gable_studs = build_gable_end_studs(width, depth, wall_height, roof_rise,
-                stud_width, stud_depth, spacing, rafter_height, &mut count, &mut studs)?;
+                stud_width, stud_depth, spacing, rafter_height, roof_lower_offset, &mut count, &mut studs)?;
         } else if shed_roof_enabled {
-            roof_members = build_shed_roof(width, depth, wall_height, roof_overhang, shed_roof_rise,
+            roof_members = build_shed_roof(width, depth, wall_height, stud_depth, roof_overhang, shed_roof_rise,
                 rafter_spacing, rafter_width, rafter_height, &shed_roof_direction)?;
             count += roof_members;
         }
@@ -1964,19 +1982,58 @@ impl Guest for Plugin {
         let material_parts = MATERIAL_PARTS.with(|items| items.borrow().clone());
         let run_exact_checks = false;
         let mut geometric_register = geometry_contact_register_json(&material_parts);
+
+        // Точная проверка ограничена кровельными узлами: стропило—обвязка,
+        // стропило—конёк, стропило—связь и стропило—фронтонная стойка.
+        // Остальные пары не запускаем, чтобы не перегружать построение дома.
+        let body_roles: BTreeMap<String, &str> = material_parts.iter()
+            .filter(|part| !part.body_name.is_empty())
+            .map(|part| (part.body_name.clone(), part.role))
+            .collect();
+        let mut roof_pair_keys = BTreeSet::<(String, String)>::new();
+        if let Some(pairs) = geometric_register["точные_пары_тел"].as_array() {
+            for pair in pairs {
+                let Some(values) = pair.as_array() else { continue; };
+                if values.len() != 2 { continue; }
+                let (Some(a), Some(b)) = (values[0].as_str(), values[1].as_str()) else { continue; };
+                let (Some(role_a), Some(role_b)) = (body_roles.get(a), body_roles.get(b)) else { continue; };
+                let is_rafter = |role: &&str| *role == "rafter";
+                let is_roof_mate = |role: &&str| matches!(*role,
+                    "ridge" | "top_plate" | "collar_tie" | "rafter_tie" | "gable_stud");
+                if (is_rafter(role_a) && is_roof_mate(role_b))
+                    || (is_rafter(role_b) && is_roof_mate(role_a)) {
+                    if a <= b { roof_pair_keys.insert((a.to_string(), b.to_string())); }
+                    else { roof_pair_keys.insert((b.to_string(), a.to_string())); }
+                }
+            }
+        }
+        const MAX_ROOF_CLEARANCE_PAIRS: usize = 250;
+        let roof_pair_total = roof_pair_keys.len();
+        let roof_pairs: Vec<Value> = roof_pair_keys.iter().take(MAX_ROOF_CLEARANCE_PAIRS)
+            .map(|(a,b)| json!([a,b])).collect();
+        let roof_pairs_omitted = roof_pair_total.saturating_sub(roof_pairs.len());
+        let roof_pair_set: BTreeSet<(String,String)> = roof_pair_keys.iter()
+            .take(MAX_ROOF_CLEARANCE_PAIRS).cloned().collect();
+        let roof_clearance_enabled = roof_enabled || shed_roof_enabled;
+        let roof_clearance_ran = roof_clearance_enabled && !roof_pairs.is_empty();
+
         let exact_interference = if run_exact_checks {
             exact_interference_json(&initial_body_names, &material_parts)
         } else {
             json!({"статус":"отключено_пользователем","предупреждение":"Точная проверка Boolean-пересечений отключена для снижения числа обращений к API. Геометрический реестр остаётся предварительным."})
         };
         if run_exact_checks { annotate_boolean_status(&mut geometric_register, &exact_interference); }
-        let exact_clearance_raw = if run_exact_checks {
+        let exact_clearance_raw = if roof_clearance_ran {
+            commands::run("inspect.clearance", &json!({
+                "pairs":roof_pairs.clone(),"clearance":0.1,"tolerance":0.1,"min_volume":0.01
+            }).to_string())
+        } else if run_exact_checks {
             if let Some(pairs) = geometric_register["точные_пары_тел"].as_array() {
                 commands::run("inspect.clearance", &json!({"pairs":pairs,"clearance":0.1,"tolerance":0.1,"min_volume":0.01}).to_string())
             } else { Ok("{}".to_string()) }
         } else { Ok("{}".to_string()) };
         let exact_clearance_error = exact_clearance_raw.as_ref().err().map(|error| error.to_string());
-        let exact_clearance: Value = if run_exact_checks {
+        let exact_clearance: Value = if roof_clearance_ran || run_exact_checks {
             exact_clearance_raw.ok().and_then(|raw| serde_json::from_str(&raw).ok()).unwrap_or_else(|| json!({"ошибка":"Точная проверка контакта недоступна."}))
         } else {
             json!({"status":"disabled","near":[],"overlaps":[],"unchecked":[],"unchecked_count":0,"truncated":false})
@@ -1984,13 +2041,21 @@ impl Guest for Plugin {
         let clearance_near = exact_clearance["near"].as_array().cloned().unwrap_or_default();
         let clearance_overlaps = exact_clearance["overlaps"].as_array().cloned().unwrap_or_default();
         let clearance_unchecked = exact_clearance["unchecked"].as_array().cloned().unwrap_or_default();
-        let clearance_complete = exact_clearance["unchecked_count"].as_u64() == Some(0) && exact_clearance["truncated"].as_bool() == Some(false);
+        let clearance_complete = (roof_clearance_ran || run_exact_checks)
+            && exact_clearance["unchecked_count"].as_u64() == Some(0)
+            && exact_clearance["truncated"].as_bool() == Some(false)
+            && roof_pairs_omitted == 0;
         for key in ["контакты", "пересечения"] {
             if let Some(items) = geometric_register[key].as_array_mut() {
                 for item in items {
                     let a = item["имя_тела_а"].as_str().unwrap_or("").to_string();
                     let b = item["имя_тела_б"].as_str().unwrap_or("").to_string();
+                    let pair = if a <= b { (a.clone(), b.clone()) } else { (b.clone(), a.clone()) };
                     let has_pair = |v: &[Value]| v.iter().any(|x| (x["a"].as_str()==Some(a.as_str()) && x["b"].as_str()==Some(b.as_str())) || (x["a"].as_str()==Some(b.as_str()) && x["b"].as_str()==Some(a.as_str())));
+                    if !roof_pair_set.contains(&pair) && !run_exact_checks {
+                        item["результат_точной_геометрии"] = json!("не_проверялось_в_кровельном_прогоне");
+                        continue;
+                    }
                     item["результат_точной_геометрии"] = json!(if has_pair(&clearance_overlaps) {"точное_объёмное_пересечение"} else if has_pair(&clearance_near) {"точный_контакт_или_зазор_до_0_1мм"} else if has_pair(&clearance_unchecked) {"точная_проверка_не_выполнена"} else if clearance_complete {"точный_контакт_не_подтверждён"} else {"результат_не_определён"});
                     if let Some(hit) = clearance_near.iter().find(|x| (x["a"].as_str()==Some(a.as_str()) && x["b"].as_str()==Some(b.as_str())) || (x["a"].as_str()==Some(b.as_str()) && x["b"].as_str()==Some(a.as_str()))) {
                         item["расстояние_между_поверхностями_мм"] = hit["distance_mm"].clone();
@@ -2001,8 +2066,11 @@ impl Guest for Plugin {
             }
         }
         let exact_clearance_report = json!({
-            "статус":if clearance_complete {"выполнено"} else {"частично_выполнено"},
-            "пар_кандидатов":geometric_register["точные_пары_тел"].as_array().map_or(0,Vec::len),
+            "статус":if !roof_clearance_enabled {"отключено"} else if roof_pair_total == 0 {"нет_кандидатов"} else if clearance_complete {"выполнено"} else {"частично_выполнено"},
+            "область":"кровельные узлы",
+            "пар_кандидатов":roof_pair_total,
+            "пар_передано_на_проверку":roof_pairs.len(),
+            "пар_пропущено_по_лимиту":roof_pairs_omitted,
             "контактов_и_сближений":clearance_near.len(),
             "объёмных_пересечений":clearance_overlaps.len(),
             "непроверенных_пар":clearance_unchecked.len(),
@@ -3886,7 +3954,7 @@ fn build_wall_bracing(
 
 fn build_gable_end_studs(
     width: f64, depth: f64, wall_height: f64, rise: f64,
-    sw: f64, sd: f64, spacing: f64, rafter_height: f64,
+    sw: f64, sd: f64, spacing: f64, rafter_height: f64, lower_offset: f64,
     count: &mut u32, studs: &mut u32
 ) -> Result<u32, PluginError> {
     let ridge_x = width / 2.0;
@@ -3895,7 +3963,7 @@ fn build_gable_end_studs(
         for (index, center) in stud_positions(width, sw, spacing).iter().enumerate() {
             let roof_line = wall_height + rise * (1.0 - (center - ridge_x).abs() / ridge_x);
             // Стойка фронтона доходит до нижней плоскости стропила.
-            let top = roof_line;
+            let top = roof_line - lower_offset;
             let height = top - wall_height;
             if height >= sw {
                 make_box_role(&format!("{side} — стойка {}", index + 1), "gable_stud", sw, sd, height,
@@ -3910,8 +3978,62 @@ fn build_gable_end_studs(
 }
 
 
+
+fn cut_shed_rafter_birdsmouth(
+    span: f64, wall_height: f64, rise: f64, overhang: f64,
+    seat_length: f64, notch_depth: f64, direction: &str,
+    rafters: &[FrameMemberPath]
+) -> Result<(), PluginError> {
+    if rafters.is_empty() { return Ok(()); }
+    let along_x = direction == "по ширине X";
+    let plane = if along_x { "XZ" } else { "YZ" };
+    let sketch = "Запилы стропил односкатной крыши — птичий клюв";
+    commands::run("sketch.create", &json!({
+        "plane":plane,"offset":-overhang,"name":sketch
+    }).to_string())?;
+
+    let high_z = wall_height + rise;
+    if along_x {
+        commands::run("sketch.line", &json!({
+            "points":[[0.0,-wall_height],[seat_length,-wall_height],[0.0,-(wall_height-notch_depth)]],
+            "closed":true,"sketch":sketch
+        }).to_string())?;
+        commands::run("sketch.line", &json!({
+            "points":[
+                [span-seat_length,-high_z],
+                [span,-high_z],
+                [span,-(high_z-notch_depth)],
+                [span-seat_length,-(high_z-2.0*notch_depth)]
+            ],
+            "closed":true,"sketch":sketch
+        }).to_string())?;
+    } else {
+        commands::run("sketch.line", &json!({
+            "points":[[0.0,wall_height],[seat_length,wall_height],[0.0,wall_height-notch_depth]],
+            "closed":true,"sketch":sketch
+        }).to_string())?;
+        commands::run("sketch.line", &json!({
+            "points":[
+                [span-seat_length,high_z],
+                [span,high_z],
+                [span,high_z-notch_depth],
+                [span-seat_length,high_z-2.0*notch_depth]
+            ],
+            "closed":true,"sketch":sketch
+        }).to_string())?;
+    }
+    commands::run("sketch.finish", "{}")?;
+    let targets: Vec<String> = rafters.iter().map(|member| member.body_name.clone()).collect();
+    commands::run("solid.extrude", &json!({
+        "sketch":sketch,"profiles":"all","through_all":true,
+        "operation":"cut","targets":targets,
+        "name":"Запилы стропил односкатной крыши — опорные площадки"
+    }).to_string())?;
+    Ok(())
+}
+
 fn build_shed_roof(
-    width: f64, depth: f64, wall_height: f64, overhang: f64, rise: f64,
+    width: f64, depth: f64, wall_height: f64, wall_thickness: f64, overhang: f64, rise: f64,
     spacing: f64, rafter_width: f64, rafter_height: f64, direction: &str
 ) -> Result<u32, PluginError> {
     let (positions, span) = if direction == "по ширине X" {
@@ -3919,10 +4041,23 @@ fn build_shed_roof(
     } else {
         (stud_positions(width + 2.0 * overhang, rafter_width, spacing), depth)
     };
-    // Базовая ось задаёт нижнюю плоскость стропила; locate ставит нижнюю
-    // середину сечения точно на эту ось, без смещения по нормали.
+    // Базовая ось задаёт нижнюю кромку стропила; locate ставит нижнюю
+    // середину сечения точно на неё. Опорные пятки формируются отдельным Boolean-вырезом.
     let extended_span = span + 2.0 * overhang;
     let extended_rise = rise * (1.0 + 2.0 * overhang / span);
+    let slope = rise / span;
+    // У высокой опоры глубина получается вдвое больше из-за общего
+    // вертикального смещения прямого стропила; поэтому базовый сдвиг
+    // ограничен 1/8 сечения, а суммарный высокий запил — 1/4.
+    let max_notch_depth = rafter_height / 8.0;
+    let seat_length = wall_thickness.min(max_notch_depth / slope);
+    if !seat_length.is_finite() || seat_length < 38.1 {
+        return Err(invalid("birdsmouth", format!(
+            "Для односкатной крыши нельзя обеспечить опирание 38,1 мм при ограничении глубины запила 1/4 высоты стропила. Доступная площадка: {:.1} мм.",
+            seat_length
+        )));
+    }
+    let notch_depth = slope * seat_length;
     let rafter_length = (extended_span.powi(2) + extended_rise.powi(2)).sqrt();
     let sketch = "Траектории стропил односкатной крыши";
     commands::run("sketch.create", &json!({"plane":"XY","name":sketch}).to_string())?;
@@ -3931,12 +4066,12 @@ fn build_shed_roof(
     for (index, position) in positions.iter().enumerate() {
         let (base_start, base_end) = if direction == "по ширине X" {
             let y = position - overhang;
-            ([-overhang, y, wall_height - rise * overhang / width],
-             [width + overhang, y, wall_height + rise + rise * overhang / width])
+            ([-overhang, y, wall_height - rise * overhang / width - notch_depth],
+             [width + overhang, y, wall_height + rise + rise * overhang / width - notch_depth])
         } else {
             let x = position - overhang;
-            ([x, -overhang, wall_height - rise * overhang / depth],
-             [x, depth + overhang, wall_height + rise + rise * overhang / depth])
+            ([x, -overhang, wall_height - rise * overhang / depth - notch_depth],
+             [x, depth + overhang, wall_height + rise + rise * overhang / depth - notch_depth])
         };
         let start = base_start;
         let end = base_end;
@@ -3953,6 +4088,12 @@ fn build_shed_roof(
         json!({"kind":"bar","width":rafter_width,"height":rafter_height}),
         &members, Some([rafter_width / 2.0, 0.0])
     )?;
+
+    cut_shed_rafter_birdsmouth(
+        span, wall_height, rise, overhang, seat_length, notch_depth,
+        direction, &members
+    )?;
+
     for member in &members {
         record_material_member(&member.display_name, &member.body_name, "rafter", member.length,
             rafter_width, rafter_height, member.start, member.end);
@@ -3960,8 +4101,36 @@ fn build_shed_roof(
     Ok(members.len() as u32)
 }
 
+
+fn cut_gable_rafter_birdsmouth(
+    width: f64, wall_height: f64, overhang: f64, seat_length: f64,
+    notch_depth: f64, rafters: &[FrameMemberPath]
+) -> Result<(), PluginError> {
+    if rafters.is_empty() { return Ok(()); }
+    let sketch = "Запилы стропил — птичий клюв";
+    commands::run("sketch.create", &json!({"plane":"XZ","offset":-overhang,"name":sketch}).to_string())?;
+    // Треугольники вырезаются из нижней кромки: после выреза остаются
+    // горизонтальная опорная площадка и вертикальная пятка.
+    commands::run("sketch.line", &json!({
+        "points":[[0.0,-wall_height],[seat_length,-wall_height],[0.0,-(wall_height-notch_depth)]],
+        "closed":true,"sketch":sketch
+    }).to_string())?;
+    commands::run("sketch.line", &json!({
+        "points":[[width,-wall_height],[width-seat_length,-wall_height],[width,-(wall_height-notch_depth)]],
+        "closed":true,"sketch":sketch
+    }).to_string())?;
+    commands::run("sketch.finish", "{}")?;
+    let targets: Vec<String> = rafters.iter().map(|member| member.body_name.clone()).collect();
+    commands::run("solid.extrude", &json!({
+        "sketch":sketch,"profiles":"all","through_all":true,
+        "operation":"cut","targets":targets,
+        "name":"Запилы стропил — опорные площадки"
+    }).to_string())?;
+    Ok(())
+}
+
 fn build_gable_roof(
-    width: f64, depth: f64, wall_height: f64, overhang: f64, rise: f64,
+    width: f64, depth: f64, wall_height: f64, wall_thickness: f64, overhang: f64, rise: f64,
     spacing: f64, rafter_width: f64, rafter_height: f64,
     collar_ties_enabled: bool, collar_tie_width: f64, collar_tie_height: f64,
     rafter_ties_enabled: bool, rafter_tie_width: f64, rafter_tie_height: f64
@@ -3969,60 +4138,31 @@ fn build_gable_roof(
     let ridge_x = width / 2.0;
     let ridge_z = wall_height + rise;
     let positions = stud_positions(depth + 2.0 * overhang, rafter_width, spacing);
-
-    // Нижняя плоскость каждого стропила задаётся осью. Сечение ставится
-    // нижней серединой на ось через locate; у конька оставляется место
-    // под коньковую доску фактической толщины, равной ширине её профиля.
     let slope = rise / ridge_x;
+    let seat_length = wall_thickness.min((rafter_height / 4.0) / slope);
+    if !seat_length.is_finite() || seat_length < 38.1 {
+        return Err(invalid("birdsmouth", format!(
+            "Для двускатной крыши нельзя обеспечить опирание 38,1 мм при ограничении глубины запила 1/4 высоты стропила. Доступная площадка: {:.1} мм.",
+            seat_length
+        )));
+    }
+    let notch_depth = slope * seat_length;
+
+    // Путь проходит по нижней кромке стропила. У опор нижняя кромка
+    // заходит в верхнюю обвязку на глубину запила, после чего вырез
+    // формирует горизонтальную площадку и вертикальный упор.
+
     let ridge_half = rafter_width / 2.0;
     let eave_drop = rise * overhang / ridge_x;
     let rafter_run = ridge_x + overhang - ridge_half;
     let rafter_rise = rise + eave_drop - slope * ridge_half;
     let rafter_length = (rafter_run.powi(2) + rafter_rise.powi(2)).sqrt();
-    let rafters_sketch = "Траектории стропил двускатной крыши";
-    commands::run("sketch.create", &json!({"plane":"XY","name":rafters_sketch}).to_string())?;
-    commands::run("sketch.options", &json!({"sketch_3d":true}).to_string())?;
-    let mut rafter_members: Vec<FrameMemberPath> = Vec::with_capacity(positions.len() * 2);
-    for (index, position) in positions.iter().enumerate() {
-        let y = position - overhang;
-        let left_start = [-overhang, y, wall_height - eave_drop];
-        let ridge_left = [ridge_x - ridge_half, y, ridge_z - slope * ridge_half];
-        let ridge_right = [ridge_x + ridge_half, y, ridge_z - slope * ridge_half];
-        let right_end = [width + overhang, y, wall_height - eave_drop];
-        let left_curve = add_frame_line(rafters_sketch, left_start, ridge_left)?;
-        let right_curve = add_frame_line(rafters_sketch, ridge_right, right_end)?;
-        rafter_members.push(FrameMemberPath {
-            curve_id: left_curve,
-            body_name: format!("Стропило левого ската {}", index + 1),
-            display_name: format!("Стропило левого ската {}", index + 1),
-            length: rafter_length, start: left_start, end: ridge_left
-        });
-        rafter_members.push(FrameMemberPath {
-            curve_id: right_curve,
-            body_name: format!("Стропило правого ската {}", index + 1),
-            display_name: format!("Стропило правого ската {}", index + 1),
-            length: rafter_length, start: ridge_right, end: right_end
-        });
-    }
-    commands::run("sketch.finish", "{}")?;
-    build_named_frame_members_located(
-        rafters_sketch,
-        "Стропило",
-        json!({"kind":"bar","width":rafter_width,"height":rafter_height}),
-        &rafter_members,
-        Some([rafter_width / 2.0, 0.0])
-    )?;
-    for member in &rafter_members {
-        record_material_member(&member.display_name, &member.body_name, "rafter", member.length,
-            rafter_width, rafter_height, member.start, member.end);
-    }
-
     // Коньковая доска идёт вдоль всей длины дома, включая торцевые свесы.
     let ridge_sketch = "Траектория коньковой доски";
     commands::run("sketch.create", &json!({"plane":"XY","name":ridge_sketch}).to_string())?;
     commands::run("sketch.options", &json!({"sketch_3d":true}).to_string())?;
-    let ridge_start = [ridge_x, -overhang, ridge_z];
-    let ridge_end = [ridge_x, depth + overhang, ridge_z];
+    let ridge_start = [ridge_x, -overhang, ridge_z - notch_depth];
+    let ridge_end = [ridge_x, depth + overhang, ridge_z - notch_depth];
     let ridge_curve = add_frame_line(ridge_sketch, ridge_start, ridge_end)?;
     commands::run("sketch.finish", "{}")?;
     let ridge_member = FrameMemberPath {
@@ -4043,6 +4183,58 @@ fn build_gable_roof(
     record_material_member(&ridge_member.display_name, &ridge_member.body_name, "ridge", ridge_member.length,
         rafter_width, rafter_height, ridge_member.start, ridge_member.end);
 
+
+    let rafters_sketch = "Траектории стропил двускатной крыши";
+    commands::run("sketch.create", &json!({"plane":"XY","name":rafters_sketch}).to_string())?;
+    commands::run("sketch.options", &json!({"sketch_3d":true}).to_string())?;
+    let mut rafter_members: Vec<FrameMemberPath> = Vec::with_capacity(positions.len() * 2);
+    for (index, position) in positions.iter().enumerate() {
+        let y = position - overhang;
+        let left_start = [-overhang, y, wall_height - eave_drop - notch_depth];
+        let ridge_left = [ridge_x - ridge_half, y, ridge_z - notch_depth - slope * ridge_half];
+        let ridge_right = [ridge_x + ridge_half, y, ridge_z - notch_depth - slope * ridge_half];
+        let right_end = [width + overhang, y, wall_height - eave_drop - notch_depth];
+        let left_curve = add_frame_line(rafters_sketch, left_start, ridge_left)?;
+        let right_curve = add_frame_line(rafters_sketch, ridge_right, right_end)?;
+        rafter_members.push(FrameMemberPath {
+            curve_id: left_curve,
+            body_name: format!("Стропило левого ската {}", index + 1),
+            display_name: format!("Стропило левого ската {}", index + 1),
+            length: rafter_length, start: left_start, end: ridge_left
+        });
+        rafter_members.push(FrameMemberPath {
+            curve_id: right_curve,
+            body_name: format!("Стропило правого ската {}", index + 1),
+            display_name: format!("Стропило правого ската {}", index + 1),
+            length: rafter_length, start: ridge_right, end: right_end
+        });
+    }
+    commands::run("sketch.finish", "{}")?;
+    build_named_frame_members_located_options(
+        rafters_sketch,
+        "Стропило",
+        json!({"kind":"bar","width":rafter_width,"height":rafter_height}),
+        &rafter_members,
+        Some([rafter_width / 2.0, 0.0]),
+        true,
+        true
+    )?;
+
+    // Настоящие запилы "птичий клюв": горизонтальная площадка опирания
+    // на верхнюю обвязку и вертикальный упор. Ограничиваем глубину 1/4
+    // высоты стропила и сохраняем минимум 38,1 мм опирания на древесину.
+    cut_gable_rafter_birdsmouth(
+        width, wall_height, overhang, seat_length, notch_depth, &rafter_members
+    )?;
+
+    for member in &rafter_members {
+        record_material_member(&member.display_name, &member.body_name, "rafter", member.length,
+            rafter_width, rafter_height, member.start, member.end);
+    }
+
+    // Небольшой геометрический заход концов связей в тело стропила
+    // нужен для реального торцевого сопряжения; fit_ends/coped подрезает его по профилю.
+    let tie_embed = 20.0_f64;
     let mut collar_tie_count = 0u32;
     if collar_ties_enabled {
         let ties_sketch = "Траектории воротниковых связей";
@@ -4050,8 +4242,8 @@ fn build_gable_roof(
         commands::run("sketch.options", &json!({"sketch_3d":true}).to_string())?;
         // Воротниковые связи располагаются в верхней трети чердачного пространства.
         let tie_fraction = 0.72_f64;
-        let roofline_z = wall_height + rise * tie_fraction;
-        let tie_z = roofline_z - collar_tie_height;
+        let roofline_z = wall_height + rise * tie_fraction - notch_depth;
+        let tie_z = roofline_z + tie_embed - collar_tie_height;
         let left_x = ridge_x * tie_fraction;
         let right_x = width - left_x;
         let tie_length = right_x - left_x;
@@ -4071,11 +4263,11 @@ fn build_gable_roof(
             });
         }
         commands::run("sketch.finish", "{}")?;
-        build_named_frame_members_located(
+        build_named_frame_members_located_options(
             ties_sketch,
             "Воротниковая связь",
             json!({"kind":"bar","width":collar_tie_width,"height":collar_tie_height}),
-            &tie_members, Some([collar_tie_width / 2.0, 0.0])
+            &tie_members, Some([collar_tie_width / 2.0, 0.0]), true, true
         )?;
         collar_tie_count = tie_members.len() as u32;
         for member in &tie_members {
@@ -4092,8 +4284,8 @@ fn build_gable_roof(
         // Стропильные затяжки располагаются в нижней трети чердачного пространства.
         // Верхняя грань затяжки совмещается с нижней плоскостью стропила.
         let tie_fraction = 0.25_f64;
-        let roofline_z = wall_height + rise * tie_fraction;
-        let tie_z = roofline_z - rafter_tie_height;
+        let roofline_z = wall_height + rise * tie_fraction - notch_depth;
+        let tie_z = roofline_z + tie_embed - rafter_tie_height;
         let left_x = ridge_x * tie_fraction;
         let right_x = width - left_x;
         let tie_length = right_x - left_x;
@@ -4113,11 +4305,11 @@ fn build_gable_roof(
             });
         }
         commands::run("sketch.finish", "{}")?;
-        build_named_frame_members_located(
+        build_named_frame_members_located_options(
             ties_sketch,
             "Стропильная затяжка",
             json!({"kind":"bar","width":rafter_tie_width,"height":rafter_tie_height}),
-            &tie_members, Some([rafter_tie_width / 2.0, 0.0])
+            &tie_members, Some([rafter_tie_width / 2.0, 0.0]), true, true
         )?;
         rafter_tie_count = tie_members.len() as u32;
         for member in &tie_members {
