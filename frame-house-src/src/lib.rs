@@ -1057,7 +1057,7 @@ fn build_planned_frame_member_batch(
         if let Some(id) = ids.iter().find(|id| keys.contains(*id)) {
             return Err(invalid("physical_member_id", format!("ID линейной детали «{}» уже зарезервирован.", id)));
         }
-        for id in &ids { keys.insert(id.clone()); }
+        for id in &ids { keys.insert((*id).clone()); }
         Ok(())
     })?;
     if let Err(error) = build_named_frame_members(sketch, base_name, profile, members) {
