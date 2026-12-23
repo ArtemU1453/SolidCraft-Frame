@@ -5229,8 +5229,8 @@ fn physical_member_registry_json(
         let mut related_nodes = BTreeSet::<String>::new();
         for wall in walls {
             let belongs = first.assembly_id == wall.id
-                || first.name.contains(&wall.name)
-                || first.assembly_name.contains(&wall.name);
+                || first.name.contains(wall.name.as_str())
+                || first.assembly_name.contains(wall.name.as_str());
             if !belongs { continue; }
             for segment in segments.iter().filter(|segment| segment.wall_id == wall.id) {
                 related_segments.insert(segment.segment_id.clone());
@@ -5273,7 +5273,7 @@ fn physical_member_registry_json(
             "подсборка_id":first.subassembly_id,
             "подсборка":first.subassembly_name,
             "геометрия":first_geometry,
-            "стены_id":walls.iter().filter(|wall| first.assembly_id == wall.id || first.name.contains(&wall.name) || first.assembly_name.contains(&wall.name)).map(|wall| wall.id.clone()).collect::<Vec<_>>(),
+            "стены_id":walls.iter().filter(|wall| first.assembly_id == wall.id || first.name.contains(wall.name.as_str()) || first.assembly_name.contains(wall.name.as_str())).map(|wall| wall.id.clone()).collect::<Vec<_>>(),
             "сегменты_id":related_segments,
             "узлы_id":related_nodes,
             "количество_регистраций":entries.len(),
