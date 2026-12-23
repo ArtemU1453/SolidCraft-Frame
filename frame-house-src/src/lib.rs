@@ -5083,7 +5083,7 @@ fn add_cripples(
     let mut x = left + spacing;
     let mut index = 1u32;
     while x < right - sw / 2.0 {
-        push_scoped_box_plan(plans, scope, &format!("{label} — короткая стойка {}", index), "cripple_stud", sw, sd, height,
+        push_scoped_box_plan(plans, scope, &format!("{label} {}", index), "cripple_stud", sw, sd, height,
             [x - sw / 2.0, y, z_start]);
         *count += 1; *studs += 1;
         index += 1;
