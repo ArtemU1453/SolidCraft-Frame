@@ -3981,8 +3981,8 @@ fn build_shed_roof(
     } else {
         (stud_positions(width + 2.0 * overhang, rafter_width, spacing), depth)
     };
-    // Базовая ось задаёт нижнюю плоскость стропила; locate ставит нижнюю
-    // середину сечения точно на эту ось, без смещения по нормали.
+    // Базовая ось задаёт нижнюю кромку стропила; locate ставит нижнюю
+    // середину сечения точно на неё. Опорные пятки формируются отдельным Boolean-вырезом.
     let extended_span = span + 2.0 * overhang;
     let extended_rise = rise * (1.0 + 2.0 * overhang / span);
     let slope = rise / span;
