@@ -1607,6 +1607,7 @@ impl Guest for Plugin {
         let shed_roof_rise = number(&p, "shed_roof_rise", 1200.0)?;
         let shed_roof_direction = p["shed_roof_direction"].as_str().unwrap_or("по ширине X").to_string();
         let roof_overhang = number(&p, "roof_overhang", 300.0)?;
+        let gable_rake_overhang = number(&p, "gable_rake_overhang", 300.0)?;
         let roof_rise = number(&p, "roof_rise", 1800.0)?;
         let rafter_spacing = number(&p, "rafter_spacing", 600.0)?;
         let rafter_width = number(&p, "rafter_width", 50.0)?;
@@ -1644,6 +1645,7 @@ impl Guest for Plugin {
             || !(300.0..=1000.0).contains(&floor_spacing)
             || !(300.0..=1000.0).contains(&interfloor_spacing)
             || !(0.0..=1000.0).contains(&roof_overhang)
+            || !(0.0..=1000.0).contains(&gable_rake_overhang)
             || !(300.0..=6000.0).contains(&roof_rise)
             || !(300.0..=6000.0).contains(&shed_roof_rise)
             || !["по ширине X", "по глубине Y"].contains(&shed_roof_direction.as_str())
@@ -1780,7 +1782,7 @@ impl Guest for Plugin {
         if interfloor_frame { estimated_members += (width / interfloor_spacing).ceil() + 3.0; }
         if roof_enabled {
             // Число пар стропил соответствует фактическим позициям вдоль конька (ось Y).
-            let rafter_pairs = stud_positions(depth + 2.0 * roof_overhang, rafter_width, rafter_spacing).len() as f64;
+            let rafter_pairs = stud_positions(depth + 2.0 * gable_rake_overhang, rafter_width, rafter_spacing).len() as f64;
             estimated_members += rafter_pairs * 2.0;
             // Коньковая доска — отдельная деталь.
             estimated_members += 1.0;
@@ -1867,7 +1869,8 @@ impl Guest for Plugin {
         let mut gable_studs = 0u32;
         if roof_enabled {
             let roof_lower_offset = (roof_rise / (width / 2.0)) * stud_depth.min((rafter_height / 4.0) / (roof_rise / (width / 2.0)));
-            let result = build_gable_roof(width, depth, wall_height, stud_depth, roof_overhang, roof_rise,
+            let result = build_gable_roof(width, depth, wall_height, stud_depth,
+                roof_overhang, gable_rake_overhang, roof_rise,
                 rafter_spacing, rafter_width, rafter_height,
                 collar_ties_enabled, collar_tie_width, collar_tie_height,
                 rafter_ties_enabled, rafter_tie_width, rafter_tie_height)?;
@@ -3996,13 +3999,22 @@ fn build_gable_end_studs(
     let mut created = 0u32;
     for (side, y) in [("Передний фронтон", 0.0), ("Задний фронтон", depth - sd)] {
         for (index, center) in stud_positions(width, sw, spacing).iter().enumerate() {
-            let roof_line = wall_height + rise * (1.0 - (center - ridge_x).abs() / ridge_x);
-            // Стойка фронтона доходит до нижней плоскости стропила.
-            let top = roof_line - lower_offset;
-            let height = top - wall_height;
-            if height >= sw {
-                make_box_role(&format!("{side} — стойка {}", index + 1), "gable_stud", sw, sd, height,
-                    [center - sw / 2.0, y, wall_height])?;
+            let left_x = (*center - sw / 2.0).max(0.0);
+            let right_x = (*center + sw / 2.0).min(width);
+            let roof_bottom_at = |x: f64| {
+                wall_height + rise * (1.0 - (x - ridge_x).abs() / ridge_x) - lower_offset
+            };
+            // Верх фронтонной стойки повторяет фактический уклон нижней
+            // плоскости стропила. Нельзя оставлять горизонтальный торец:
+            // он даёт клиновидную щель или пересечение с наклонной ногой.
+            let top_left = roof_bottom_at(left_x);
+            let top_right = roof_bottom_at(right_x);
+            if top_left.min(top_right) - wall_height >= sw {
+                let name = format!("{side} — стойка {}", index + 1);
+                make_slope_cut_stud(
+                    &name, "gable_stud", true, *center, sw, sd,
+                    wall_height, top_left, top_right, [0.0, y, 0.0]
+                )?;
                 *count += 1;
                 *studs += 1;
                 created += 1;
@@ -4165,14 +4177,15 @@ fn cut_gable_rafter_birdsmouth(
 }
 
 fn build_gable_roof(
-    width: f64, depth: f64, wall_height: f64, wall_thickness: f64, overhang: f64, rise: f64,
+    width: f64, depth: f64, wall_height: f64, wall_thickness: f64,
+    eave_overhang: f64, rake_overhang: f64, rise: f64,
     spacing: f64, rafter_width: f64, rafter_height: f64,
     collar_ties_enabled: bool, collar_tie_width: f64, collar_tie_height: f64,
     rafter_ties_enabled: bool, rafter_tie_width: f64, rafter_tie_height: f64
 ) -> Result<(u32, u32, u32), PluginError> {
     let ridge_x = width / 2.0;
     let ridge_z = wall_height + rise;
-    let positions = stud_positions(depth + 2.0 * overhang, rafter_width, spacing);
+    let positions = stud_positions(depth + 2.0 * rake_overhang, rafter_width, spacing);
     let slope = rise / ridge_x;
     let seat_length = wall_thickness.min((rafter_height / 4.0) / slope);
     if !seat_length.is_finite() || seat_length < 38.1 {
@@ -4187,39 +4200,54 @@ fn build_gable_roof(
     // заходит в верхнюю обвязку на глубину запила, после чего вырез
     // формирует горизонтальную площадку и вертикальный упор.
 
-    let eave_drop = rise * overhang / ridge_x;
-    // Ось стропила доводим до оси коньковой доски, а не останавливаем
-    // на её боковой грани. Так стропило гарантированно пересекает доску,
-    // после чего fit_ends + coped формируют фактический торцевой запил
-    // по её боковой поверхности.
-    let rafter_run = ridge_x + overhang;
-    let rafter_rise = rise + eave_drop;
+    let eave_drop = rise * eave_overhang / ridge_x;
+    // Противоположные стропила НЕ должны иметь общую конечную точку:
+    // иначе frame.member трактует их как один butt-узел между собой.
+    // Каждое стропило заходит на 1 мм за свою боковую плоскость коньковой
+    // доски; fit_ends + coped подрезают его по фактической поверхности
+    // ранее созданной коньковой доски.
+    let ridge_half = rafter_width / 2.0;
+    let ridge_embed = 1.0_f64;
+    let ridge_side_offset = ridge_half - ridge_embed;
+    let rafter_run = ridge_x - ridge_side_offset + eave_overhang;
+    let rafter_rise = rise + (rise * eave_overhang / ridge_x) - slope * ridge_side_offset;
     let rafter_length = (rafter_run.powi(2) + rafter_rise.powi(2)).sqrt();
     // Коньковая доска идёт вдоль всей длины дома, включая торцевые свесы.
     let ridge_sketch = "Траектория коньковой доски";
     commands::run("sketch.create", &json!({"plane":"XY","name":ridge_sketch}).to_string())?;
     commands::run("sketch.options", &json!({"sketch_3d":true}).to_string())?;
-    let ridge_start = [ridge_x, -overhang, ridge_z - notch_depth];
-    let ridge_end = [ridge_x, depth + overhang, ridge_z - notch_depth];
+    // Коньковая доска должна перекрывать вертикальную глубину
+    // отвесного торцевого среза стропила. Глубина среза больше высоты
+    // сечения, измеренной перпендикулярно стропилу: D / cos(theta).
+    // Её нижняя грань совмещается с нижней кромкой стропил у боковых
+    // плоскостей доски, а не с условной осью конька.
+    let ridge_cos = 1.0 / (1.0 + slope * slope).sqrt();
+    if !ridge_cos.is_finite() || ridge_cos <= 0.0 {
+        return Err(invalid("ridge_board", "Невозможно определить глубину торцевого среза стропила."));
+    }
+    let ridge_depth = rafter_height / ridge_cos;
+    let ridge_bottom_z = ridge_z - notch_depth - slope * ridge_side_offset;
+    let ridge_start = [ridge_x, -rake_overhang, ridge_bottom_z];
+    let ridge_end = [ridge_x, depth + rake_overhang, ridge_bottom_z];
     let ridge_curve = add_frame_line(ridge_sketch, ridge_start, ridge_end)?;
     commands::run("sketch.finish", "{}")?;
     let ridge_member = FrameMemberPath {
         curve_id: ridge_curve,
         body_name: "Коньковая доска".to_string(),
         display_name: "Коньковая доска".to_string(),
-        length: depth + 2.0 * overhang,
+        length: depth + 2.0 * rake_overhang,
         start: ridge_start,
         end: ridge_end
     };
     build_named_frame_members_located(
         ridge_sketch,
         "Коньковая доска",
-        json!({"kind":"bar","width":rafter_width,"height":rafter_height}),
+        json!({"kind":"bar","width":rafter_width,"height":ridge_depth}),
         std::slice::from_ref(&ridge_member),
         Some([rafter_width / 2.0, 0.0])
     )?;
     record_material_member(&ridge_member.display_name, &ridge_member.body_name, "ridge", ridge_member.length,
-        rafter_width, rafter_height, ridge_member.start, ridge_member.end);
+        rafter_width, ridge_depth, ridge_member.start, ridge_member.end);
 
 
     let rafters_sketch = "Траектории стропил двускатной крыши";
@@ -4227,11 +4255,11 @@ fn build_gable_roof(
     commands::run("sketch.options", &json!({"sketch_3d":true}).to_string())?;
     let mut rafter_members: Vec<FrameMemberPath> = Vec::with_capacity(positions.len() * 2);
     for (index, position) in positions.iter().enumerate() {
-        let y = position - overhang;
+        let y = position - rake_overhang;
         let left_start = [-overhang, y, wall_height - eave_drop - notch_depth];
-        let ridge_axis = [ridge_x, y, ridge_z - notch_depth];
-        let ridge_left = ridge_axis;
-        let ridge_right = ridge_axis;
+        let ridge_z_at_side = ridge_z - notch_depth - slope * ridge_side_offset;
+        let ridge_left = [ridge_x - ridge_half + ridge_embed, y, ridge_z_at_side];
+        let ridge_right = [ridge_x + ridge_half - ridge_embed, y, ridge_z_at_side];
         let right_end = [width + overhang, y, wall_height - eave_drop - notch_depth];
         let left_curve = add_frame_line(rafters_sketch, left_start, ridge_left)?;
         let right_curve = add_frame_line(rafters_sketch, ridge_right, right_end)?;
@@ -4263,7 +4291,7 @@ fn build_gable_roof(
     // на верхнюю обвязку и вертикальный упор. Ограничиваем глубину 1/4
     // высоты стропила и сохраняем минимум 38,1 мм опирания на древесину.
     cut_gable_rafter_birdsmouth(
-        width, wall_height, overhang, seat_length, notch_depth, &rafter_members
+        width, wall_height, rake_overhang, seat_length, notch_depth, &rafter_members
     )?;
 
     for member in &rafter_members {
@@ -4288,7 +4316,7 @@ fn build_gable_roof(
         let tie_length = right_x - left_x;
         let mut tie_members: Vec<FrameMemberPath> = Vec::with_capacity(positions.len());
         for (index, position) in positions.iter().enumerate() {
-            let y = position - overhang;
+            let y = position - rake_overhang;
             let start = [left_x, y, tie_z];
             let end = [right_x, y, tie_z];
             let curve_id = add_frame_line(ties_sketch, start, end)?;
@@ -4330,7 +4358,7 @@ fn build_gable_roof(
         let tie_length = right_x - left_x;
         let mut tie_members: Vec<FrameMemberPath> = Vec::with_capacity(positions.len());
         for (index, position) in positions.iter().enumerate() {
-            let y = position - overhang;
+            let y = position - rake_overhang;
             let start = [left_x, y, tie_z];
             let end = [right_x, y, tie_z];
             let curve_id = add_frame_line(ties_sketch, start, end)?;
