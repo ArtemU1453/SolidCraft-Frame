@@ -1098,7 +1098,7 @@ fn classify_geometric_contact(a: &MaterialPart, b: &MaterialPart, approximate: b
         ("cripple_stud" | "jack_stud" | "king_stud" | "wall_stud", "sill") =>
             ("W-SILL-FRAME", "Подоконная доска — каркас проёма"),
         ("rafter", "ridge") => ("R-RAFTER-RIDGE", "Стропило — коньковая доска"),
-        ("collar_tie", "rafter") => ("R-RAFTER-TIE", "Стропило — затяжка"),
+        ("collar_tie" | "rafter_tie", "rafter") => ("R-RAFTER-TIE", "Стропило — затяжка"),
         ("brace", "bottom_plate" | "gable_stud" | "king_stud" | "top_plate" | "wall_stud") =>
             ("W-BRACE-FRAME", "Укосина — каркас стены"),
         ("blocking", "floor_joist" | "floor_rim") =>
