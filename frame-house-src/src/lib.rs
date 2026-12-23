@@ -2154,6 +2154,13 @@ impl Guest for Plugin {
         let physical_member_registry = physical_member_registry_json(
             &material_parts, &physical_wall_axes, &physical_wall_segments
         );
+        let mut physical_member_registry_metadata = physical_member_registry.clone();
+        if let Some(details) = physical_member_registry_metadata["детали"].as_array_mut() {
+            let total = details.len();
+            details.truncate(60);
+            physical_member_registry_metadata["всего_деталей"] = json!(total);
+            physical_member_registry_metadata["деталей_не_поместилось"] = json!(total.saturating_sub(details.len()));
+        }
         let physical_wall_segment_register = json!({
             "количество":physical_wall_segments.len(),
             "сегменты":physical_wall_segments.iter().map(|segment| json!({
@@ -2169,7 +2176,7 @@ impl Guest for Plugin {
         });
         let mut material_metadata = json!({
             "schema": 20,
-            "единый_реестр_физических_деталей": physical_member_registry.clone(),
+            "единый_реестр_физических_деталей": physical_member_registry_metadata.clone(),
             "реестр_физических_сегментов_стен": physical_wall_segment_register.clone(),
             "реестр_опирания_дверных_перемычек": door_support_register.clone(),
             "реестр_геометрического_опирания_слоёв_перемычек": door_header_geometry_register.clone(),
