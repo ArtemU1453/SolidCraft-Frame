@@ -395,50 +395,6 @@ pub(crate) struct PhysicalWallSegment {
     pub(crate) layout_status: String,
 }
 
-/// Преобразует ось стены в физический участок с учётом подтверждённых узлов.
-/// Направление исходной оси сохраняется; подрезки привязываются к координатам,
-/// поэтому разворот start/end не меняет физическое положение участка.
-pub(crate) fn physical_wall_segment(
-    wall: &WallAxis,
-    all: &[WallAxis],
-    layout: &Value,
-    thickness: f64,
-) -> PhysicalWallSegment {
-    let ends = physical_end_trims(wall, all, layout, thickness);
-    let dx = wall.end[0] - wall.start[0];
-    let dy = wall.end[1] - wall.start[1];
-    let dz = wall.end[2] - wall.start[2];
-    let raw_length = (dx * dx + dy * dy + dz * dz).sqrt();
-    let low_coordinate = if dx.abs() >= dy.abs() { wall.start[0] <= wall.end[0] } else { wall.start[1] <= wall.end[1] };
-    let trim_start = if low_coordinate { ends.trim_low } else { ends.trim_high };
-    let trim_end = if low_coordinate { ends.trim_high } else { ends.trim_low };
-    let (ux, uy, uz) = if raw_length > 0.01 {
-        (dx / raw_length, dy / raw_length, dz / raw_length)
-    } else { (0.0, 0.0, 0.0) };
-    let start = [
-        wall.start[0] + ux * trim_start,
-        wall.start[1] + uy * trim_start,
-        wall.start[2] + uz * trim_start,
-    ];
-    let end = [
-        wall.end[0] - ux * trim_end,
-        wall.end[1] - uy * trim_end,
-        wall.end[2] - uz * trim_end,
-    ];
-    let length = (raw_length - trim_start - trim_end).max(0.0);
-    PhysicalWallSegment {
-        segment_id: format!("{}-PHYS-01", wall.id),
-        wall_id: wall.id.clone(),
-        start,
-        end,
-        length,
-        ends,
-        node_start_id: String::new(),
-        node_end_id: String::new(),
-        layout_status: "не_классифицирован".to_string(),
-    }
-}
-
 /// Формирует типизированный список всех сегментов топологической модели.
 /// Наружные и внутренние стены проходят одну и ту же процедуру сегментации.
 /// На исходных торцах применяются только уже подтверждённые правила подрезки;
