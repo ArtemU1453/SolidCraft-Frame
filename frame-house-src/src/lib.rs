@@ -1962,7 +1962,7 @@ impl Guest for Plugin {
                     wall.name
                 )));
             }
-            let (trim_low, trim_high) = internal_partition_t_ends(wall, &physical_wall_axes, stud_depth);
+            let (trim_low, trim_high) = crate::wall_layout::physical_end_trims(wall, &physical_wall_axes, stud_depth);
             internal_t_ends_trimmed += (trim_low > 0.01) as u32 + (trim_high > 0.01) as u32;
             build_internal_partition(
                 wall, along_x, stud_width, stud_depth, spacing, top_plates, trim_low, trim_high,
@@ -4806,96 +4806,6 @@ fn internal_wall_axis_conflict(walls: &[WallAxisDefinition]) -> Option<(String, 
         }
     }
     None
-}
-
-fn internal_partition_t_ends(
-    wall: &WallAxisDefinition, all: &[WallAxisDefinition], sd: f64
-) -> (f64, f64) {
-    let dx = wall.end[0] - wall.start[0];
-    let dy = wall.end[1] - wall.start[1];
-    let horizontal = dy.abs() <= 0.01 && dx.abs() > 0.01;
-    let vertical = dx.abs() <= 0.01 && dy.abs() > 0.01;
-    if !horizontal && !vertical { return (0.0, 0.0); }
-
-    // Физическая подрезка теперь выводится из полной инцидентности узла,
-    // а не из независимого перебора пар стен.
-    let layout = crate::wall_layout::segments_json(all);
-    let nodes = layout["узлы_сопряжения"].as_array().cloned().unwrap_or_default();
-    let mut low = 0.0f64;
-    let mut high = 0.0f64;
-
-    for node in &nodes {
-        let Some(point_values) = node["координата_мм"].as_array() else { continue; };
-        if point_values.len() != 3 { continue; }
-        let Some(x) = point_values[0].as_f64() else { continue; };
-        let Some(y) = point_values[1].as_f64() else { continue; };
-        let Some(z) = point_values[2].as_f64() else { continue; };
-        let point = [x, y, z];
-
-        let at_start = (point[0] - wall.start[0]).hypot(point[1] - wall.start[1]) <= 0.1
-            && (point[2] - wall.start[2]).abs() <= 0.1;
-        let at_end = (point[0] - wall.end[0]).hypot(point[1] - wall.end[1]) <= 0.1
-            && (point[2] - wall.end[2]).abs() <= 0.1;
-        if !at_start && !at_end { continue; }
-
-        let terminating = node["стены_с_торцом_в_узле_id"].as_array()
-            .map(|items| items.iter().filter_map(Value::as_str).collect::<Vec<_>>())
-            .unwrap_or_default();
-        if !terminating.contains(&wall.id.as_str()) { continue; }
-
-        let through = node["стены_непрерывные_id"].as_array()
-            .map(|items| items.iter().filter_map(Value::as_str).collect::<Vec<_>>())
-            .unwrap_or_default();
-
-        // Т-узел: все ветви, заканчивающиеся в узле, получают смещение
-        // относительно непрерывной стены. Это поддерживает несколько ветвей
-        // у одного непрерывного хозяина, если сама геометрия однозначна.
-        let mut trim = 0.0f64;
-        if through.len() == 1 {
-            let host_id = through[0];
-            if let Some(host) = all.iter().find(|candidate| candidate.id == host_id) {
-                if host.height - wall.height >= -0.01 {
-                    let host_dx = host.end[0] - host.start[0];
-                    let host_dy = host.end[1] - host.start[1];
-                    let host_horizontal = host_dy.abs() <= 0.01 && host_dx.abs() > 0.01;
-                    let host_vertical = host_dx.abs() <= 0.01 && host_dy.abs() > 0.01;
-                    if !((horizontal && !host_vertical) || (vertical && !host_horizontal)) {
-                        trim = if host.wall_type == "наружная" { sd } else { sd / 2.0 };
-                    }
-                }
-            }
-        } else if through.is_empty() && terminating.len() == 2 {
-            // L-узел: используем выбранную топологией непрерывную ось.
-            // В текущем физическом правиле X остаётся непрерывной,
-            // а вертикальная внутренняя ветвь подрезается на половину толщины.
-            let host_id = node["схема_сопряжения"]["непрерывная_стена_id"].as_str();
-            if let Some(host) = host_id.and_then(|id| all.iter().find(|candidate| candidate.id == id)) {
-                let host_dx = host.end[0] - host.start[0];
-                let host_dy = host.end[1] - host.start[1];
-                let host_horizontal = host_dy.abs() <= 0.01 && host_dx.abs() > 0.01;
-                if host.wall_type == "внутренняя" && vertical && host_horizontal
-                    && host.height - wall.height >= -0.01 {
-                    trim = sd / 2.0;
-                }
-            }
-        }
-
-        if trim <= 0.01 { continue; }
-        if at_start {
-            if (if horizontal { wall.start[0] } else { wall.start[1] })
-                <= (if horizontal { wall.end[0] } else { wall.end[1] }) {
-                low = low.max(trim);
-            } else {
-                high = high.max(trim);
-            }
-        } else if (if horizontal { wall.end[0] } else { wall.end[1] })
-            >= (if horizontal { wall.start[0] } else { wall.start[1] }) {
-            high = high.max(trim);
-        } else {
-            low = low.max(trim);
-        }
-    }
-    (low, high)
 }
 
 fn build_internal_partition(
