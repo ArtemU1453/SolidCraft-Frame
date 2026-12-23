@@ -335,9 +335,17 @@ pub(crate) fn segments_json(walls: &[WallAxis]) -> Value {
         };
         node["количество_стен"] = json!(incident_count);
         node["геометрический_тип_узла"] = json!(geometry_kind);
+        let physical_status = if through.len() == 1 && !terminating.is_empty() {
+            "частично_поддерживается_примыкание_к_непрерывной_стене"
+        } else if through.is_empty() && terminating.len() == 2
+            && node["схема_сопряжения"]["непрерывная_стена_id"].as_str().is_some() {
+            "частично_поддерживается_угловое_примыкание"
+        } else {
+            "требует_отдельного_конструктивного_решения"
+        };
         node["стены_непрерывные_id"] = json!(through);
         node["стены_с_торцом_в_узле_id"] = json!(terminating);
-        node["физическая_раскладка"] = json!("требует_отдельного_конструктивного_решения");
+        node["физическая_раскладка"] = json!(physical_status);
     }
     node_list.sort_by(|a, b| {
         a["узел_id"].as_str().unwrap_or("").cmp(b["узел_id"].as_str().unwrap_or(""))
@@ -400,6 +408,8 @@ pub(crate) fn physical_end_trims(wall: &WallAxis, all: &[WallAxis], layout: &Val
             && (point[2] - wall.end[2]).abs() <= 0.1;
         if !at_start && !at_end { continue; }
 
+        let physical_status = node["физическая_раскладка"].as_str().unwrap_or("");
+        if physical_status == "требует_отдельного_конструктивного_решения" { continue; }
         let terminating = node["стены_с_торцом_в_узле_id"].as_array()
             .map(|items| items.iter().filter_map(Value::as_str).collect::<Vec<_>>())
             .unwrap_or_default();
