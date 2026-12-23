@@ -953,7 +953,7 @@ fn material_assembly(name: &str, role: &str) -> (String, String, String, String)
         ("W3".to_string(), "Левая стена".to_string())
     } else if name.contains("Правая стена") {
         ("W4".to_string(), "Правая стена".to_string())
-    } else if name.starts_with("Стропило") || name.starts_with("Коньковая доска") || name.starts_with("Затяжка") || name.starts_with("Стропильная затяжка") || name.starts_with("Воротниковая связь") {
+    } else if name.starts_with("Стропило") || name.starts_with("Коньковая доска") || name.starts_with("Затяжка") || name.starts_with("Стропильная затяжка") || name.starts_with("Потолочная балка") || name.starts_with("Воротниковая связь") {
         ("R1".to_string(), "Стропильная система".to_string())
     } else {
         ("A0".to_string(), "Прочие элементы".to_string())
@@ -970,6 +970,7 @@ fn material_assembly(name: &str, role: &str) -> (String, String, String, String)
         "ridge" => ("RIDGE", "Коньковая доска"),
         "collar_tie" => ("COLLAR", "Воротниковые связи"),
         "rafter_tie" => ("RAFTER_TIE", "Стропильные затяжки"),
+        "ceiling_joist" => ("CEILING_JOIST", "Потолочные балки"),
         "wall_stud" | "bottom_plate" | "top_plate" => ("WALL", "Основной каркас стены"),
         _ => ("OTHER", "Прочие детали")
     };
@@ -4785,52 +4786,66 @@ fn build_gable_roof(
             start: ridge_right, end: right_end,
         });
     }
-    // Координаты связей рассчитываются теми же формулами, что и раньше,
-    // но теперь входят в полный предварительный план до создания первого тела крыши.
-    let tie_embed = 20.0_f64;
+    // Пары стропил внутри габарита здания. Карнизные/фронтонные свесы
+    // не получают потолочные балки и воротниковые связи за пределами стен.
+    let interior_positions: Vec<(usize, f64)> = positions.iter().enumerate()
+        .filter_map(|(index, position)| {
+            let y = *position - rake_overhang;
+            if y >= -1e-6 && y <= depth + 1e-6 { Some((index, y)) } else { None }
+        })
+        .collect();
     let mut collar_tie_plans = Vec::<FrameMemberGeometryPlan>::new();
     if collar_ties_enabled {
-        let tie_fraction = 0.72_f64;
-        let roofline_z = wall_height + rise * tie_fraction - notch_depth;
-        let tie_z = roofline_z + tie_embed - collar_tie_height;
-        let left_x = ridge_x * tie_fraction;
-        let right_x = width - left_x;
-        for (index, position) in positions.iter().enumerate() {
-            let y = position - rake_overhang;
+        // Геометрия перенесена из Rocket Frame: нижняя грань связи
+        // располагается на 2/3 доступной высоты стропильного треугольника,
+        // но не поднимается в коньковую доску (зазор 10 мм).
+        // K измеряется до нижней кромки стропила у боковой грани конька.
+        let available_rise = rafter_bottom_at_ridge - wall_height;
+        let collar_bottom_by_height = wall_height
+            + 2.0 * available_rise / 3.0 - collar_tie_height / 2.0;
+        let collar_bottom_by_ridge = ridge_bottom_z - 10.0 - collar_tie_height;
+        let collar_bottom = collar_bottom_by_height.min(collar_bottom_by_ridge);
+        let minimum_bottom = wall_height + rafter_tie_height + 100.0;
+        if !collar_bottom.is_finite() || collar_bottom < minimum_bottom - 1e-6 {
+            return Err(invalid("collar_tie_clearance", format!(
+                "Воротниковая связь не помещается между потолочной балкой и коньковой доской: нижняя отметка {:.1} мм, требуется не ниже {:.1} мм. Увеличьте подъём крыши или уменьшите высоту связи.",
+                collar_bottom, minimum_bottom
+            )));
+        }
+        for (index, (_, y)) in interior_positions.iter().enumerate() {
             let name = format!("Воротниковая связь {}", index + 1);
             collar_tie_plans.push(FrameMemberGeometryPlan {
                 semantic_id: format!("frame-member:collar_tie:{name}"),
                 name, role: "collar_tie", width: collar_tie_width, height: collar_tie_height,
-                start: [left_x, y, tie_z], end: [right_x, y, tie_z],
+                // Ось проходит через всю ширину; концы затем точно
+                // подрезаются по фактическим поверхностям пары стропил.
+                start: [0.0, *y, collar_bottom], end: [width, *y, collar_bottom],
             });
         }
     }
 
-    let mut rafter_tie_plans = Vec::<FrameMemberGeometryPlan>::new();
+    // В Rocket Frame нижняя затяжка — это потолочная балка на уровне
+    // верхней обвязки. Она идёт поперёк всего здания на каждой оси пары
+    // стропил, а не висит внутри ската на условной отметке 25%.
+    let mut ceiling_joist_plans = Vec::<FrameMemberGeometryPlan>::new();
     if rafter_ties_enabled {
-        let tie_fraction = 0.25_f64;
-        let roofline_z = wall_height + rise * tie_fraction - notch_depth;
-        let tie_z = roofline_z + tie_embed - rafter_tie_height;
-        let left_x = ridge_x * tie_fraction;
-        let right_x = width - left_x;
-        for (index, position) in positions.iter().enumerate() {
-            let y = position - rake_overhang;
-            let name = format!("Стропильная затяжка {}", index + 1);
-            rafter_tie_plans.push(FrameMemberGeometryPlan {
-                semantic_id: format!("frame-member:rafter_tie:{name}"),
-                name, role: "rafter_tie", width: rafter_tie_width, height: rafter_tie_height,
-                start: [left_x, y, tie_z], end: [right_x, y, tie_z],
+        for (index, (_, y)) in interior_positions.iter().enumerate() {
+            let name = format!("Потолочная балка {}", index + 1);
+            ceiling_joist_plans.push(FrameMemberGeometryPlan {
+                semantic_id: format!("frame-member:ceiling_joist:{name}"),
+                name, role: "ceiling_joist", width: rafter_tie_width, height: rafter_tie_height,
+                start: [0.0, *y, wall_height], end: [width, *y, wall_height],
             });
         }
     }
 
     let mut roof_plans = Vec::with_capacity(
-        1 + rafter_plans.len() + collar_tie_plans.len() + rafter_tie_plans.len()
+        1 + rafter_plans.len() + collar_tie_plans.len() + ceiling_joist_plans.len()
     );
     roof_plans.push(ridge_plan.clone());
     roof_plans.extend(rafter_plans.iter().cloned());
     roof_plans.extend(collar_tie_plans.iter().cloned());
-    roof_plans.extend(rafter_tie_plans.iter().cloned());
+    roof_plans.extend(ceiling_joist_plans.iter().cloned());
     validate_wall_member_plan(&[], &[], &roof_plans)?;
 
     commands::run("sketch.create", &json!({"plane":"XY","name":ridge_sketch}).to_string())?;
@@ -4909,6 +4924,10 @@ fn build_gable_roof(
         }).to_string())?;
     }
 
+    let interior_rafter_members: Vec<FrameMemberPath> = interior_positions.iter()
+        .flat_map(|(index, _)| rafter_members[index * 2..index * 2 + 2].iter().cloned())
+        .collect();
+
     let mut collar_tie_count = 0u32;
     if !collar_tie_plans.is_empty() {
         let ties_sketch = "Траектории воротниковых связей";
@@ -4923,26 +4942,26 @@ fn build_gable_roof(
         )?;
         // Торцы связи подрезаются по фактическим боковым поверхностям
         // соответствующей пары стропил, а не остаются внутри их объёма.
-        trim_roof_ties_to_rafter_pairs(&tie_members, &rafter_members, "Воротниковая связь")?;
+        trim_roof_ties_to_rafter_pairs(&tie_members, &interior_rafter_members, "Воротниковая связь")?;
         collar_tie_count = tie_members.len() as u32;
     }
 
     let mut rafter_tie_count = 0u32;
-    if !rafter_tie_plans.is_empty() {
-        let ties_sketch = "Траектории стропильных затяжек";
-        commands::run("sketch.create", &json!({"plane":"XY","name":ties_sketch}).to_string())?;
+    if !ceiling_joist_plans.is_empty() {
+        let joists_sketch = "Траектории потолочных балок";
+        commands::run("sketch.create", &json!({"plane":"XY","name":joists_sketch}).to_string())?;
         commands::run("sketch.options", &json!({"sketch_3d":true}).to_string())?;
-        let tie_members = create_planned_frame_member_paths(ties_sketch, &rafter_tie_plans)?;
+        let joist_members = create_planned_frame_member_paths(joists_sketch, &ceiling_joist_plans)?;
         commands::run("sketch.finish", "{}")?;
-        build_planned_frame_member_batch_located_options(
-            ties_sketch, "Стропильная затяжка",
+        build_planned_frame_member_batch_located(
+            joists_sketch, "Потолочная балка",
             json!({"kind":"bar","width":rafter_tie_width,"height":rafter_tie_height}),
-            &tie_members, &rafter_tie_plans, Some([rafter_tie_width / 2.0, 0.0]), true, true
+            &joist_members, &ceiling_joist_plans, Some([rafter_tie_width / 2.0, 0.0])
         )?;
-        // Стропильные затяжки также заканчиваются точно по телу
-        // левого и правого стропила своей пары.
-        trim_roof_ties_to_rafter_pairs(&tie_members, &rafter_members, "Стропильная затяжка")?;
-        rafter_tie_count = tie_members.len() as u32;
+        // Потолочные балки опираются на верхние обвязки стен. Их концы
+        // не подрезаются по стропилам: это отдельный поперечный элемент,
+        // который в исходном Rocket Frame работает как нижняя затяжка.
+        rafter_tie_count = joist_members.len() as u32;
     }
 
     let total = (positions.len() as u32) * 2 + 1 + collar_tie_count + rafter_tie_count;
