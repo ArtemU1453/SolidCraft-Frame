@@ -4096,8 +4096,6 @@ fn build_shed_roof(
         .ok_or_else(|| invalid("shed_roof", "Невозможно построить плоскость односкатной крыши: проверьте пролёт и подъём."))?;
     let extended_start = -overhang;
     let extended_end = span + overhang;
-    let extended_span = extended_end - extended_start;
-    let extended_rise = roof_plane.height_at(extended_end) - roof_plane.height_at(extended_start);
     let slope = roof_plane.slope();
     // У высокой опоры глубина получается вдвое больше из-за общего
     // вертикального смещения прямого стропила; поэтому базовый сдвиг
@@ -4111,7 +4109,7 @@ fn build_shed_roof(
         )));
     }
     let notch_depth = slope * seat_length;
-    let rafter_length = (extended_span.powi(2) + extended_rise.powi(2)).sqrt();
+    let rafter_length = roof_plane.length_between(extended_start, extended_end);
     let sketch = "Траектории стропил односкатной крыши";
     commands::run("sketch.create", &json!({"plane":"XY","name":sketch}).to_string())?;
     commands::run("sketch.options", &json!({"sketch_3d":true}).to_string())?;
@@ -4542,7 +4540,9 @@ fn build_shed_slope_wall_with_openings(
     door_header_layers: u32, door_support_layers: u32,
     count: &mut u32, studs: &mut u32, plates: &mut u32, headers: &mut u32
 ) -> Result<(), PluginError> {
-    let local_top = |position: f64| base_height + rise * (position / length).clamp(0.0, 1.0);
+    let slope_plane = crate::geometry::SlopePlane::new(length, rise, base_height)
+        .ok_or_else(|| invalid("shed_roof", format!("Невозможно определить плоскость верхней обвязки стены «{label}».")))?;
+    let local_top = |position: f64| slope_plane.height_at(position.clamp(0.0, length));
     let box_at = |name: &str, role: &'static str, position: f64, span: f64, depth: f64,
                   height: f64, z: f64| -> Result<(), PluginError> {
         if along_x {
