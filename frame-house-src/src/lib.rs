@@ -5142,20 +5142,25 @@ fn build_side_wall_openings(
     count: &mut u32, studs: &mut u32, plates: &mut u32, headers: &mut u32
 ) -> Result<(), PluginError> {
     let stud_height = height - (top_count as f64 + 1.0) * sw;
+    if !stud_height.is_finite() || stud_height <= 0.0 {
+        return Err(invalid("wall_height", format!("Недостаточная высота стоек стены «{label}».")));
+    }
+    let mut plans = Vec::<PhysicalMemberPlan>::new();
+    let (mut planned_count, mut planned_studs, mut planned_plates, mut planned_headers) = (0u32, 0u32, 0u32, 0u32);
     if let Some(d) = door {
-        make_box_role_scoped(label, &format!("{label} — нижняя обвязка слева от двери"), "bottom_plate", sd, d.left, sw, origin)?;
-        make_box_role_scoped(label, &format!("{label} — нижняя обвязка справа от двери"), "bottom_plate", sd, length - d.right(), sw,
-            [origin[0], origin[1] + d.right(), origin[2]])?;
-        *count += 2; *plates += 2;
+        push_scoped_box_plan(&mut plans, label, &format!("{label} — нижняя обвязка слева от двери"), "bottom_plate", sd, d.left, sw, origin);
+        push_scoped_box_plan(&mut plans, label, &format!("{label} — нижняя обвязка справа от двери"), "bottom_plate", sd, length - d.right(), sw,
+            [origin[0], origin[1] + d.right(), origin[2]]);
+        planned_count += 2; planned_plates += 2;
     } else {
-        make_box_role_scoped(label, &format!("{label} — нижняя обвязка"), "bottom_plate", sd, length, sw, origin)?;
-        *count += 1; *plates += 1;
+        push_scoped_box_plan(&mut plans, label, &format!("{label} — нижняя обвязка"), "bottom_plate", sd, length, sw, origin);
+        planned_count += 1; planned_plates += 1;
     }
     for layer in 0..top_count {
         let z = sw + stud_height + layer as f64 * sw;
-        make_box_role_scoped(label, &format!("{label} — верхняя обвязка {}", layer + 1), "top_plate", sd, length, sw,
-            [origin[0], origin[1], origin[2] + z])?;
-        *count += 1; *plates += 1;
+        push_scoped_box_plan(&mut plans, label, &format!("{label} — верхняя обвязка {}", layer + 1), "top_plate", sd, length, sw,
+            [origin[0], origin[1], origin[2] + z]);
+        planned_count += 1; planned_plates += 1;
     }
     let mut positions = stud_positions(length, sw, spacing);
     if corner_posts { positions.extend([sw / 2.0, length - sw / 2.0]); }
@@ -5167,9 +5172,9 @@ fn build_side_wall_openings(
         let blocked = [door, window].iter().flatten()
             .any(|o| left < o.right() + (o.full_height_studs as f64 + 1.0) * sw && right > o.left - (o.full_height_studs as f64 + 1.0) * sw);
         if !blocked {
-            make_box_role_scoped(label, &format!("{label} — стойка {}", i + 1), "wall_stud", sd, sw, stud_height,
-                [origin[0], origin[1] + left, origin[2] + sw])?;
-            *count += 1; *studs += 1;
+            push_scoped_box_plan(&mut plans, label, &format!("{label} — стойка {}", i + 1), "wall_stud", sd, sw, stud_height,
+                [origin[0], origin[1] + left, origin[2] + sw]);
+            planned_count += 1; planned_studs += 1;
         }
     }
     for (kind, opening) in [("дверь", door), ("окно", window)] {
@@ -5181,59 +5186,59 @@ fn build_side_wall_openings(
             let right_king = o.right() + sw;
             for index in 0..o.full_height_studs {
                 for (name, y) in [("левая полноразмерная стойка", left_king - index as f64 * sw), ("правая полноразмерная стойка", right_king + index as f64 * sw)] {
-                    make_box_role_scoped(label, &format!("{tag} — {name} {}", index + 1), "king_stud", sd, sw, stud_height,
-                        [origin[0], origin[1] + y, origin[2] + sw])?;
-                    *count += 1; *studs += 1;
+                    push_scoped_box_plan(&mut plans, label, &format!("{tag} — {name} {}", index + 1), "king_stud", sd, sw, stud_height,
+                        [origin[0], origin[1] + y, origin[2] + sw]);
+                    planned_count += 1; planned_studs += 1;
                 }
             }
-            let header_height = door_header_height;
-            let header_layers = door_header_layers;
-            let support_layers = door_support_layers;
             let jack_height = o.top() - sw;
-            let support_depth = sd / support_layers as f64;
-            for layer in 0..support_layers {
+            let support_depth = sd / door_support_layers as f64;
+            for layer in 0..door_support_layers {
                 let x = origin[0] + layer as f64 * support_depth;
-                for (name, role, y) in [("левая опорная стойка", "jack_stud", left_jack), ("правая опорная стойка", "jack_stud", right_jack)] {
-                    make_box_role_scoped(label, &format!("{tag} — {name} — слой {}", layer + 1), role, support_depth, sw, jack_height,
-                        [x, origin[1] + y, origin[2] + sw])?;
-                    *count += 1; *studs += 1;
+                for (name, y) in [("левая опорная стойка", left_jack), ("правая опорная стойка", right_jack)] {
+                    push_scoped_box_plan(&mut plans, label, &format!("{tag} — {name} — слой {}", layer + 1), "jack_stud", support_depth, sw, jack_height,
+                        [x, origin[1] + y, origin[2] + sw]);
+                    planned_count += 1; planned_studs += 1;
                 }
             }
-            let effective_header_depth = door_header_depth;
-            let ply_depth = effective_header_depth / header_layers as f64;
+            let ply_depth = door_header_depth / door_header_layers as f64;
             let header_length = o.width + 2.0 * sw;
-            let header_x = origin[0] + (sd - effective_header_depth) / 2.0;
-            for layer in 0..header_layers {
-                make_box_role_scoped(label, &format!("{tag} — перемычка — слой {}", layer + 1), "header", ply_depth, header_length, header_height,
-                    [header_x + layer as f64 * ply_depth, origin[1] + left_jack, origin[2] + o.top()])?;
-                *count += 1; *headers += 1;
+            let header_x = origin[0] + (sd - door_header_depth) / 2.0;
+            for layer in 0..door_header_layers {
+                push_scoped_box_plan(&mut plans, label, &format!("{tag} — перемычка — слой {}", layer + 1), "header", ply_depth, header_length, door_header_height,
+                    [header_x + layer as f64 * ply_depth, origin[1] + left_jack, origin[2] + o.top()]);
+                planned_count += 1; planned_headers += 1;
             }
             if !o.is_door {
-                make_box_role_scoped(label, &format!("{tag} — подоконная доска"), "sill", sd, o.width, sw,
-                    [origin[0], origin[1] + o.left, origin[2] + o.bottom])?;
-                *count += 1; *plates += 1;
-                add_side_cripples(&format!("{tag} — короткие стойки под подоконником"),
-                    o.left, o.right(), sw, o.bottom, sw, sd, spacing, origin, count, studs)?;
+                push_scoped_box_plan(&mut plans, label, &format!("{tag} — подоконная доска"), "sill", sd, o.width, sw,
+                    [origin[0], origin[1] + o.left, origin[2] + o.bottom]);
+                planned_count += 1; planned_plates += 1;
+                add_side_cripples(&format!("{tag} — короткие стойки под подоконником"), label,
+                    o.left, o.right(), sw, o.bottom, sw, sd, spacing, origin, &mut plans, &mut planned_count, &mut planned_studs)?;
             }
-            add_side_cripples(&format!("{tag} — короткие стойки над перемычкой"),
-                o.left, o.right(), o.top() + header_height, stud_height + sw, sw, sd, spacing, origin, count, studs)?;
+            add_side_cripples(&format!("{tag} — короткие стойки над перемычкой"), label,
+                o.left, o.right(), o.top() + door_header_height, stud_height + sw, sw, sd, spacing, origin,
+                &mut plans, &mut planned_count, &mut planned_studs)?;
         }
     }
+    // Весь боковой сегмент, включая все проёмы, валидируется до первой команды solid.box.
+    create_physical_box_batch(plans)?;
+    *count += planned_count; *studs += planned_studs; *plates += planned_plates; *headers += planned_headers;
     Ok(())
 }
 
 fn add_side_cripples(
-    label: &str, left: f64, right: f64, z_start: f64, z_end: f64,
+    label: &str, scope: &str, left: f64, right: f64, z_start: f64, z_end: f64,
     sw: f64, sd: f64, spacing: f64, origin: [f64; 3],
-    count: &mut u32, studs: &mut u32
+    plans: &mut Vec<PhysicalMemberPlan>, count: &mut u32, studs: &mut u32
 ) -> Result<(), PluginError> {
     let h = z_end - z_start;
     if h < sw { return Ok(()); }
     let mut y = left + spacing;
     let mut index = 1u32;
     while y < right - sw / 2.0 {
-        make_box_role_scoped(label, &format!("{label} {index}"), "cripple_stud", sd, sw, h,
-            [origin[0], origin[1] + y - sw / 2.0, origin[2] + z_start])?;
+        push_scoped_box_plan(plans, scope, &format!("{label} {index}"), "cripple_stud", sd, sw, h,
+            [origin[0], origin[1] + y - sw / 2.0, origin[2] + z_start]);
         *count += 1; *studs += 1;
         index += 1;
         y += spacing;
