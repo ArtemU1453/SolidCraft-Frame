@@ -739,8 +739,23 @@ fn assembly_node_registry_json(parts: &[MaterialPart]) -> Value {
 
 thread_local! {
     static MATERIAL_PARTS: RefCell<Vec<MaterialPart>> = const { RefCell::new(Vec::new()) };
+    // Семантические ключи резервируются до вызова solid.box.
+    static PHYSICAL_MEMBER_KEYS: RefCell<BTreeSet<String>> = RefCell::new(BTreeSet::new());
 }
-fn reset_material_parts() { MATERIAL_PARTS.with(|parts| parts.borrow_mut().clear()); }
+fn reset_material_parts() {
+    MATERIAL_PARTS.with(|parts| parts.borrow_mut().clear());
+    PHYSICAL_MEMBER_KEYS.with(|keys| keys.borrow_mut().clear());
+}
+fn reserve_physical_member_key(key: &str, name: &str) -> Result<(), PluginError> {
+    if key.trim().is_empty() {
+        return Err(invalid("physical_member_id", "Семантический ID физической детали не может быть пустым."));
+    }
+    let inserted = PHYSICAL_MEMBER_KEYS.with(|keys| keys.borrow_mut().insert(key.to_string()));
+    if !inserted {
+        return Err(invalid("physical_member_id", format!("Повторное создание детали «{name}» заблокировано: ID «{key}» уже зарезервирован.")));
+    }
+    Ok(())
+}
 
 // Постоянный ID детали не зависит от её позиции в списке: он строится из семантической роли
 // и уникального проектного имени. Поэтому изменение размеров не меняет марку существующей детали.
@@ -4864,7 +4879,8 @@ fn build_internal_partition(
     };
 
     let partition_label = format!("Перегородка {} — {}", wall.id, wall.name);
-    make_box_role(
+    make_box_role_with_identity(
+        &format!("wall:{}:segment:{}:bottom_plate:run:0", wall.id, physical_segment.segment_id),
         &format!("{} — нижняя обвязка", partition_label),
         "bottom_plate", plate_length, plate_width, sw, plate_corner
     )?;
@@ -4874,7 +4890,8 @@ fn build_internal_partition(
     for layer in 0..top_count {
         let mut corner = plate_corner;
         corner[2] = sw + stud_height + layer as f64 * sw;
-        make_box_role(
+        make_box_role_with_identity(
+            &format!("wall:{}:segment:{}:top_plate:layer:{}", wall.id, physical_segment.segment_id, layer),
             &format!("{} — верхняя обвязка {}", partition_label, layer + 1),
             "top_plate", plate_length, plate_width, sw, corner
         )?;
@@ -4891,7 +4908,8 @@ fn build_internal_partition(
         } else {
             (sd, sw, [base_x - sd / 2.0, base_y + position - sw / 2.0, sw])
         };
-        make_box_role(
+        make_box_role_with_identity(
+            &format!("wall:{}:segment:{}:stud:index:{}", wall.id, physical_segment.segment_id, index),
             &format!("{} — стойка {}", partition_label, index + 1),
             "wall_stud", stud_length, stud_width, stud_height, corner
         )?;
@@ -5199,9 +5217,19 @@ fn stud_positions(length: f64, stud_width: f64, spacing: f64) -> Vec<f64> {
 }
 
 fn make_box_role(name: &str, role: &'static str, length: f64, width: f64, height: f64, corner: [f64; 3]) -> Result<(), PluginError> {
+    let identity = format!("legacy:{role}:{name}");
+    make_box_role_with_identity(&identity, name, role, length, width, height, corner)
+}
+
+fn make_box_role_with_identity(
+    semantic_id: &str, name: &str, role: &'static str,
+    length: f64, width: f64, height: f64, corner: [f64; 3]
+) -> Result<(), PluginError> {
     if length <= 0.0 || width <= 0.0 || height <= 0.0 {
         return Err(invalid("geometry", format!("Невозможно создать деталь «{name}»: один из размеров равен нулю или отрицателен.")));
     }
+    // Проверка идентичности выполняется до создания 3D-тела.
+    reserve_physical_member_key(semantic_id, name)?;
     let args = json!({
         "length": length,
         "width": width,
