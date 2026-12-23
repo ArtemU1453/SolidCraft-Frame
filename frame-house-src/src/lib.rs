@@ -2025,7 +2025,7 @@ impl Guest for Plugin {
         if run_exact_checks { annotate_boolean_status(&mut geometric_register, &exact_interference); }
         let exact_clearance_raw = if roof_clearance_ran {
             commands::run("inspect.clearance", &json!({
-                "pairs":roof_pairs,"clearance":0.1,"tolerance":0.1,"min_volume":0.01
+                "pairs":roof_pairs.clone(),"clearance":0.1,"tolerance":0.1,"min_volume":0.01
             }).to_string())
         } else if run_exact_checks {
             if let Some(pairs) = geometric_register["точные_пары_тел"].as_array() {
