@@ -2149,7 +2149,7 @@ impl Guest for Plugin {
         let door_header_geometry_register = door_header_layer_geometry_register(&material_parts);
         let door_header_schedule = door_header_material_schedule(&material_parts, stock_length);
         let joint_schedule = assembly_joint_schedule_json();
-        let wall_graph = perimeter_wall_graph_json(width, depth, wall_height, &internal_walls);
+        let wall_graph = wall_axis_graph_json(&physical_wall_axes);
         let wall_joint_register = wall_joint_work_register(&wall_graph);
         let wall_joint_detail_register = wall_joint_detail_packages(&wall_graph);
         let physical_member_registry = physical_member_registry_json(
