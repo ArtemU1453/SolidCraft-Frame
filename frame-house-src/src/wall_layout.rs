@@ -127,7 +127,11 @@ fn add_node(
 }
 
 fn add_cut(cuts: &mut [Vec<CutPoint>], index: usize, t: f64, id: &str) {
-    if !cuts[index].iter().any(|cut| (cut.t - t).abs() <= 1e-8) {
+    if let Some(existing) = cuts[index].iter_mut().find(|cut| (cut.t - t).abs() <= 1e-8) {
+        // Реальный узел заменяет временный ID свободного конца оси.
+        // Иначе углы и Т-примыкания на концах не попадут в сегменты.
+        existing.node_id = id.to_string();
+    } else {
         cuts[index].push(CutPoint { t: t.clamp(0.0, 1.0), node_id: id.to_string() });
     }
 }
