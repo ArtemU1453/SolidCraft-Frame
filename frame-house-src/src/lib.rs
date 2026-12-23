@@ -951,6 +951,18 @@ fn build_named_frame_members_located(
     members: &[FrameMemberPath],
     locate: Option<[f64; 2]>
 ) -> Result<(), PluginError> {
+    build_named_frame_members_located_options(sketch, base_name, profile, members, locate, false, false)
+}
+
+fn build_named_frame_members_located_options(
+    sketch: &str,
+    base_name: &str,
+    profile: Value,
+    members: &[FrameMemberPath],
+    locate: Option<[f64; 2]>,
+    fit_ends: bool,
+    coped: bool
+) -> Result<(), PluginError> {
     if members.is_empty() { return Ok(()); }
     let lines: Vec<String> = members.iter().map(|member| member.curve_id.clone()).collect();
     let names: BTreeMap<String, String> = members.iter()
@@ -965,6 +977,11 @@ fn build_named_frame_members_located(
     });
     if let Some(point) = locate {
         args["locate"] = json!(point);
+    }
+    if fit_ends { args["fit_ends"] = json!(true); }
+    if coped {
+        args["corner"] = json!("butt");
+        args["coped"] = json!(true);
     }
     let reply = commands::run("frame.member", &args.to_string())?;
     let created = created_bodies_from_reply(&reply, members.len())?;
@@ -4019,6 +4036,33 @@ fn build_gable_roof(
     let rafter_run = ridge_x + overhang - ridge_half;
     let rafter_rise = rise + eave_drop - slope * ridge_half;
     let rafter_length = (rafter_run.powi(2) + rafter_rise.powi(2)).sqrt();
+    // Коньковая доска идёт вдоль всей длины дома, включая торцевые свесы.
+    let ridge_sketch = "Траектория коньковой доски";
+    commands::run("sketch.create", &json!({"plane":"XY","name":ridge_sketch}).to_string())?;
+    commands::run("sketch.options", &json!({"sketch_3d":true}).to_string())?;
+    let ridge_start = [ridge_x, -overhang, ridge_z - notch_depth];
+    let ridge_end = [ridge_x, depth + overhang, ridge_z - notch_depth];
+    let ridge_curve = add_frame_line(ridge_sketch, ridge_start, ridge_end)?;
+    commands::run("sketch.finish", "{}")?;
+    let ridge_member = FrameMemberPath {
+        curve_id: ridge_curve,
+        body_name: "Коньковая доска".to_string(),
+        display_name: "Коньковая доска".to_string(),
+        length: depth + 2.0 * overhang,
+        start: ridge_start,
+        end: ridge_end
+    };
+    build_named_frame_members_located(
+        ridge_sketch,
+        "Коньковая доска",
+        json!({"kind":"bar","width":rafter_width,"height":rafter_height}),
+        std::slice::from_ref(&ridge_member),
+        Some([rafter_width / 2.0, 0.0])
+    )?;
+    record_material_member(&ridge_member.display_name, &ridge_member.body_name, "ridge", ridge_member.length,
+        rafter_width, rafter_height, ridge_member.start, ridge_member.end);
+
+
     let rafters_sketch = "Траектории стропил двускатной крыши";
     commands::run("sketch.create", &json!({"plane":"XY","name":rafters_sketch}).to_string())?;
     commands::run("sketch.options", &json!({"sketch_3d":true}).to_string())?;
@@ -4045,12 +4089,14 @@ fn build_gable_roof(
         });
     }
     commands::run("sketch.finish", "{}")?;
-    build_named_frame_members_located(
+    build_named_frame_members_located_options(
         rafters_sketch,
         "Стропило",
         json!({"kind":"bar","width":rafter_width,"height":rafter_height}),
         &rafter_members,
-        Some([rafter_width / 2.0, 0.0])
+        Some([rafter_width / 2.0, 0.0]),
+        true,
+        true
     )?;
 
     // Настоящие запилы "птичий клюв": горизонтальная площадка опирания
@@ -4064,32 +4110,6 @@ fn build_gable_roof(
         record_material_member(&member.display_name, &member.body_name, "rafter", member.length,
             rafter_width, rafter_height, member.start, member.end);
     }
-
-    // Коньковая доска идёт вдоль всей длины дома, включая торцевые свесы.
-    let ridge_sketch = "Траектория коньковой доски";
-    commands::run("sketch.create", &json!({"plane":"XY","name":ridge_sketch}).to_string())?;
-    commands::run("sketch.options", &json!({"sketch_3d":true}).to_string())?;
-    let ridge_start = [ridge_x, -overhang, ridge_z - notch_depth];
-    let ridge_end = [ridge_x, depth + overhang, ridge_z - notch_depth];
-    let ridge_curve = add_frame_line(ridge_sketch, ridge_start, ridge_end)?;
-    commands::run("sketch.finish", "{}")?;
-    let ridge_member = FrameMemberPath {
-        curve_id: ridge_curve,
-        body_name: "Коньковая доска".to_string(),
-        display_name: "Коньковая доска".to_string(),
-        length: depth + 2.0 * overhang,
-        start: ridge_start,
-        end: ridge_end
-    };
-    build_named_frame_members_located(
-        ridge_sketch,
-        "Коньковая доска",
-        json!({"kind":"bar","width":rafter_width,"height":rafter_height}),
-        std::slice::from_ref(&ridge_member),
-        Some([rafter_width / 2.0, 0.0])
-    )?;
-    record_material_member(&ridge_member.display_name, &ridge_member.body_name, "ridge", ridge_member.length,
-        rafter_width, rafter_height, ridge_member.start, ridge_member.end);
 
     let mut collar_tie_count = 0u32;
     if collar_ties_enabled {
