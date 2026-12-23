@@ -500,8 +500,8 @@ pub(crate) fn physical_wall_segments(
             ends: PhysicalWallEnds {
                 trim_low: if low_is_start { start_trim } else { end_trim },
                 trim_high: if low_is_start { end_trim } else { start_trim },
-                joint_low: (if low_is_start { start_is_original } else { end_is_original }) && (ends.joint_low || ends.joint_high),
-                joint_high: (if low_is_start { end_is_original } else { start_is_original }) && (ends.joint_low || ends.joint_high),
+                joint_low: if low_is_start { start_is_original && ends.joint_low } else { end_is_original && ends.joint_high },
+                joint_high: if low_is_start { end_is_original && ends.joint_high } else { start_is_original && ends.joint_low },
             },
             node_start_id, node_end_id, layout_status,
         });
