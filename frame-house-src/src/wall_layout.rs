@@ -290,7 +290,58 @@ pub(crate) fn segments_json(walls: &[WallAxis]) -> Value {
         }
     }
 
-    let node_list: Vec<Value> = nodes.into_values().collect();
+    // После попарного поиска собираем полную инцидентность каждого узла.
+    // Это важно для Т-, крестовых и многолучевых узлов: их нельзя классифицировать
+    // по последней найденной паре стен.
+    let mut node_list: Vec<Value> = nodes.into_values().collect();
+    for node in &mut node_list {
+        let point = node["координата_мм"].as_array().and_then(|v| {
+            if v.len() != 3 { return None; }
+            Some([
+                v[0].as_f64()?,
+                v[1].as_f64()?,
+                v[2].as_f64()?
+            ])
+        });
+        let ids = node["стены"].as_array().cloned().unwrap_or_default();
+        let mut through = Vec::<String>::new();
+        let mut terminating = Vec::<String>::new();
+        if let Some(point) = point {
+            for id in &ids {
+                let Some(id) = id.as_str() else { continue; };
+                let Some(wall) = walls.iter().find(|wall| wall.id == id) else { continue; };
+                let dx = wall.end[0] - wall.start[0];
+                let dy = wall.end[1] - wall.start[1];
+                let length_sq = dx * dx + dy * dy;
+                if length_sq <= EPS { continue; }
+                let t = ((point[0] - wall.start[0]) * dx
+                    + (point[1] - wall.start[1]) * dy) / length_sq;
+                if t > 1e-8 && t < 1.0 - 1e-8 {
+                    through.push(id.to_string());
+                } else {
+                    terminating.push(id.to_string());
+                }
+            }
+        }
+        through.sort();
+        terminating.sort();
+        let incident_count = ids.len();
+        let geometry_kind = match (incident_count, through.len(), terminating.len()) {
+            (3, 1, 2) => "тройной_т_узел",
+            (3, 0, 3) => "тройной_узел_из_торцов",
+            (4, 2, 2) => "крестовой_узел",
+            (n, _, _) if n > 2 => "многолучевой_узел_требует_правила",
+            _ => "обычный_двухстенный_узел"
+        };
+        node["количество_стен"] = json!(incident_count);
+        node["геометрический_тип_узла"] = json!(geometry_kind);
+        node["стены_непрерывные_id"] = json!(through);
+        node["стены_с_торцом_в_узле_id"] = json!(terminating);
+        node["физическая_раскладка"] = json!("требует_отдельного_конструктивного_решения");
+    }
+    node_list.sort_by(|a, b| {
+        a["узел_id"].as_str().unwrap_or("").cmp(b["узел_id"].as_str().unwrap_or(""))
+    });
     json!({
         "версия_модели": 1,
         "единицы": "мм",
