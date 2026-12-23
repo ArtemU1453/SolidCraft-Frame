@@ -2065,7 +2065,25 @@ impl Guest for Plugin {
                         item["результат_точной_геометрии"] = json!("не_проверялось_в_кровельном_прогоне");
                         continue;
                     }
-                    item["результат_точной_геометрии"] = json!(if has_pair(&clearance_overlaps) {"точное_объёмное_пересечение"} else if has_pair(&clearance_near) {"точный_контакт_или_зазор_до_0_1мм"} else if has_pair(&clearance_unchecked) {"точная_проверка_не_выполнена"} else if clearance_complete {"точный_контакт_не_подтверждён"} else {"результат_не_определён"});
+                    let exact_status = if has_pair(&clearance_overlaps) {
+                        "точное_объёмное_пересечение"
+                    } else if has_pair(&clearance_near) {
+                        "точный_контакт_или_зазор_до_0_1мм"
+                    } else if has_pair(&clearance_intended) {
+                        "преднамеренный_контакт_исключён_из_проверки"
+                    } else if has_pair(&clearance_unchecked) {
+                        "точная_проверка_не_выполнена"
+                    } else if clearance_complete {
+                        "точный_контакт_не_подтверждён"
+                    } else {
+                        "результат_не_определён"
+                    };
+                    item["результат_точной_геометрии"] = json!(exact_status);
+                    if let Some(intended) = clearance_intended.iter().find(|x|
+                        (x["a"].as_str()==Some(a.as_str()) && x["b"].as_str()==Some(b.as_str()))
+                        || (x["a"].as_str()==Some(b.as_str()) && x["b"].as_str()==Some(a.as_str()))) {
+                        item["причина_преднамеренного_контакта"] = intended["reason"].clone();
+                    }
                     if let Some(hit) = clearance_near.iter().find(|x| (x["a"].as_str()==Some(a.as_str()) && x["b"].as_str()==Some(b.as_str())) || (x["a"].as_str()==Some(b.as_str()) && x["b"].as_str()==Some(a.as_str()))) {
                         item["расстояние_между_поверхностями_мм"] = hit["distance_mm"].clone();
                         item["ближайшая_точка_а_мм"] = hit["from"].clone();
