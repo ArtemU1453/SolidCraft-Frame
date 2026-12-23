@@ -1962,10 +1962,13 @@ impl Guest for Plugin {
                     wall.name
                 )));
             }
-            let physical_ends = crate::wall_layout::physical_end_trims(wall, &physical_wall_axes, &wall_topology, stud_depth);
-            internal_t_ends_trimmed += physical_ends.joint_low as u32 + physical_ends.joint_high as u32;
+            let physical_segment = crate::wall_layout::physical_wall_segment(
+                wall, &physical_wall_axes, &wall_topology, stud_depth
+            );
+            internal_t_ends_trimmed += physical_segment.ends.joint_low as u32
+                + physical_segment.ends.joint_high as u32;
             build_internal_partition(
-                wall, along_x, stud_width, stud_depth, spacing, top_plates, physical_ends,
+                wall, along_x, stud_width, stud_depth, spacing, top_plates, physical_segment,
                 &mut count, &mut studs, &mut plates
             )?;
             internal_wall_count += 1;
@@ -4810,21 +4813,15 @@ fn internal_wall_axis_conflict(walls: &[WallAxisDefinition]) -> Option<(String, 
 
 fn build_internal_partition(
     wall: &WallAxisDefinition, along_x: bool, sw: f64, sd: f64,
-    spacing: f64, top_count: u32, physical_ends: crate::wall_layout::PhysicalWallEnds,
+    spacing: f64, top_count: u32, physical_segment: crate::wall_layout::PhysicalWallSegment,
     count: &mut u32, studs: &mut u32, plates: &mut u32
 ) -> Result<(), PluginError> {
-    let raw_length = if along_x {
-        (wall.end[0] - wall.start[0]).abs()
-    } else {
-        (wall.end[1] - wall.start[1]).abs()
-    };
-    let trim_start = physical_ends.trim_low;
-    let trim_end = physical_ends.trim_high;
-    let length = raw_length - trim_start - trim_end;
-    if length <= 2.0 * sw { return Err(invalid("internal_walls", format!("После учёта Т-примыканий перегородка «{}» слишком короткая.", wall.name))); }
+    let length = physical_segment.length;
+    if length <= 2.0 * sw { return Err(invalid("internal_walls", format!("После учёта сопряжений физический сегмент {} стены «{}» слишком короткий.", physical_segment.segment_id, wall.name))); }
     let stud_height = wall.height - (top_count as f64 + 1.0) * sw;
-    let base_x = wall.start[0].min(wall.end[0]) + if along_x { trim_start } else { 0.0 };
-    let base_y = wall.start[1].min(wall.end[1]) + if along_x { 0.0 } else { trim_start };
+    let base_x = physical_segment.start[0].min(physical_segment.end[0]);
+    let base_y = physical_segment.start[1].min(physical_segment.end[1]);
+    let physical_ends = physical_segment.ends;
     let (plate_length, plate_width, plate_corner) = if along_x {
         (length, sd, [base_x, base_y - sd / 2.0, 0.0])
     } else {
