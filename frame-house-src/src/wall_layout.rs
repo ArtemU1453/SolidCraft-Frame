@@ -390,6 +390,9 @@ pub(crate) struct PhysicalWallSegment {
     pub(crate) end: [f64; 3],
     pub(crate) length: f64,
     pub(crate) ends: PhysicalWallEnds,
+    pub(crate) node_start_id: String,
+    pub(crate) node_end_id: String,
+    pub(crate) layout_status: String,
 }
 
 /// Преобразует ось стены в физический участок с учётом подтверждённых узлов.
@@ -430,7 +433,81 @@ pub(crate) fn physical_wall_segment(
         end,
         length,
         ends,
+        node_start_id: String::new(),
+        node_end_id: String::new(),
+        layout_status: "не_классифицирован".to_string(),
     }
+}
+
+/// Формирует типизированный список всех сегментов топологической модели.
+/// Наружные и внутренние стены проходят одну и ту же процедуру сегментации.
+/// На исходных торцах применяются только уже подтверждённые правила подрезки;
+/// внутренние узлы остаются явными границами сегментов без выдуманной детали.
+pub(crate) fn physical_wall_segments(
+    walls: &[WallAxis],
+    layout: &Value,
+    thickness: f64,
+) -> Vec<PhysicalWallSegment> {
+    let Some(items) = layout["стеновые_сегменты"].as_array() else { return Vec::new(); };
+    let nodes = layout["узлы_сопряжения"].as_array().cloned().unwrap_or_default();
+    let mut result = Vec::new();
+    for item in items {
+        let Some(wall_id) = item["стена_id"].as_str() else { continue; };
+        let Some(wall) = walls.iter().find(|wall| wall.id == wall_id) else { continue; };
+        let read_point = |value: &Value| -> Option<[f64; 3]> {
+            let v = value.as_array()?;
+            if v.len() != 3 { return None; }
+            Some([v[0].as_f64()?, v[1].as_f64()?, v[2].as_f64()?])
+        };
+        let (Some(mut start), Some(mut end)) = (
+            read_point(&item["начало_оси_мм"]), read_point(&item["конец_оси_мм"])
+        ) else { continue; };
+        let ends = physical_end_trims(wall, walls, layout, thickness);
+        let dx = wall.end[0] - wall.start[0];
+        let dy = wall.end[1] - wall.start[1];
+        let dz = wall.end[2] - wall.start[2];
+        let raw_length = (dx * dx + dy * dy + dz * dz).sqrt();
+        if raw_length <= 0.01 { continue; }
+        let unit = [dx / raw_length, dy / raw_length, dz / raw_length];
+        let low_is_start = if dx.abs() >= dy.abs() { wall.start[0] <= wall.end[0] } else { wall.start[1] <= wall.end[1] };
+        let start_is_original = (start[0]-wall.start[0]).hypot(start[1]-wall.start[1]) <= 0.1
+            && (start[2]-wall.start[2]).abs() <= 0.1;
+        let end_is_original = (end[0]-wall.end[0]).hypot(end[1]-wall.end[1]) <= 0.1
+            && (end[2]-wall.end[2]).abs() <= 0.1;
+        let start_trim = if start_is_original { if low_is_start { ends.trim_low } else { ends.trim_high } } else { 0.0 };
+        let end_trim = if end_is_original { if low_is_start { ends.trim_high } else { ends.trim_low } } else { 0.0 };
+        for axis in 0..3 {
+            start[axis] += unit[axis] * start_trim;
+            end[axis] -= unit[axis] * end_trim;
+        }
+        let length = ((end[0]-start[0]).powi(2) + (end[1]-start[1]).powi(2) + (end[2]-start[2]).powi(2)).sqrt();
+        let node_start_id = item["узел_начала_id"].as_str().unwrap_or("").to_string();
+        let node_end_id = item["узел_конца_id"].as_str().unwrap_or("").to_string();
+        let status_for = |id: &str| nodes.iter().find(|node| node["узел_id"].as_str() == Some(id))
+            .and_then(|node| node["физическая_раскладка"].as_str()).unwrap_or("граница_без_узла").to_string();
+        let start_status = status_for(&node_start_id);
+        let end_status = status_for(&node_end_id);
+        let layout_status = if start_status == "требует_отдельного_конструктивного_решения"
+            || end_status == "требует_отдельного_конструктивного_решения" {
+            "требует_отдельного_конструктивного_решения".to_string()
+        } else if start_status != "граница_без_узла" || end_status != "граница_без_узла" {
+            "частично_поддерживается".to_string()
+        } else { "свободный_сегмент".to_string() };
+        if length <= 0.01 { continue; }
+        result.push(PhysicalWallSegment {
+            segment_id: item["сегмент_id"].as_str().unwrap_or("").to_string(),
+            wall_id: wall.id.clone(), start, end, length,
+            ends: PhysicalWallEnds {
+                trim_low: if low_is_start { start_trim } else { end_trim },
+                trim_high: if low_is_start { end_trim } else { start_trim },
+                joint_low: (if low_is_start { start_is_original } else { end_is_original }) && (ends.joint_low || ends.joint_high),
+                joint_high: (if low_is_start { end_is_original } else { start_is_original }) && (ends.joint_low || ends.joint_high),
+            },
+            node_start_id, node_end_id, layout_status,
+        });
+    }
+    result.sort_by(|a,b| a.segment_id.cmp(&b.segment_id));
+    result
 }
 
 /// Возвращает подрезки и явные признаки конструктивно обработанных торцов.
