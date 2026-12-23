@@ -5014,13 +5014,11 @@ fn build_floor_frame(
     }
 
     // Один ряд распорок в середине пролёта удерживает лаги от бокового скручивания.
-    let mut blocking_count = 0u32;
     for (index, pair) in positions.windows(2).enumerate() {
         let gap = pair[1] - pair[0] - sw;
         if gap > 0.0 {
             push_scoped_box_plan(&mut plans, label, &format!("{label} — распорка {}", index + 1), "blocking",
                 gap, sw, sd, [sd + pair[0] + sw / 2.0, sd + clear_depth / 2.0 - sw / 2.0, z]);
-            blocking_count += 1;
         }
     }
 
