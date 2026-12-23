@@ -1895,8 +1895,8 @@ impl Guest for Plugin {
         let mut physical_wall_axes = vec![
             WallAxisDefinition { id: "W1".to_string(), name: "Передняя стена".to_string(), wall_type: "наружная".to_string(), start: [0.0, 0.0, 0.0], end: [width, 0.0, 0.0], height: wall_height },
             WallAxisDefinition { id: "W2".to_string(), name: "Задняя стена".to_string(), wall_type: "наружная".to_string(), start: [0.0, depth, 0.0], end: [width, depth, 0.0], height: wall_height },
-            WallAxisDefinition { id: "W3".to_string(), name: "Левая стена".to_string(), wall_type: "наружная".to_string(), start: [0.0, 0.0, 0.0], end: [0.0, depth, 0.0], height: wall_height },
-            WallAxisDefinition { id: "W4".to_string(), name: "Правая стена".to_string(), wall_type: "наружная".to_string(), start: [width, 0.0, 0.0], end: [width, depth, 0.0], height: wall_height },
+            WallAxisDefinition { id: "W3".to_string(), name: "Левая стена".to_string(), wall_type: "наружная".to_string(), start: [0.0, stud_depth, 0.0], end: [0.0, depth - stud_depth, 0.0], height: wall_height },
+            WallAxisDefinition { id: "W4".to_string(), name: "Правая стена".to_string(), wall_type: "наружная".to_string(), start: [width, stud_depth, 0.0], end: [width, depth - stud_depth, 0.0], height: wall_height },
         ];
         physical_wall_axes.extend(internal_walls.iter().cloned());
         for wall in &internal_walls {
