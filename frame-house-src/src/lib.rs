@@ -138,6 +138,17 @@ struct AssemblyNode {
     geometry_status: &'static str,
 }
 
+fn bounds_distance_mm(a: &MaterialPart, b: &MaterialPart) -> f64 {
+    let (amin, amax) = part_bounds(a);
+    let (bmin, bmax) = part_bounds(b);
+    let mut squared = 0.0;
+    for axis in 0..3 {
+        let gap = (bmin[axis] - amax[axis]).max(amin[axis] - bmax[axis]).max(0.0);
+        squared += gap * gap;
+    }
+    squared.sqrt()
+}
+
 fn part_bounds(part: &MaterialPart) -> ([f64; 3], [f64; 3]) {
     if let Some(corner) = part.corner {
         // solid.box принимает length по X, width по Y и height по Z.
@@ -2268,13 +2279,54 @@ impl Guest for Plugin {
                 }
             }
         }
+
+        // Геометрический реестр выше находит касания/перекрытия оболочек, но
+        // не находит разрыв между деталями. Добавляем кровельные пары, чьи
+        // ограничивающие оболочки находятся не дальше заданного порога.
+        const MAX_ROOF_CLEARANCE_MM: f64 = 10.0;
         const MAX_ROOF_CLEARANCE_PAIRS: usize = 250;
-        let roof_pair_total = roof_pair_keys.len();
-        let roof_pairs: Vec<Value> = roof_pair_keys.iter().take(MAX_ROOF_CLEARANCE_PAIRS)
-            .map(|(a,b)| json!([a,b])).collect();
+        let roof_rafters: Vec<&MaterialPart> = material_parts.iter()
+            .filter(|part| part.role == "rafter" && !part.body_name.is_empty()).collect();
+        let roof_mates: Vec<&MaterialPart> = material_parts.iter()
+            .filter(|part| matches!(part.role,
+                "ridge" | "top_plate" | "collar_tie" | "rafter_tie" | "gable_stud")
+                && !part.body_name.is_empty()).collect();
+        for rafter in &roof_rafters {
+            for mate in &roof_mates {
+                if rafter.body_name == mate.body_name { continue; }
+                if bounds_distance_mm(rafter, mate) <= MAX_ROOF_CLEARANCE_MM {
+                    let (a, b) = if rafter.body_name <= mate.body_name {
+                        (rafter.body_name.clone(), mate.body_name.clone())
+                    } else {
+                        (mate.body_name.clone(), rafter.body_name.clone())
+                    };
+                    roof_pair_keys.insert((a, b));
+                }
+            }
+        }
+
+        // Сначала проверяем пары с наименьшим расстоянием между оболочками,
+        // чтобы лимит не вытеснял самые вероятные проблемные сопряжения.
+        let parts_by_body: BTreeMap<&str, &MaterialPart> = material_parts.iter()
+            .filter(|part| !part.body_name.is_empty())
+            .map(|part| (part.body_name.as_str(), part)).collect();
+        let mut ranked_roof_pairs: Vec<(f64, String, String)> = roof_pair_keys.iter()
+            .filter_map(|(a, b)| {
+                let pa = parts_by_body.get(a.as_str())?;
+                let pb = parts_by_body.get(b.as_str())?;
+                Some((bounds_distance_mm(pa, pb), a.clone(), b.clone()))
+            }).collect();
+        ranked_roof_pairs.sort_by(|a, b| a.0.partial_cmp(&b.0)
+            .unwrap_or(std::cmp::Ordering::Equal));
+        let roof_pair_total = ranked_roof_pairs.len();
+        let roof_pairs: Vec<Value> = ranked_roof_pairs.iter().take(MAX_ROOF_CLEARANCE_PAIRS)
+            .map(|(_, a, b)| json!([a, b])).collect();
         let roof_pairs_omitted = roof_pair_total.saturating_sub(roof_pairs.len());
-        let roof_pair_set: BTreeSet<(String,String)> = roof_pair_keys.iter()
-            .take(MAX_ROOF_CLEARANCE_PAIRS).cloned().collect();
+        let roof_pair_set: BTreeSet<(String,String)> = roof_pairs.iter()
+            .filter_map(|pair| {
+                let values = pair.as_array()?;
+                Some((values.get(0)?.as_str()?.to_string(), values.get(1)?.as_str()?.to_string()))
+            }).collect();
         let roof_clearance_enabled = roof_enabled || shed_roof_enabled;
         let roof_clearance_ran = roof_clearance_enabled && !roof_pairs.is_empty();
 
@@ -2286,11 +2338,11 @@ impl Guest for Plugin {
         if run_exact_checks { annotate_boolean_status(&mut geometric_register, &exact_interference); }
         let exact_clearance_raw = if roof_clearance_ran {
             commands::run("inspect.clearance", &json!({
-                "pairs":roof_pairs.clone(),"clearance":0.1,"tolerance":0.1,"min_volume":0.01
+                "pairs":roof_pairs.clone(),"clearance":MAX_ROOF_CLEARANCE_MM,"tolerance":0.1,"min_volume":0.01
             }).to_string())
         } else if run_exact_checks {
             if let Some(pairs) = geometric_register["точные_пары_тел"].as_array() {
-                commands::run("inspect.clearance", &json!({"pairs":pairs,"clearance":0.1,"tolerance":0.1,"min_volume":0.01}).to_string())
+                commands::run("inspect.clearance", &json!({"pairs":pairs,"clearance":MAX_ROOF_CLEARANCE_MM,"tolerance":0.1,"min_volume":0.01}).to_string())
             } else { Ok("{}".to_string()) }
         } else { Ok("{}".to_string()) };
         let exact_clearance_error = exact_clearance_raw.as_ref().err().map(|error| error.to_string());
@@ -2329,7 +2381,7 @@ impl Guest for Plugin {
                     let exact_status = if has_pair(&clearance_overlaps) {
                         "точное_объёмное_пересечение"
                     } else if has_pair(&clearance_near) {
-                        "точный_контакт_или_зазор_до_0_1мм"
+                        "точный_контакт_или_зазор_до_10мм"
                     } else if has_pair(&clearance_intended) {
                         "преднамеренный_контакт_исключён_из_проверки"
                     } else if has_pair(&clearance_unchecked) {
@@ -2374,7 +2426,8 @@ impl Guest for Plugin {
             "объёмные_пересечения":clearance_overlaps.iter().take(80).cloned().collect::<Vec<_>>(),
             "не_проверено":clearance_unchecked.iter().take(80).cloned().collect::<Vec<_>>(),
             "ошибка":exact_clearance_error,
-            "допуск_мм":0.1
+            "допуск_мм":0.1,
+            "порог_поиска_зазора_мм":MAX_ROOF_CLEARANCE_MM
         });
         let material_schedule = material_schedule_json(stock_length, saw_kerf);
         let door_support_register = door_header_support_register(&material_parts);
