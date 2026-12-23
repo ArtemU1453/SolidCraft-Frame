@@ -4308,20 +4308,17 @@ fn build_gable_roof(
     // начало. Команда trim сохраняет имена и подрезает весь профиль, а не
     // только переносит осевую точку стропила.
     if !left_rafter_names.is_empty() {
+        // Trim directly to the actual ridge-board member. SolidCraft resolves
+        // the contacted profile side from each rafter's line and section,
+        // keeping the cut associative with the real board geometry.
         commands::run("frame.trim", &json!({
             "members": left_rafter_names,
-            "to": {"plane": {
-                "origin": [ridge_x - ridge_half, 0.0, 0.0],
-                "normal": [1.0, 0.0, 0.0]
-            }},
+            "to": {"member": "Коньковая доска"},
             "end": "end"
         }).to_string())?;
         commands::run("frame.trim", &json!({
             "members": right_rafter_names,
-            "to": {"plane": {
-                "origin": [ridge_x + ridge_half, 0.0, 0.0],
-                "normal": [1.0, 0.0, 0.0]
-            }},
+            "to": {"member": "Коньковая доска"},
             "end": "start"
         }).to_string())?;
     }
