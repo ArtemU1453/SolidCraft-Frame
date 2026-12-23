@@ -47,6 +47,37 @@ impl PhysicalMemberPlan {
 }
 
 #[derive(Clone)]
+struct SlopeCutStudPlan {
+    name: String,
+    role: &'static str,
+    along_x: bool,
+    position: f64,
+    sw: f64,
+    sd: f64,
+    z_bottom: f64,
+    z_top_left: f64,
+    z_top_right: f64,
+    origin: [f64; 3],
+}
+
+impl SlopeCutStudPlan {
+    fn semantic_id(&self) -> String {
+        format!("slope:{}:{}", self.role, self.name)
+    }
+
+    fn validate(&self) -> Result<(), PluginError> {
+        let values = [self.position, self.sw, self.sd, self.z_bottom,
+            self.z_top_left, self.z_top_right, self.origin[0], self.origin[1], self.origin[2]];
+        if self.name.trim().is_empty() || !values.iter().all(|v| v.is_finite())
+            || self.sw <= 0.0 || self.sd <= 0.0
+            || self.z_top_left <= self.z_bottom || self.z_top_right <= self.z_bottom {
+            return Err(invalid("shed_roof", format!("План наклонной стойки «{}» содержит некорректную геометрию.", self.name)));
+        }
+        Ok(())
+    }
+}
+
+#[derive(Clone)]
 struct MaterialPart {
     id: String, semantic_id: String, mark: String, name: String, body_name: String, role: &'static str,
     assembly_id: String, assembly_name: String, subassembly_id: String, subassembly_name: String,
@@ -4567,54 +4598,80 @@ fn make_slope_cut_stud(
     sw: f64, sd: f64, z_bottom: f64, z_top_left: f64, z_top_right: f64,
     origin: [f64; 3]
 ) -> Result<(), PluginError> {
-    if z_top_left <= z_bottom || z_top_right <= z_bottom {
-        return Err(invalid("shed_roof", format!("Недостаточная высота наклонной стойки «{name}».")));
-    }
-    let semantic_id = format!("slope:{role}:{name}");
-    reserve_physical_member_key(&semantic_id, name)?;
-    let result = (|| -> Result<(), PluginError> {
-    let left = position - sw / 2.0;
-    let right = position + sw / 2.0;
-    let sketch_name = format!("Профиль — {name}");
-    let plane = if along_x {
-        json!({"origin":[0.0,origin[1],0.0],"x_dir":[1.0,0.0,0.0],"y_dir":[0.0,0.0,-1.0]})
+    create_slope_cut_stud_batch(vec![SlopeCutStudPlan {
+        name: name.to_string(), role, along_x, position, sw, sd,
+        z_bottom, z_top_left, z_top_right, origin,
+    }])
+}
+
+// Геометрия одной наклонной стойки. ID уже зарезервирован пакетным планировщиком.
+fn create_slope_cut_stud_geometry(plan: &SlopeCutStudPlan) -> Result<(), PluginError> {
+    let left = plan.position - plan.sw / 2.0;
+    let right = plan.position + plan.sw / 2.0;
+    let sketch_name = format!("Профиль — {}", plan.name);
+    let plane = if plan.along_x {
+        json!({"origin":[0.0,plan.origin[1],0.0],"x_dir":[1.0,0.0,0.0],"y_dir":[0.0,0.0,-1.0]})
     } else {
-        json!({"origin":[origin[0],0.0,0.0],"x_dir":[0.0,1.0,0.0],"y_dir":[0.0,0.0,1.0]})
+        json!({"origin":[plan.origin[0],0.0,0.0],"x_dir":[0.0,1.0,0.0],"y_dir":[0.0,0.0,1.0]})
     };
-    let points = if along_x {
+    let points = if plan.along_x {
         json!([
-            [origin[0]+left, -(origin[2]+z_bottom)],
-            [origin[0]+right, -(origin[2]+z_bottom)],
-            [origin[0]+right, -(origin[2]+z_top_right)],
-            [origin[0]+left, -(origin[2]+z_top_left)]
+            [plan.origin[0]+left, -(plan.origin[2]+plan.z_bottom)],
+            [plan.origin[0]+right, -(plan.origin[2]+plan.z_bottom)],
+            [plan.origin[0]+right, -(plan.origin[2]+plan.z_top_right)],
+            [plan.origin[0]+left, -(plan.origin[2]+plan.z_top_left)]
         ])
     } else {
         json!([
-            [origin[1]+left, origin[2]+z_bottom],
-            [origin[1]+right, origin[2]+z_bottom],
-            [origin[1]+right, origin[2]+z_top_right],
-            [origin[1]+left, origin[2]+z_top_left]
+            [plan.origin[1]+left, plan.origin[2]+plan.z_bottom],
+            [plan.origin[1]+right, plan.origin[2]+plan.z_bottom],
+            [plan.origin[1]+right, plan.origin[2]+plan.z_top_right],
+            [plan.origin[1]+left, plan.origin[2]+plan.z_top_left]
         ])
     };
     commands::run("sketch.create", &json!({"plane":plane,"name":sketch_name}).to_string())?;
     commands::run("sketch.line", &json!({"points":points,"closed":true,"sketch":sketch_name}).to_string())?;
     commands::run("sketch.finish", &json!({"sketch":sketch_name}).to_string())?;
     commands::run("solid.extrude", &json!({
-        "sketch":sketch_name,"profiles":"all","distance":sd,
-        "direction":"positive","operation":"new","body_name":name
+        "sketch":sketch_name,"profiles":"all","distance":plan.sd,
+        "direction":"positive","operation":"new","body_name":plan.name
     }).to_string())?;
-    let (length,width,corner) = if along_x {
-        (sw,sd,[origin[0]+left,origin[1],origin[2]+z_bottom])
+    let (length,width,corner) = if plan.along_x {
+        (plan.sw,plan.sd,[plan.origin[0]+left,plan.origin[1],plan.origin[2]+plan.z_bottom])
     } else {
-        (sd,sw,[origin[0],origin[1]+left,origin[2]+z_bottom])
+        (plan.sd,plan.sw,[plan.origin[0],plan.origin[1]+left,plan.origin[2]+plan.z_bottom])
     };
-    record_material_box(&semantic_id, name, role, length, width, z_top_left.max(z_top_right)-z_bottom, corner);
+    record_material_box(&plan.semantic_id(), &plan.name, plan.role, length, width,
+        plan.z_top_left.max(plan.z_top_right)-plan.z_bottom, corner);
     Ok(())
-    })();
-    if result.is_err() {
-        PHYSICAL_MEMBER_KEYS.with(|keys| { keys.borrow_mut().remove(&semantic_id); });
+}
+
+fn create_slope_cut_stud_batch(plans: Vec<SlopeCutStudPlan>) -> Result<(), PluginError> {
+    let mut ids = BTreeSet::new();
+    for plan in &plans {
+        plan.validate()?;
+        if !ids.insert(plan.semantic_id()) {
+            return Err(invalid("physical_member_id", format!("В пакете повторяется ID наклонной детали «{}».", plan.name)));
+        }
     }
-    result
+    PHYSICAL_MEMBER_KEYS.with(|keys| {
+        let mut keys = keys.borrow_mut();
+        if let Some(plan) = plans.iter().find(|plan| keys.contains(&plan.semantic_id())) {
+            return Err(invalid("physical_member_id", format!("ID наклонной детали «{}» уже зарезервирован.", plan.name)));
+        }
+        for plan in &plans { keys.insert(plan.semantic_id()); }
+        Ok(())
+    })?;
+    for (index, plan) in plans.iter().enumerate() {
+        if let Err(error) = create_slope_cut_stud_geometry(plan) {
+            PHYSICAL_MEMBER_KEYS.with(|keys| {
+                let mut keys = keys.borrow_mut();
+                for pending in plans.iter().skip(index) { keys.remove(&pending.semantic_id()); }
+            });
+            return Err(error);
+        }
+    }
+    Ok(())
 }
 
 fn build_shed_slope_wall_with_openings(
