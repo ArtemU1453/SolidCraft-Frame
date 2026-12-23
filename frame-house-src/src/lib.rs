@@ -1849,7 +1849,7 @@ impl Guest for Plugin {
         let mut rafter_ties = 0u32;
         let mut gable_studs = 0u32;
         if roof_enabled {
-            let result = build_gable_roof(width, depth, wall_height, roof_overhang, roof_rise,
+            let result = build_gable_roof(width, depth, wall_height, stud_depth, roof_overhang, roof_rise,
                 rafter_spacing, rafter_width, rafter_height,
                 collar_ties_enabled, collar_tie_width, collar_tie_height,
                 rafter_ties_enabled, rafter_tie_width, rafter_tie_height)?;
@@ -3960,8 +3960,66 @@ fn build_shed_roof(
     Ok(members.len() as u32)
 }
 
+
+fn cut_gable_rafter_birdsmouth(
+    wall_thickness: f64, width: f64, wall_height: f64, overhang: f64, rise: f64,
+    rafter_depth: f64, rafters: &[FrameMemberPath]
+) -> Result<(), PluginError> {
+    if rafters.is_empty() { return Ok(()); }
+    let slope = rise / (width / 2.0);
+    if !slope.is_finite() || slope <= 0.0 || !rafter_depth.is_finite() || rafter_depth <= 0.0 {
+        return Err(invalid("birdsmouth", "Некорректная геометрия ската или сечение стропила."));
+    }
+    let max_notch_depth = rafter_depth / 4.0;
+    let bearing_min = 38.1_f64;
+    let seat_length = wall_thickness.min(max_notch_depth / slope);
+    if seat_length + 0.001 < bearing_min {
+        return Err(invalid("birdsmouth", format!(
+            "Нельзя сформировать запил с опиранием не менее 38,1 мм и глубиной не более 1/4 высоты стропила. Требуется изменить уклон, толщину стены или сечение стропила (доступная площадка: {:.1} мм).",
+            seat_length
+        )));
+    }
+
+    let sketch = "Запилы стропил — птичий клюв";
+    commands::run("sketch.create", &json!({
+        "plane":"XZ", "offset":-overhang, "name":sketch
+    }).to_string())?;
+    // На плоскости XZ координата эскиза Y направлена против мировой Z.
+    // Два треугольных профиля снимают материал снизу стропил у обеих стен.
+    commands::run("sketch.line", &json!({
+        "points":[
+            [0.0, -wall_height],
+            [seat_length, -wall_height],
+            [seat_length, -(wall_height + slope * seat_length)]
+        ],
+        "closed":true,
+        "sketch":sketch
+    }).to_string())?;
+    commands::run("sketch.line", &json!({
+        "points":[
+            [width, -wall_height],
+            [width - seat_length, -wall_height],
+            [width - seat_length, -(wall_height + slope * seat_length)]
+        ],
+        "closed":true,
+        "sketch":sketch
+    }).to_string())?;
+    commands::run("sketch.finish", "{}")?;
+
+    let targets: Vec<String> = rafters.iter().map(|member| member.body_name.clone()).collect();
+    commands::run("solid.extrude", &json!({
+        "sketch":sketch,
+        "profiles":"all",
+        "through_all":true,
+        "operation":"cut",
+        "targets":targets,
+        "name":"Запилы стропил — опорные площадки"
+    }).to_string())?;
+    Ok(())
+}
+
 fn build_gable_roof(
-    width: f64, depth: f64, wall_height: f64, overhang: f64, rise: f64,
+    width: f64, depth: f64, wall_height: f64, wall_thickness: f64, overhang: f64, rise: f64,
     spacing: f64, rafter_width: f64, rafter_height: f64,
     collar_ties_enabled: bool, collar_tie_width: f64, collar_tie_height: f64,
     rafter_ties_enabled: bool, rafter_tie_width: f64, rafter_tie_height: f64
@@ -4012,6 +4070,14 @@ fn build_gable_roof(
         &rafter_members,
         Some([rafter_width / 2.0, 0.0])
     )?;
+
+    // Настоящие запилы "птичий клюв": горизонтальная площадка опирания
+    // на верхнюю обвязку и вертикальный упор. Ограничиваем глубину 1/4
+    // высоты стропила и сохраняем минимум 38,1 мм опирания на древесину.
+    cut_gable_rafter_birdsmouth(
+        wall_thickness, width, wall_height, overhang, rise, rafter_height, &rafter_members
+    )?;
+
     for member in &rafter_members {
         record_material_member(&member.display_name, &member.body_name, "rafter", member.length,
             rafter_width, rafter_height, member.start, member.end);
