@@ -4993,38 +4993,39 @@ fn build_floor_frame(
     label: &str, width: f64, depth: f64, sw: f64, sd: f64, spacing: f64, z: f64,
     count: &mut u32, plates: &mut u32
 ) -> Result<(), PluginError> {
-    // Периметр платформы: передняя/задняя балки и две боковые балки.
-    make_box_role_scoped(label, &format!("{label} — передняя обвязочная балка"), "floor_rim", width, sd, sd, [0.0, 0.0, z])?;
-    make_box_role_scoped(label, &format!("{label} — задняя обвязочная балка"), "floor_rim", width, sd, sd, [0.0, depth - sd, z])?;
-    make_box_role_scoped(label, &format!("{label} — левая боковая обвязочная балка"), "floor_rim", sd, depth - 2.0 * sd, sd,
-        [0.0, sd, z])?;
-    make_box_role_scoped(label, &format!("{label} — правая боковая обвязочная балка"), "floor_rim", sd, depth - 2.0 * sd, sd,
-        [width - sd, sd, z])?;
-    *count += 4;
-    *plates += 4;
+    // Весь настил планируется до создания первой детали: периметр, лаги и распорки.
+    let mut plans = Vec::<PhysicalMemberPlan>::new();
+    push_scoped_box_plan(&mut plans, label, &format!("{label} — передняя обвязочная балка"),
+        "floor_rim", width, sd, sd, [0.0, 0.0, z]);
+    push_scoped_box_plan(&mut plans, label, &format!("{label} — задняя обвязочная балка"),
+        "floor_rim", width, sd, sd, [0.0, depth - sd, z]);
+    push_scoped_box_plan(&mut plans, label, &format!("{label} — левая боковая обвязочная балка"),
+        "floor_rim", sd, depth - 2.0 * sd, sd, [0.0, sd, z]);
+    push_scoped_box_plan(&mut plans, label, &format!("{label} — правая боковая обвязочная балка"),
+        "floor_rim", sd, depth - 2.0 * sd, sd, [width - sd, sd, z]);
 
     // Лаги пролетают по короткому размеру (Y), а шаг распределяется по ширине (X).
     let clear_width = width - 2.0 * sd;
     let clear_depth = depth - 2.0 * sd;
     let positions = stud_positions(clear_width, sw, spacing);
     for (index, center) in positions.iter().enumerate() {
-        make_box_role_scoped(label, &format!("{label} — балка {}", index + 1), "floor_joist",
-            sw, clear_depth, sd, [sd + center - sw / 2.0, sd, z])?;
-        *count += 1;
-        *plates += 1;
+        push_scoped_box_plan(&mut plans, label, &format!("{label} — балка {}", index + 1), "floor_joist",
+            sw, clear_depth, sd, [sd + center - sw / 2.0, sd, z]);
     }
 
     // Один ряд распорок в середине пролёта удерживает лаги от бокового скручивания.
     for (index, pair) in positions.windows(2).enumerate() {
         let gap = pair[1] - pair[0] - sw;
         if gap > 0.0 {
-            make_box_role_scoped(label, &format!("{label} — распорка {}", index + 1), "blocking",
-                gap, sw, sd,
-                [sd + pair[0] + sw / 2.0, sd + clear_depth / 2.0 - sw / 2.0, z])?;
-            *count += 1;
-            *plates += 1;
+            push_scoped_box_plan(&mut plans, label, &format!("{label} — распорка {}", index + 1), "blocking",
+                gap, sw, sd, [sd + pair[0] + sw / 2.0, sd + clear_depth / 2.0 - sw / 2.0, z]);
         }
     }
+
+    let planned_count = plans.len() as u32;
+    create_physical_box_batch(plans)?;
+    *count += planned_count;
+    *plates += planned_count;
     Ok(())
 }
 
