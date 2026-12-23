@@ -1904,6 +1904,12 @@ impl Guest for Plugin {
         // раскладки. Не позволяем генератору молча оставить в них наложение
         // цельных обвязок или придумать приоритет только по порядку стен.
         let wall_topology = crate::wall_layout::segments_json(&physical_wall_axes);
+        // Единый типизированный список физических участков формируется сразу
+        // для наружного периметра и внутренних перегородок. Наружные построители
+        // будут переведены на эти записи следующим этапом; внутренние уже используют их.
+        let physical_wall_segments = crate::wall_layout::physical_wall_segments(
+            &physical_wall_axes, &wall_topology, stud_depth
+        );
         if let Some(nodes) = wall_topology["узлы_сопряжения"].as_array() {
             for node in nodes {
                 let incident = node["стены"].as_array().cloned().unwrap_or_default();
@@ -1962,9 +1968,12 @@ impl Guest for Plugin {
                     wall.name
                 )));
             }
-            let physical_segment = crate::wall_layout::physical_wall_segment(
-                wall, &physical_wall_axes, &wall_topology, stud_depth
-            );
+            let physical_segment = physical_wall_segments.iter()
+                .find(|segment| segment.wall_id == wall.id)
+                .cloned()
+                .ok_or_else(|| invalid("internal_walls", format!(
+                    "Для перегородки «{}» не удалось сформировать физический сегмент из общей модели стен.", wall.name
+                )))?;
             internal_t_ends_trimmed += physical_segment.ends.joint_low as u32
                 + physical_segment.ends.joint_high as u32;
             build_internal_partition(
