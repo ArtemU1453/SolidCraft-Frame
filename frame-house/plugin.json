@@ -850,8 +850,8 @@
             },
             "include_collar_ties": {
               "type": "boolean",
-              "title": "Добавить затяжки крыши",
-              "description": "Горизонтальные связи между стропильными ногами.",
+              "title": "Добавить воротниковые связи",
+              "description": "Связи в верхней трети чердачного пространства: препятствуют разъединению стропил у конька при ветровом воздействии.",
               "default": false,
               "x-solidcraft-section": "Затяжки и укосины",
               "x-solidcraft-visible-when": {
@@ -896,6 +896,45 @@
                     "field": "include_collar_ties",
                     "eq": true
                   }
+                ]
+              }
+            },
+            "include_rafter_ties": {
+              "type": "boolean",
+              "title": "Добавить стропильные затяжки",
+              "description": "Связи в нижней трети чердачного пространства, препятствующие распиранию наружных стен. Отключать только при наличии расчётной несущей коньковой балки или другого проектного решения.",
+              "default": true,
+              "x-solidcraft-section": "Затяжки и укосины",
+              "x-solidcraft-visible-when": {
+                "field": "show_advanced_options",
+                "eq": true
+              }
+            },
+            "rafter_tie_width": {
+              "type": "number",
+              "title": "Ширина стропильной затяжки",
+              "default": 50,
+              "minimum": 30,
+              "maximum": 100,
+              "unit": "mm",
+              "x-solidcraft-visible-when": {
+                "all": [
+                  {"field": "show_advanced_options", "eq": true},
+                  {"field": "include_rafter_ties", "eq": true}
+                ]
+              }
+            },
+            "rafter_tie_height": {
+              "type": "number",
+              "title": "Высота стропильной затяжки",
+              "default": 150,
+              "minimum": 100,
+              "maximum": 250,
+              "unit": "mm",
+              "x-solidcraft-visible-when": {
+                "all": [
+                  {"field": "show_advanced_options", "eq": true},
+                  {"field": "include_rafter_ties", "eq": true}
                 ]
               }
             },
