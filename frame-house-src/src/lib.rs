@@ -1878,7 +1878,7 @@ impl Guest for Plugin {
             gable_studs = build_gable_end_studs(width, depth, wall_height, roof_rise,
                 stud_width, stud_depth, spacing, rafter_height, roof_lower_offset, &mut count, &mut studs)?;
         } else if shed_roof_enabled {
-            roof_members = build_shed_roof(width, depth, wall_height, roof_overhang, shed_roof_rise,
+            roof_members = build_shed_roof(width, depth, wall_height, stud_depth, roof_overhang, shed_roof_rise,
                 rafter_spacing, rafter_width, rafter_height, &shed_roof_direction)?;
             count += roof_members;
         }
