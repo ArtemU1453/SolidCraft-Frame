@@ -1889,6 +1889,16 @@ impl Guest for Plugin {
         // отклоняются до создания тел, чтобы не выдавать осевые коробки за повёрнутую геометрию.
         let mut internal_wall_count = 0u32;
         let mut internal_t_ends_trimmed = 0u32;
+        // Общая осевая модель для физических примыканий: наружный периметр
+        // плюс внутренние перегородки. Оси наружных стен совпадают с их
+        // наружными гранями; внутренний торец ветви поэтому смещается на sd.
+        let mut physical_wall_axes = vec![
+            WallAxisDefinition { id: "W1".to_string(), name: "Передняя стена".to_string(), wall_type: "наружная".to_string(), start: [0.0, 0.0, 0.0], end: [width, 0.0, 0.0], height: wall_height },
+            WallAxisDefinition { id: "W2".to_string(), name: "Задняя стена".to_string(), wall_type: "наружная".to_string(), start: [0.0, depth, 0.0], end: [width, depth, 0.0], height: wall_height },
+            WallAxisDefinition { id: "W3".to_string(), name: "Левая стена".to_string(), wall_type: "наружная".to_string(), start: [0.0, 0.0, 0.0], end: [0.0, depth, 0.0], height: wall_height },
+            WallAxisDefinition { id: "W4".to_string(), name: "Правая стена".to_string(), wall_type: "наружная".to_string(), start: [width, 0.0, 0.0], end: [width, depth, 0.0], height: wall_height },
+        ];
+        physical_wall_axes.extend(internal_walls.iter().cloned());
         for wall in &internal_walls {
             let dx = wall.end[0] - wall.start[0];
             let dy = wall.end[1] - wall.start[1];
@@ -1913,8 +1923,8 @@ impl Guest for Plugin {
                     wall.name
                 )));
             }
-            let (trim_low, trim_high) = internal_partition_t_ends(wall, &internal_walls);
-            internal_t_ends_trimmed += trim_low as u32 + trim_high as u32;
+            let (trim_low, trim_high) = internal_partition_t_ends(wall, &physical_wall_axes, stud_depth);
+            internal_t_ends_trimmed += (trim_low > 0.01) as u32 + (trim_high > 0.01) as u32;
             build_internal_partition(
                 wall, along_x, stud_width, stud_depth, spacing, top_plates, trim_low, trim_high,
                 &mut count, &mut studs, &mut plates
@@ -4709,18 +4719,21 @@ fn build_floor_frame(
     Ok(())
 }
 
-// Возвращает признаки Т-примыканий концов внутренних перегородок.
-// Для первого физического прохода обрабатываются только ортогональные стены
-// одинаковой высоты: основная стена остаётся непрерывной, ветвь укорачивается
-// до её грани, а торцевая стойка ветви не дублирует стойку основной стены.
-fn internal_partition_t_ends(wall: &WallAxisDefinition, all: &[WallAxisDefinition]) -> (bool, bool) {
+// Возвращает длину подрезки каждого конца внутренней перегородки.
+// Для внутренней стены-хозяина ось проходит по середине сечения, поэтому
+// ветвь заканчивается на грани после sd/2. Ось наружной стены задана по
+// наружной грани здания, поэтому ветвь должна доходить до внутренней грани
+// стены: отступ равен полной толщине sd.
+fn internal_partition_t_ends(
+    wall: &WallAxisDefinition, all: &[WallAxisDefinition], sd: f64
+) -> (f64, f64) {
     let dx = wall.end[0] - wall.start[0];
     let dy = wall.end[1] - wall.start[1];
     let horizontal = dy.abs() <= 0.01 && dx.abs() > 0.01;
     let vertical = dx.abs() <= 0.01 && dy.abs() > 0.01;
-    if !horizontal && !vertical { return (false, false); }
-    let mut low = false;
-    let mut high = false;
+    if !horizontal && !vertical { return (0.0, 0.0); }
+    let mut low = 0.0f64;
+    let mut high = 0.0f64;
     for host in all.iter().filter(|candidate| candidate.id != wall.id && candidate.height - wall.height >= -0.01) {
         let hx = host.end[0] - host.start[0];
         let hy = host.end[1] - host.start[1];
@@ -4733,18 +4746,21 @@ fn internal_partition_t_ends(wall: &WallAxisDefinition, all: &[WallAxisDefinitio
             let host_at_end = (endpoint[0] - host.start[0]).hypot(endpoint[1] - host.start[1]) <= 0.1
                 || (endpoint[0] - host.end[0]).hypot(endpoint[1] - host.end[1]) <= 0.1;
             if host_at_end { continue; }
+            let trim = if host.wall_type == "наружная" { sd } else { sd / 2.0 };
             if horizontal {
-                if endpoint[0] <= wall.start[0].min(wall.end[0]) + 0.1 { low = true; } else { high = true; }
-            } else if endpoint[1] <= wall.start[1].min(wall.end[1]) + 0.1 { low = true; } else { high = true; }
+                if endpoint[0] <= wall.start[0].min(wall.end[0]) + 0.1 { low = low.max(trim); }
+                else { high = high.max(trim); }
+            } else if endpoint[1] <= wall.start[1].min(wall.end[1]) + 0.1 {
+                low = low.max(trim);
+            } else { high = high.max(trim); }
         }
     }
-    // Физический построитель смещает торец ветви на половину толщины хозяина.
     (low, high)
 }
 
 fn build_internal_partition(
     wall: &WallAxisDefinition, along_x: bool, sw: f64, sd: f64,
-    spacing: f64, top_count: u32, trim_low: bool, trim_high: bool,
+    spacing: f64, top_count: u32, trim_low: f64, trim_high: f64,
     count: &mut u32, studs: &mut u32, plates: &mut u32
 ) -> Result<(), PluginError> {
     let raw_length = if along_x {
@@ -4752,8 +4768,8 @@ fn build_internal_partition(
     } else {
         (wall.end[1] - wall.start[1]).abs()
     };
-    let trim_start = if trim_low { sd / 2.0 } else { 0.0 };
-    let trim_end = if trim_high { sd / 2.0 } else { 0.0 };
+    let trim_start = trim_low;
+    let trim_end = trim_high;
     let length = raw_length - trim_start - trim_end;
     if length <= 2.0 * sw { return Err(invalid("internal_walls", format!("После учёта Т-примыканий перегородка «{}» слишком короткая.", wall.name))); }
     let stud_height = wall.height - (top_count as f64 + 1.0) * sw;
@@ -4785,8 +4801,8 @@ fn build_internal_partition(
     }
 
     let mut positions = stud_positions(length, sw, spacing);
-    if trim_low && !positions.is_empty() { positions.remove(0); }
-    if trim_high && !positions.is_empty() { positions.pop(); }
+    if trim_low > 0.01 && !positions.is_empty() { positions.remove(0); }
+    if trim_high > 0.01 && !positions.is_empty() { positions.pop(); }
     for (index, position) in positions.iter().enumerate() {
         let (stud_length, stud_width, corner) = if along_x {
             (sw, sd, [base_x + position - sw / 2.0, base_y - sd / 2.0, sw])
