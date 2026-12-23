@@ -1888,6 +1888,7 @@ impl Guest for Plugin {
         // Поддерживаются только оси, параллельные X или Y; диагональные стены
         // отклоняются до создания тел, чтобы не выдавать осевые коробки за повёрнутую геометрию.
         let mut internal_wall_count = 0u32;
+        let mut internal_t_ends_trimmed = 0u32;
         for wall in &internal_walls {
             let dx = wall.end[0] - wall.start[0];
             let dy = wall.end[1] - wall.start[1];
@@ -1912,7 +1913,8 @@ impl Guest for Plugin {
                     wall.name
                 )));
             }
-            let (trim_low, trim_high) = internal_partition_t_ends(wall, &internal_walls, stud_depth);
+            let (trim_low, trim_high) = internal_partition_t_ends(wall, &internal_walls);
+            internal_t_ends_trimmed += trim_low as u32 + trim_high as u32;
             build_internal_partition(
                 wall, along_x, stud_width, stud_depth, spacing, top_plates, trim_low, trim_high,
                 &mut count, &mut studs, &mut plates
@@ -2228,7 +2230,8 @@ impl Guest for Plugin {
             "правый_оконный_проём": right_window.is_some(),
             "стен": 4 + internal_wall_count,
             "внутренних_перегородок_создано": internal_wall_count,
-            "примечание": "Дверные и оконные проёмы с усилением доступны на всех четырёх стенах."
+            "торцов_перегородок_согласовано_по_т_примыканиям": internal_t_ends_trimmed,
+            "примечание": "Дверные и оконные проёмы с усилением доступны на всех четырёх стенах. Внутренние ортогональные Т-примыкания одинаковой высоты: основная стена непрерывна, ветвь заканчивается у её грани; торцевые стойки ветви не дублируют стойки основной стены."
         }).to_string())
     }
 }
@@ -4710,7 +4713,7 @@ fn build_floor_frame(
 // Для первого физического прохода обрабатываются только ортогональные стены
 // одинаковой высоты: основная стена остаётся непрерывной, ветвь укорачивается
 // до её грани, а торцевая стойка ветви не дублирует стойку основной стены.
-fn internal_partition_t_ends(wall: &WallAxisDefinition, all: &[WallAxisDefinition], sd: f64) -> (bool, bool) {
+fn internal_partition_t_ends(wall: &WallAxisDefinition, all: &[WallAxisDefinition]) -> (bool, bool) {
     let dx = wall.end[0] - wall.start[0];
     let dy = wall.end[1] - wall.start[1];
     let horizontal = dy.abs() <= 0.01 && dx.abs() > 0.01;
@@ -4735,8 +4738,7 @@ fn internal_partition_t_ends(wall: &WallAxisDefinition, all: &[WallAxisDefinitio
             } else if endpoint[1] <= wall.start[1].min(wall.end[1]) + 0.1 { low = true; } else { high = true; }
         }
     }
-    // sd/2 переводит торец ветви с оси хозяина на его грань.
-    let _ = sd;
+    // Физический построитель смещает торец ветви на половину толщины хозяина.
     (low, high)
 }
 
