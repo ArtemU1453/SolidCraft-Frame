@@ -1680,6 +1680,8 @@ impl Guest for Plugin {
             }
         }
 
+        let perimeter_layout = crate::wall_layout::RectangularPerimeterLayout::new(width, depth, stud_depth)
+            .ok_or_else(|| invalid("wall_layout", "Толщина наружной стены не помещается в габариты прямоугольного периметра."))?;
         let side_length = perimeter_layout.side_wall_length;
         let assign_full_height = |opening: Option<Opening>| -> Option<Opening> {
             opening.map(|mut o| { o.full_height_studs = required_full_height_studs(o.width, ultimate_wind_speed_mph, wind_exposure).unwrap_or(1); o })
@@ -1713,8 +1715,6 @@ impl Guest for Plugin {
 
         // C22: предварительная оценка до первого создания тела. Это диапазон,
         // а не счётчик фактических host calls: стоимость зависит от реализации SolidCraft.
-        let perimeter_layout = crate::wall_layout::RectangularPerimeterLayout::new(width, depth, stud_depth)
-            .ok_or_else(|| invalid("wall_layout", "Толщина наружной стены не помещается в габариты прямоугольного периметра."))?;
         let side_length_estimate = perimeter_layout.side_wall_length;
         let mut estimated_members = 2.0 * ((width / spacing).ceil() + 1.0)
             + 2.0 * ((side_length_estimate / spacing).ceil() + 1.0)
