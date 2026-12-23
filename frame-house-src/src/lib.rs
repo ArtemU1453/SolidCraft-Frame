@@ -4476,14 +4476,21 @@ fn build_gable_end_studs(
     // реальную нижнюю грань доски, включая округление её высоты.
     let ridge_left = ridge_x - rafter_width / 2.0;
     let ridge_right = ridge_x + rafter_width / 2.0;
-    for (side, _) in [("Передний фронтон", 0.0), ("Задний фронтон", depth - sd)] {
+    for side in ["Передний фронтон", "Задний фронтон"] {
         let ridge_studs: Vec<String> = stud_positions(width, sw, spacing)
             .iter()
             .enumerate()
             .filter_map(|(index, center)| {
                 let left_x = (*center - sw / 2.0).max(0.0);
                 let right_x = (*center + sw / 2.0).min(width);
-                if right_x >= ridge_left - 1e-6 && left_x <= ridge_right + 1e-6 {
+                let roof_bottom_at = |x: f64| {
+                    wall_height + rise * (1.0 - (x - ridge_x).abs() / ridge_x) - lower_offset
+                };
+                let top_left = roof_bottom_at(left_x);
+                let top_right = roof_bottom_at(right_x);
+                let tall_enough = top_left.min(top_right) - wall_height >= sw;
+                let overlaps_ridge = right_x >= ridge_left - 1e-6 && left_x <= ridge_right + 1e-6;
+                if tall_enough && overlaps_ridge {
                     Some(format!("{side} — стойка {}", index + 1))
                 } else {
                     None
