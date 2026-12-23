@@ -141,16 +141,12 @@ pub(crate) fn segments_json(walls: &[WallAxis]) -> Value {
         CutPoint { t: 1.0, node_id: format!("END-{}-B", wall.id) },
     ]).collect();
     let mut nodes = BTreeMap::<String, Value>::new();
+    let mut level_conflicts = Vec::<Value>::new();
 
     for i in 0..walls.len() {
         for j in (i + 1)..walls.len() {
             let a = &walls[i];
             let b = &walls[j];
-            if (a.start[2] - b.start[2]).abs() > 0.01
-                || (a.end[2] - b.end[2]).abs() > 0.01 {
-                continue;
-            }
-
             let p = [a.start[0], a.start[1]];
             let q = [b.start[0], b.start[1]];
             let r = [a.end[0] - a.start[0], a.end[1] - a.start[1]];
@@ -171,10 +167,24 @@ pub(crate) fn segments_json(walls: &[WallAxis]) -> Value {
 
             let ta = ta.clamp(0.0, 1.0);
             let tb = tb.clamp(0.0, 1.0);
+            let za = a.start[2] + (a.end[2] - a.start[2]) * ta;
+            let zb = b.start[2] + (b.end[2] - b.start[2]) * tb;
+            if (za - zb).abs() > 0.01 {
+                level_conflicts.push(json!({
+                    "стена_a_id": a.id,
+                    "стена_b_id": b.id,
+                    "координата_xy_мм": [p[0] + ta * r[0], p[1] + ta * r[1]],
+                    "отметка_a_мм": za,
+                    "отметка_b_мм": zb,
+                    "разница_отметок_мм": (za - zb).abs(),
+                    "статус": "пересечение_в_плане_на_разных_высотах"
+                }));
+                continue;
+            }
             let point = [
                 p[0] + ta * r[0],
                 p[1] + ta * r[1],
-                (a.start[2] + b.start[2]) / 2.0,
+                (za + zb) / 2.0,
             ];
             let a_end = ta <= EPS || ta >= 1.0 - EPS;
             let b_end = tb <= EPS || tb >= 1.0 - EPS;
@@ -236,8 +246,10 @@ pub(crate) fn segments_json(walls: &[WallAxis]) -> Value {
         "количество_узлов": node_list.len(),
         "стеновые_сегменты": segments,
         "узлы_сопряжения": node_list,
+        "конфликты_отметок": level_conflicts,
         "ограничения": [
-            "Разбиение выполняется по пересечениям осей в плане на одном уровне.",
+            "Разбиение выполняется по пересечениям осей в плане с интерполяцией высотной отметки в точке пересечения.",
+            "Пересечения в плане на разных высотах регистрируются отдельно и не объединяются в общий узел.",
             "Коллинеарные наложения и физические пересечения объёмов требуют отдельной проверки.",
             "Топологический узел не означает, что конструктивное соединение уже сформировано."
         ]
