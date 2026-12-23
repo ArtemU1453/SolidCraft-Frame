@@ -1962,10 +1962,10 @@ impl Guest for Plugin {
                     wall.name
                 )));
             }
-            let (trim_low, trim_high) = crate::wall_layout::physical_end_trims(wall, &physical_wall_axes, &wall_topology, stud_depth);
-            internal_t_ends_trimmed += (trim_low > 0.01) as u32 + (trim_high > 0.01) as u32;
+            let physical_ends = crate::wall_layout::physical_end_trims(wall, &physical_wall_axes, &wall_topology, stud_depth);
+            internal_t_ends_trimmed += physical_ends.joint_low as u32 + physical_ends.joint_high as u32;
             build_internal_partition(
-                wall, along_x, stud_width, stud_depth, spacing, top_plates, trim_low, trim_high,
+                wall, along_x, stud_width, stud_depth, spacing, top_plates, physical_ends,
                 &mut count, &mut studs, &mut plates
             )?;
             internal_wall_count += 1;
@@ -4810,7 +4810,7 @@ fn internal_wall_axis_conflict(walls: &[WallAxisDefinition]) -> Option<(String, 
 
 fn build_internal_partition(
     wall: &WallAxisDefinition, along_x: bool, sw: f64, sd: f64,
-    spacing: f64, top_count: u32, trim_low: f64, trim_high: f64,
+    spacing: f64, top_count: u32, physical_ends: crate::wall_layout::PhysicalWallEnds,
     count: &mut u32, studs: &mut u32, plates: &mut u32
 ) -> Result<(), PluginError> {
     let raw_length = if along_x {
@@ -4818,8 +4818,8 @@ fn build_internal_partition(
     } else {
         (wall.end[1] - wall.start[1]).abs()
     };
-    let trim_start = trim_low;
-    let trim_end = trim_high;
+    let trim_start = physical_ends.trim_low;
+    let trim_end = physical_ends.trim_high;
     let length = raw_length - trim_start - trim_end;
     if length <= 2.0 * sw { return Err(invalid("internal_walls", format!("После учёта Т-примыканий перегородка «{}» слишком короткая.", wall.name))); }
     let stud_height = wall.height - (top_count as f64 + 1.0) * sw;
@@ -4851,8 +4851,8 @@ fn build_internal_partition(
     }
 
     let mut positions = stud_positions(length, sw, spacing);
-    if trim_low > 0.01 && !positions.is_empty() { positions.remove(0); }
-    if trim_high > 0.01 && !positions.is_empty() { positions.pop(); }
+    if physical_ends.joint_low && !positions.is_empty() { positions.remove(0); }
+    if physical_ends.joint_high && !positions.is_empty() { positions.pop(); }
     for (index, position) in positions.iter().enumerate() {
         let (stud_length, stud_width, corner) = if along_x {
             (sw, sd, [base_x + position - sw / 2.0, base_y - sd / 2.0, sw])
