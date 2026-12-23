@@ -371,11 +371,11 @@ pub(crate) fn physical_end_trims(wall: &WallAxis, all: &[WallAxis], layout: &Val
     let vertical = dx.abs() <= 0.01 && dy.abs() > 0.01;
     if !horizontal && !vertical { return (0.0, 0.0); }
 
-    let nodes = layout["узлы_сопряжения"].as_array().cloned().unwrap_or_default();
+    let Some(nodes) = layout["узлы_сопряжения"].as_array() else { return (0.0, 0.0); };
     let mut low = 0.0f64;
     let mut high = 0.0f64;
 
-    for node in &nodes {
+    for node in nodes {
         let Some(values) = node["координата_мм"].as_array() else { continue; };
         if values.len() != 3 { continue; }
         let (Some(x), Some(y), Some(z)) =
