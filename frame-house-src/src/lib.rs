@@ -164,9 +164,10 @@ fn clearance_candidate_bounds(part: &MaterialPart) -> ([f64; 3], [f64; 3]) {
 
 fn annotate_clearance_items(items: &mut [Value], parts_by_body: &BTreeMap<&str, &MaterialPart>) {
     for item in items {
-        for (body_key, detail_key) in [("a", "деталь_а"), ("b", "деталь_б")] {
-            let Some(body_name) = item[body_key].as_str() else { continue; };
-            let Some(part) = parts_by_body.get(body_name) else { continue; };
+        let part_a = item["a"].as_str().and_then(|name| parts_by_body.get(name).copied());
+        let part_b = item["b"].as_str().and_then(|name| parts_by_body.get(name).copied());
+        for (part, detail_key) in [(part_a, "деталь_а"), (part_b, "деталь_б")] {
+            let Some(part) = part else { continue; };
             item[detail_key] = json!({
                 "имя_тела": part.body_name,
                 "наименование": part.name,
@@ -176,6 +177,21 @@ fn annotate_clearance_items(items: &mut [Value], parts_by_body: &BTreeMap<&str, 
                 "id": part.id,
                 "сборка": part.assembly_name,
                 "подсборка": part.subassembly_name
+            });
+        }
+        if let (Some(a), Some(b)) = (part_a, part_b) {
+            let approximate = item["exact"].as_bool() == Some(false);
+            let (code, title, basis, confidence) = classify_geometric_contact(a, b, approximate);
+            item["код_сопряжения"] = json!(code);
+            item["тип_сопряжения"] = json!(title);
+            item["основание_классификации"] = json!(basis);
+            item["уверенность_классификации"] = json!(confidence);
+        }
+        if let Some(exact) = item["exact"].as_bool() {
+            item["точность_измерения"] = json!(if exact {
+                "точная_геометрия"
+            } else {
+                "приближённая_оценка"
             });
         }
     }
@@ -2471,9 +2487,13 @@ impl Guest for Plugin {
             "объёмных_пересечений":clearance_overlaps.len(),
             "непроверенных_пар":clearance_unchecked.len(),
             "преднамеренных_контактов":clearance_intended.iter().take(80).cloned().collect::<Vec<_>>(),
+            "преднамеренных_контактов_не_показано":clearance_intended.len().saturating_sub(80),
             "контакты_и_сближения":clearance_near.iter().take(80).cloned().collect::<Vec<_>>(),
+            "контактов_и_сближений_не_показано":clearance_near.len().saturating_sub(80),
             "объёмные_пересечения":clearance_overlaps.iter().take(80).cloned().collect::<Vec<_>>(),
+            "объёмных_пересечений_не_показано":clearance_overlaps.len().saturating_sub(80),
             "не_проверено":clearance_unchecked.iter().take(80).cloned().collect::<Vec<_>>(),
+            "непроверенных_пар_не_показано":clearance_unchecked.len().saturating_sub(80),
             "ошибка":exact_clearance_error,
             "допуск_мм":0.1,
             "порог_поиска_зазора_мм":MAX_ROOF_CLEARANCE_MM
