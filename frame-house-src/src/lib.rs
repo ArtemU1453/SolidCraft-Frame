@@ -4821,18 +4821,20 @@ fn internal_partition_t_ends(
         // относительно непрерывной стены. Это поддерживает несколько ветвей
         // у одного непрерывного хозяина, если сама геометрия однозначна.
         let mut trim = 0.0f64;
-        if !through.is_empty() {
-            for host_id in &through {
-                let Some(host) = all.iter().find(|candidate| candidate.id == *host_id) else { continue; };
-                if host.height - wall.height < -0.01 { continue; }
-                let host_dx = host.end[0] - host.start[0];
-                let host_dy = host.end[1] - host.start[1];
-                let host_horizontal = host_dy.abs() <= 0.01 && host_dx.abs() > 0.01;
-                let host_vertical = host_dx.abs() <= 0.01 && host_dy.abs() > 0.01;
-                if (horizontal && !host_vertical) || (vertical && !host_horizontal) { continue; }
-                trim = trim.max(if host.wall_type == "наружная" { sd } else { sd / 2.0 });
+        if through.len() == 1 {
+            let host_id = through[0];
+            if let Some(host) = all.iter().find(|candidate| candidate.id == host_id) {
+                if host.height - wall.height >= -0.01 {
+                    let host_dx = host.end[0] - host.start[0];
+                    let host_dy = host.end[1] - host.start[1];
+                    let host_horizontal = host_dy.abs() <= 0.01 && host_dx.abs() > 0.01;
+                    let host_vertical = host_dx.abs() <= 0.01 && host_dy.abs() > 0.01;
+                    if !((horizontal && !host_vertical) || (vertical && !host_horizontal)) {
+                        trim = if host.wall_type == "наружная" { sd } else { sd / 2.0 };
+                    }
+                }
             }
-        } else if terminating.len() == 2 {
+        } else if through.is_empty() && terminating.len() == 2 {
             // L-узел: используем выбранную топологией непрерывную ось.
             // В текущем физическом правиле X остаётся непрерывной,
             // а вертикальная внутренняя ветвь подрезается на половину толщины.
