@@ -1,7 +1,6 @@
 #![recursion_limit = "256"]
 wit_bindgen::generate!({ path: "wit", world: "command-plugin" });
 
-mod wall_layout;
 
 // Host-independent domain model; migration of existing builders is incremental.
 pub use frame_core as domain_core;
@@ -355,7 +354,7 @@ fn node_type_for_parts(a: &MaterialPart, b: &MaterialPart) -> Option<(&'static s
 // Граф фиксирует топологию периметра по опорным осям здания.
 // Оси привязки проходят по внешнему контуру; они не являются центровыми
 // линиями сечений досок и не заменяют точную проверку геометрии тел.
-type WallAxisDefinition = crate::wall_layout::WallAxis;
+type WallAxisDefinition = domain_core::wall_layout::WallAxis;
 
 // Универсальная топологическая модель оси стены. На этом этапе связи
 // обнаруживаются только при совпадении концов осей; Т-примыкания,
@@ -377,7 +376,7 @@ fn point_on_wall_segment(point: [f64; 3], wall: &WallAxisDefinition, tolerance: 
 
 fn wall_axis_graph_json(walls: &[WallAxisDefinition]) -> Value {
     // Граф и сегментация используют один расчётный источник.
-    let layout = crate::wall_layout::segments_json(walls);
+    let layout = domain_core::wall_layout::segments_json(walls);
     let nodes = layout["узлы_сопряжения"].as_array().cloned().unwrap_or_default();
     let segments = layout["стеновые_сегменты"].as_array().cloned().unwrap_or_default();
 
@@ -2020,7 +2019,7 @@ impl Guest for Plugin {
             }
         }
 
-        let perimeter_layout = crate::wall_layout::RectangularPerimeterLayout::new(width, depth, stud_depth)
+        let perimeter_layout = domain_core::wall_layout::RectangularPerimeterLayout::new(width, depth, stud_depth)
             .ok_or_else(|| invalid("wall_layout", "Толщина наружной стены не помещается в габариты прямоугольного периметра."))?;
         let side_length = perimeter_layout.side_wall_length;
         let assign_full_height = |opening: Option<Opening>| -> Option<Opening> {
@@ -2186,11 +2185,11 @@ impl Guest for Plugin {
         ];
         physical_wall_axes.extend(internal_walls.iter().cloned());
 
-        let wall_topology = crate::wall_layout::segments_json(&physical_wall_axes);
+        let wall_topology = domain_core::wall_layout::segments_json(&physical_wall_axes);
         // Единый типизированный список физических участков формируется сразу
         // для наружного периметра и внутренних перегородок. Наружные построители
         // будут переведены на эти записи следующим этапом; внутренние уже используют их.
-        let physical_wall_segments = crate::wall_layout::physical_wall_segments(
+        let physical_wall_segments = domain_core::wall_layout::physical_wall_segments(
             &physical_wall_axes, &wall_topology, stud_depth
         );
 
@@ -2199,7 +2198,7 @@ impl Guest for Plugin {
         let physical_wall_length = |wall_id: &str| -> Result<f64, PluginError> {
             let wall = physical_wall_axes.iter().find(|wall| wall.id == wall_id)
                 .ok_or_else(|| invalid("wall_layout", format!("Не найдена ось наружной стены {wall_id}.")))?;
-            crate::wall_layout::physical_wall_axis_from_segments(wall, &physical_wall_segments)
+            domain_core::wall_layout::physical_wall_axis_from_segments(wall, &physical_wall_segments)
                 .map(|segment| segment.length)
                 .ok_or_else(|| invalid("wall_layout", format!("Не удалось собрать непрерывную физическую ось наружной стены {wall_id}.")))
         };
@@ -2324,7 +2323,7 @@ impl Guest for Plugin {
                     wall.name
                 )));
             }
-            let physical_segment = crate::wall_layout::physical_wall_axis_from_segments(
+            let physical_segment = domain_core::wall_layout::physical_wall_axis_from_segments(
                 wall, &physical_wall_segments
             ).ok_or_else(|| invalid("internal_walls", format!(
                 "Для перегородки «{}» не удалось собрать непрерывную физическую ось из сегментов общей модели стен.", wall.name
@@ -5387,7 +5386,7 @@ fn internal_wall_axis_conflict(walls: &[WallAxisDefinition]) -> Option<(String, 
 
 fn build_internal_partition(
     wall: &WallAxisDefinition, along_x: bool, sw: f64, sd: f64,
-    spacing: f64, top_count: u32, physical_segment: crate::wall_layout::PhysicalWallSegment,
+    spacing: f64, top_count: u32, physical_segment: domain_core::wall_layout::PhysicalWallSegment,
     count: &mut u32, studs: &mut u32, plates: &mut u32
 ) -> Result<(), PluginError> {
     let length = physical_segment.length;
@@ -5844,7 +5843,7 @@ fn create_physical_box_batch(plans: Vec<PhysicalMemberPlan>) -> Result<(), Plugi
 fn physical_member_registry_json(
     parts: &[MaterialPart],
     walls: &[WallAxisDefinition],
-    segments: &[crate::wall_layout::PhysicalWallSegment],
+    segments: &[domain_core::wall_layout::PhysicalWallSegment],
 ) -> Value {
     let mut grouped = BTreeMap::<String, Vec<&MaterialPart>>::new();
     for part in parts {

@@ -5,26 +5,26 @@ use serde_json::{json, Value};
 use std::collections::BTreeMap;
 
 #[derive(Clone, Debug)]
-pub(crate) struct WallAxis {
-    pub(crate) id: String,
-    pub(crate) name: String,
-    pub(crate) wall_type: String,
-    pub(crate) start: [f64; 3],
-    pub(crate) end: [f64; 3],
-    pub(crate) height: f64,
+pub struct WallAxis {
+    pub id: String,
+    pub name: String,
+    pub wall_type: String,
+    pub start: [f64; 3],
+    pub end: [f64; 3],
+    pub height: f64,
 }
 
 /// Раскладка прямоугольного периметра для схемы «передняя/задняя стены непрерывные,
 /// боковые стены примыкают между ними». Используется тем же правилом, что и узлы W1–W4.
-pub(crate) struct RectangularPerimeterLayout {
-    pub(crate) side_wall_start_y: f64,
-    pub(crate) side_wall_length: f64,
-    pub(crate) left_side_x: f64,
-    pub(crate) right_side_x: f64,
+pub struct RectangularPerimeterLayout {
+    pub side_wall_start_y: f64,
+    pub side_wall_length: f64,
+    pub left_side_x: f64,
+    pub right_side_x: f64,
 }
 
 impl RectangularPerimeterLayout {
-    pub(crate) fn new(width: f64, depth: f64, wall_thickness: f64) -> Option<Self> {
+    pub fn new(width: f64, depth: f64, wall_thickness: f64) -> Option<Self> {
         if !width.is_finite() || !depth.is_finite() || !wall_thickness.is_finite()
             || width <= wall_thickness || depth <= 2.0 * wall_thickness
             || wall_thickness <= 0.0 {
@@ -139,7 +139,7 @@ fn add_cut(cuts: &mut [Vec<CutPoint>], index: usize, t: f64, id: &str) {
 
 /// Разбивает каждую ось стены в точках углов, Т-примыканий и пересечений.
 /// Возвращает стабильные ID сегментов и узлов для последующей физической раскладки.
-pub(crate) fn segments_json(walls: &[WallAxis]) -> Value {
+pub fn segments_json(walls: &[WallAxis]) -> Value {
     const EPS: f64 = 1e-8;
     let mut cuts: Vec<Vec<CutPoint>> = walls.iter().map(|wall| vec![
         CutPoint { t: 0.0, node_id: format!("END-{}-A", wall.id) },
@@ -373,33 +373,33 @@ pub(crate) fn segments_json(walls: &[WallAxis]) -> Value {
 /// Возвращаемые значения относятся к меньшей и большей координате оси
 /// (X для горизонтальной, Y для вертикальной стены), а не к start/end.
 #[derive(Clone, Copy, Debug, Default)]
-pub(crate) struct PhysicalWallEnds {
-    pub(crate) trim_low: f64,
-    pub(crate) trim_high: f64,
-    pub(crate) joint_low: bool,
-    pub(crate) joint_high: bool,
+pub struct PhysicalWallEnds {
+    pub trim_low: f64,
+    pub trim_high: f64,
+    pub joint_low: bool,
+    pub joint_high: bool,
 }
 
 /// Физический участок стены после применения правил сопряжения торцов.
 /// Это единая геометрическая запись для последующих построителей деталей.
 #[derive(Clone, Debug)]
-pub(crate) struct PhysicalWallSegment {
-    pub(crate) segment_id: String,
-    pub(crate) wall_id: String,
-    pub(crate) start: [f64; 3],
-    pub(crate) end: [f64; 3],
-    pub(crate) length: f64,
-    pub(crate) ends: PhysicalWallEnds,
-    pub(crate) node_start_id: String,
-    pub(crate) node_end_id: String,
-    pub(crate) layout_status: String,
+pub struct PhysicalWallSegment {
+    pub segment_id: String,
+    pub wall_id: String,
+    pub start: [f64; 3],
+    pub end: [f64; 3],
+    pub length: f64,
+    pub ends: PhysicalWallEnds,
+    pub node_start_id: String,
+    pub node_end_id: String,
+    pub layout_status: String,
 }
 
 /// Формирует типизированный список всех сегментов топологической модели.
 /// Наружные и внутренние стены проходят одну и ту же процедуру сегментации.
 /// На исходных торцах применяются только уже подтверждённые правила подрезки;
 /// внутренние узлы остаются явными границами сегментов без выдуманной детали.
-pub(crate) fn physical_wall_segments(
+pub fn physical_wall_segments(
     walls: &[WallAxis],
     layout: &Value,
     thickness: f64,
@@ -469,7 +469,7 @@ pub(crate) fn physical_wall_segments(
 /// Собирает непрерывную физическую ось стены из её топологических сегментов.
 /// Точки Т-примыканий остаются в списке сегментов, но не разрывают саму
 /// непрерывную деталь стены без отдельного конструктивного правила.
-pub(crate) fn physical_wall_axis_from_segments(
+pub fn physical_wall_axis_from_segments(
     wall: &WallAxis,
     segments: &[PhysicalWallSegment],
 ) -> Option<PhysicalWallSegment> {
@@ -516,7 +516,7 @@ pub(crate) fn physical_wall_axis_from_segments(
 /// Возвращает подрезки и явные признаки конструктивно обработанных торцов.
 /// Стойка удаляется только на торце, который топология признала примыканием,
 /// а не просто из-за ненулевого числового смещения.
-pub(crate) fn physical_end_trims(wall: &WallAxis, all: &[WallAxis], layout: &Value, thickness: f64) -> PhysicalWallEnds {
+pub fn physical_end_trims(wall: &WallAxis, all: &[WallAxis], layout: &Value, thickness: f64) -> PhysicalWallEnds {
     let dx = wall.end[0] - wall.start[0];
     let dy = wall.end[1] - wall.start[1];
     let horizontal = dy.abs() <= 0.01 && dx.abs() > 0.01;
@@ -584,4 +584,51 @@ pub(crate) fn physical_end_trims(wall: &WallAxis, all: &[WallAxis], layout: &Val
         if at_low_coordinate { low = low.max(trim); joint_low = true; } else { high = high.max(trim); joint_high = true; }
     }
     PhysicalWallEnds { trim_low: low, trim_high: high, joint_low, joint_high }
+}
+
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn wall(id: &str, start: [f64; 3], end: [f64; 3]) -> WallAxis {
+        WallAxis {
+            id: id.into(),
+            name: id.into(),
+            wall_type: "наружная".into(),
+            start,
+            end,
+            height: 2400.0,
+        }
+    }
+
+    #[test]
+    fn crossing_axes_are_split_at_the_intersection() {
+        let walls = vec![
+            wall("W1", [0.0, 0.0, 0.0], [1000.0, 0.0, 0.0]),
+            wall("W2", [500.0, -500.0, 0.0], [500.0, 500.0, 0.0]),
+        ];
+        let layout = segments_json(&walls);
+        assert_eq!(layout["количество_сегментов"].as_u64(), Some(4));
+        assert_eq!(layout["количество_узлов"].as_u64(), Some(1));
+        assert_eq!(layout["узлы_сопряжения"][0]["тип_связи"].as_str(), Some("пересечение_осей"));
+    }
+
+    #[test]
+    fn tee_junction_keeps_the_continuous_wall_axis() {
+        let walls = vec![
+            wall("W1", [0.0, 0.0, 0.0], [1000.0, 0.0, 0.0]),
+            wall("W2", [500.0, 0.0, 0.0], [500.0, 500.0, 0.0]),
+        ];
+        let layout = segments_json(&walls);
+        assert_eq!(layout["количество_сегментов"].as_u64(), Some(3));
+        assert_eq!(layout["узлы_сопряжения"][0]["тип_связи"].as_str(), Some("т_примыкание"));
+        assert_eq!(layout["узлы_сопряжения"][0]["стены_непрерывные_id"][0].as_str(), Some("W1"));
+    }
+
+    #[test]
+    fn rectangular_perimeter_rejects_impossible_wall_thickness() {
+        assert!(RectangularPerimeterLayout::new(3000.0, 3000.0, 1500.0).is_none());
+        assert!(RectangularPerimeterLayout::new(3000.0, 3000.0, 100.0).is_some());
+    }
 }
