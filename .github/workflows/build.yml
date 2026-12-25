@@ -17,6 +17,9 @@ jobs:
         uses: dtolnay/rust-toolchain@stable
         with:
           targets: wasm32-unknown-unknown
+      - name: Проверить независимое доменное ядро
+        working-directory: frame-core
+        run: cargo test --all-targets
       - name: Установить wasm-tools
         run: |
           WASM_TOOLS_VERSION="1.263.0"
