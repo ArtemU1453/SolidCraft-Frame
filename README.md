@@ -60,7 +60,7 @@
 В PowerShell из корня репозитория:
 
 ```powershell
-.\\build.ps1
+.\build.ps1
 ```
 
 Скрипт собирает WebAssembly-пакеты и проверяет их через SolidCraft CLI. Готовые ZIP-архивы и SHA-256 контрольные суммы помещаются в каталог `dist`.
