@@ -4,6 +4,9 @@ wit_bindgen::generate!({ path: "wit", world: "command-plugin" });
 mod geometry;
 mod wall_layout;
 
+// Host-independent domain model; migration of existing builders is incremental.
+pub use frame_core as domain_core;
+
 use craft::plugin::commands;
 use craft::plugin::types::{FieldFailure, PluginError};
 use exports::craft::plugin::entry::Guest;
