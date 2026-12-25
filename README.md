@@ -48,12 +48,10 @@
 
 ## Установка
 
-1. Откройте раздел [Releases](https://github.com/ArtemU1453/SolidCraft-Frame/releases) репозитория.
-2. Скачайте актуальный архив `solidcraft-frame.zip`.
-3. Установите ZIP через менеджер плагинов SolidCraft.
+1. Откройте [Actions](https://github.com/ArtemU1453/SolidCraft-Frame/actions) и выберите последний успешный запуск сборки.
+2. Скачайте артефакт `solidcraft-frame-install`.
+3. Внутри архива найдите `solidcraft-frame.zip` и установите его через менеджер плагинов SolidCraft.
 4. После установки команда **«Каркасное строительство»** будет доступна в SolidCraft.
-
-Если для последнего изменения опубликован только CI-артефакт, его можно скачать из успешного запуска во вкладке [Actions](https://github.com/ArtemU1453/SolidCraft-Frame/actions).
 
 ## Сборка из исходного кода
 
