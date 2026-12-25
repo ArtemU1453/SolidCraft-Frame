@@ -1,7 +1,6 @@
 #![recursion_limit = "256"]
 wit_bindgen::generate!({ path: "wit", world: "command-plugin" });
 
-mod geometry;
 mod wall_layout;
 
 // Host-independent domain model; migration of existing builders is incremental.
@@ -4582,7 +4581,7 @@ fn build_shed_roof(
     };
     // Базовая ось задаёт нижнюю кромку стропила; locate ставит нижнюю
     // середину сечения точно на неё. Опорные пятки формируются отдельным Boolean-вырезом.
-    let roof_plane = crate::geometry::SlopePlane::new(span, rise, wall_height)
+    let roof_plane = domain_core::geometry::SlopePlane::new(span, rise, wall_height)
         .ok_or_else(|| invalid("shed_roof", "Невозможно построить плоскость односкатной крыши: проверьте пролёт и подъём."))?;
     let slope = roof_plane.slope();
     // У высокой опоры глубина получается вдвое больше из-за общего
@@ -5112,7 +5111,7 @@ fn build_shed_slope_wall_with_openings(
     door_header_layers: u32, door_support_layers: u32,
     count: &mut u32, studs: &mut u32, plates: &mut u32, headers: &mut u32
 ) -> Result<(), PluginError> {
-    let slope_plane = crate::geometry::SlopePlane::new(length, rise, base_height)
+    let slope_plane = domain_core::geometry::SlopePlane::new(length, rise, base_height)
         .ok_or_else(|| invalid("shed_roof", format!("Невозможно определить плоскость верхней обвязки стены «{label}».")))?;
     let local_top = |position: f64| slope_plane.height_at(position.clamp(0.0, length));
     let mut box_plans = Vec::<PhysicalMemberPlan>::new();
@@ -5738,7 +5737,7 @@ fn add_side_cripples(
 }
 
 fn stud_positions(length: f64, stud_width: f64, spacing: f64) -> Vec<f64> {
-    crate::geometry::grid_positions(length, stud_width, spacing)
+    domain_core::geometry::grid_positions(length, stud_width, spacing)
 }
 
 fn push_physical_box_plan(
