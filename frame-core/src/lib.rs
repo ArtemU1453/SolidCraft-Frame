@@ -45,7 +45,29 @@ pub enum PartGeometry {
         end_mm: [f64; 3],
         width_mm: f64,
         height_mm: f64,
+        section_width_axis: [f64; 3],
+        section_height_axis: [f64; 3],
     },
+}
+
+fn dot(a: [f64; 3], b: [f64; 3]) -> f64 {
+    a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
+}
+
+fn cross(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
+    [
+        a[1] * b[2] - a[2] * b[1],
+        a[2] * b[0] - a[0] * b[2],
+        a[0] * b[1] - a[1] * b[0],
+    ]
+}
+
+fn vector_length(vector: [f64; 3]) -> f64 {
+    vector[0].hypot(vector[1]).hypot(vector[2])
+}
+
+fn scale(vector: [f64; 3], factor: f64) -> [f64; 3] {
+    [vector[0] * factor, vector[1] * factor, vector[2] * factor]
 }
 
 impl PartGeometry {
@@ -55,15 +77,28 @@ impl PartGeometry {
                 origin_mm.iter().all(|v| v.is_finite())
                     && size_mm.iter().all(|v| v.is_finite() && *v > 0.0)
             }
-            Self::LinearMember { start_mm, end_mm, width_mm, height_mm } => {
+            Self::LinearMember {
+                start_mm, end_mm, width_mm, height_mm,
+                section_width_axis, section_height_axis,
+            } => {
                 let axis_valid = start_mm.iter().chain(end_mm.iter()).all(|v| v.is_finite());
-                let dx = end_mm[0] - start_mm[0];
-                let dy = end_mm[1] - start_mm[1];
-                let dz = end_mm[2] - start_mm[2];
-                let axis_length = dx.hypot(dy).hypot(dz);
-                axis_valid && width_mm.is_finite() && height_mm.is_finite()
+                let frame_valid = section_width_axis.iter().chain(section_height_axis.iter()).all(|v| v.is_finite());
+                let axis = [end_mm[0] - start_mm[0], end_mm[1] - start_mm[1], end_mm[2] - start_mm[2]];
+                let axis_length = vector_length(axis);
+                let frame_width_length = vector_length(*section_width_axis);
+                let frame_height_length = vector_length(*section_height_axis);
+                let axis_unit = if axis_length > 0.0 { scale(axis, 1.0 / axis_length) } else { [0.0; 3] };
+                let frame_cross = cross(*section_width_axis, *section_height_axis);
+                let right_handed = dot(frame_cross, axis_unit);
+                axis_valid && frame_valid && width_mm.is_finite() && height_mm.is_finite()
                     && *width_mm > 0.0 && *height_mm > 0.0
                     && axis_length.is_finite() && axis_length > 0.0
+                    && (frame_width_length - 1.0).abs() <= 1e-6
+                    && (frame_height_length - 1.0).abs() <= 1e-6
+                    && dot(axis_unit, *section_width_axis).abs() <= 1e-6
+                    && dot(axis_unit, *section_height_axis).abs() <= 1e-6
+                    && dot(*section_width_axis, *section_height_axis).abs() <= 1e-6
+                    && right_handed >= 1.0 - 1e-6
             }
         };
         if valid { Ok(()) } else {
@@ -630,6 +665,27 @@ mod tests {
         model.retire_part(first).unwrap();
         let second = model.upsert_part(draft("wall:W1:stud:02", "W1-ST-002", 600.0)).unwrap();
         assert!(second.0 > first.0);
+    }
+
+    #[test]
+    fn linear_member_requires_a_right_handed_section_frame() {
+        let mut model = ProjectModel::new("project-1").unwrap();
+        let valid = PartDraft {
+            logical_key: "roof:rafter:01".into(),
+            structural_mark: "R-RF-001".into(),
+            name: "Стропило".into(),
+            role: "rafter".into(),
+            geometry: PartGeometry::LinearMember {
+                start_mm: [0.0, 0.0, 0.0],
+                end_mm: [0.0, 0.0, 2400.0],
+                width_mm: 45.0,
+                height_mm: 195.0,
+                section_width_axis: [1.0, 0.0, 0.0],
+                section_height_axis: [0.0, 1.0, 0.0],
+            },
+            assembly_id: None,
+        };
+        assert!(model.upsert_part(valid).is_ok());
     }
 
     #[test]
