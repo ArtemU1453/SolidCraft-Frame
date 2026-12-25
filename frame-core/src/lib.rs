@@ -272,6 +272,17 @@ impl ProjectModel {
         }
 
         if let Some(id) = existing_id {
+            let old_assembly_id = self.parts.get(&id).and_then(|part| part.assembly_id);
+            if old_assembly_id != draft.assembly_id {
+                if let Some(old_id) = old_assembly_id {
+                    if let Some(old_assembly) = self.assemblies.get_mut(&old_id) {
+                        old_assembly.part_ids.remove(&id);
+                    }
+                }
+                if let Some(new_id) = draft.assembly_id {
+                    self.assemblies.get_mut(&new_id).expect("сборка проверена выше").part_ids.insert(id);
+                }
+            }
             let part = self.parts.get_mut(&id).expect("ID найден в карте деталей");
             part.structural_mark = draft.structural_mark;
             part.name = draft.name;
@@ -438,8 +449,8 @@ impl ProjectModel {
                 return Err(ModelError::Invalid("Обнаружены повторяющиеся логические ключи или структурные марки активных деталей.".into()));
             }
             if let Some(assembly_id) = part.assembly_id {
-                if !self.assemblies.contains_key(&assembly_id) {
-                    return Err(ModelError::Invalid(format!("Деталь {:?} ссылается на отсутствующую сборку.", id)));
+                if !self.assemblies.get(&assembly_id).is_some_and(|assembly| assembly.part_ids.contains(id)) {
+                    return Err(ModelError::Invalid(format!("Деталь {:?} не зарегистрирована в своей сборке.", id)));
                 }
             }
             for operation in &part.operations {
