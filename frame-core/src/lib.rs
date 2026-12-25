@@ -60,9 +60,10 @@ impl PartGeometry {
                 let dx = end_mm[0] - start_mm[0];
                 let dy = end_mm[1] - start_mm[1];
                 let dz = end_mm[2] - start_mm[2];
+                let axis_length = dx.hypot(dy).hypot(dz);
                 axis_valid && width_mm.is_finite() && height_mm.is_finite()
                     && *width_mm > 0.0 && *height_mm > 0.0
-                    && dx.hypot(dy).hypot(dz) > 0.0
+                    && axis_length.is_finite() && axis_length > 0.0
             }
         };
         if valid { Ok(()) } else {
@@ -440,7 +441,13 @@ impl ProjectModel {
             }
             validate_nonempty("логический ключ", &part.logical_key)?;
             validate_nonempty("структурная марка", &part.structural_mark)?;
+            validate_nonempty("наименование детали", &part.name)?;
+            validate_nonempty("роль детали", &part.role)?;
             part.geometry.validate()?;
+            if let Some(body) = &part.host_body {
+                validate_nonempty("адаптер CAD-хоста", &body.adapter)?;
+                validate_nonempty("ID тела CAD-хоста", &body.body_id)?;
+            }
             if part.status == PartStatus::Active
                 && (!logical_keys.insert(part.logical_key.clone()) || !structural_marks.insert(part.structural_mark.clone())) {
                 return Err(ModelError::Invalid("Обнаружены повторяющиеся логические ключи или структурные марки активных деталей.".into()));
@@ -450,7 +457,10 @@ impl ProjectModel {
                     return Err(ModelError::Invalid(format!("Деталь {:?} не зарегистрирована в своей сборке.", id)));
                 }
             }
-            for operation in &part.operations {
+            for (index, operation) in part.operations.iter().enumerate() {
+                if operation.sequence != index as u32 + 1 {
+                    return Err(ModelError::Invalid("Порядок операций обработки детали нарушен.".into()));
+                }
                 if !operation_ids.insert(operation.id) {
                     return Err(ModelError::Invalid("ID операций обработки должны быть уникальны в пределах проекта.".into()));
                 }
@@ -467,11 +477,22 @@ impl ProjectModel {
             || self.next_operation_id <= operation_ids.iter().map(|id| id.0).max().unwrap_or(0) {
             return Err(ModelError::Invalid("Счётчик ID не может повторно использовать ранее выданный идентификатор.".into()));
         }
+        let mut assembly_marks = BTreeSet::new();
         for (id, assembly) in &self.assemblies {
             if *id != assembly.id { return Err(ModelError::Invalid("Ключ сборки не совпадает с её ID.".into())); }
+            validate_nonempty("марка сборки", &assembly.structural_mark)?;
+            validate_nonempty("название сборки", &assembly.name)?;
+            if !assembly_marks.insert(assembly.structural_mark.clone()) {
+                return Err(ModelError::Invalid("Структурные марки сборок должны быть уникальны.".into()));
+            }
             if let Some(parent_id) = assembly.parent_id {
                 if !self.assemblies.get(&parent_id).is_some_and(|p| p.child_ids.contains(id)) {
                     return Err(ModelError::Invalid("Нарушена связь родительской и дочерней сборок.".into()));
+                }
+            }
+            for child_id in &assembly.child_ids {
+                if !self.assemblies.get(child_id).is_some_and(|child| child.parent_id == Some(*id)) {
+                    return Err(ModelError::Invalid("Нарушена обратная связь дочерней сборки.".into()));
                 }
             }
             for part_id in &assembly.part_ids {
@@ -482,12 +503,16 @@ impl ProjectModel {
         }
         for (id, node) in &self.nodes {
             if *id != node.id { return Err(ModelError::Invalid("Ключ конструктивного узла не совпадает с его ID.".into())); }
+            validate_nonempty("тип конструктивного узла", &node.kind)?;
             if node.member_ids.iter().any(|part_id| !self.parts.contains_key(part_id)) {
                 return Err(ModelError::Invalid("Конструктивный узел ссылается на отсутствующую деталь.".into()));
             }
             if node.depends_on.iter().any(|dependency| *dependency == *id || !self.nodes.contains_key(dependency)) {
                 return Err(ModelError::Invalid("Граф зависимостей содержит самоссылку или отсутствующий узел.".into()));
             }
+        }
+        if has_dependency_cycle(&self.nodes) {
+            return Err(ModelError::Invalid("Граф конструктивных зависимостей содержит цикл.".into()));
         }
         Ok(())
     }
@@ -503,6 +528,31 @@ impl ProjectModel {
         model.validate()?;
         Ok(model)
     }
+}
+
+
+fn has_dependency_cycle(nodes: &BTreeMap<NodeId, ConstructionNode>) -> bool {
+    fn visit(
+        id: NodeId,
+        nodes: &BTreeMap<NodeId, ConstructionNode>,
+        visiting: &mut BTreeSet<NodeId>,
+        visited: &mut BTreeSet<NodeId>,
+    ) -> bool {
+        if visited.contains(&id) { return false; }
+        if !visiting.insert(id) { return true; }
+        if let Some(node) = nodes.get(&id) {
+            for dependency in &node.depends_on {
+                if visit(*dependency, nodes, visiting, visited) { return true; }
+            }
+        }
+        visiting.remove(&id);
+        visited.insert(id);
+        false
+    }
+
+    let mut visiting = BTreeSet::new();
+    let mut visited = BTreeSet::new();
+    nodes.keys().any(|id| visit(*id, nodes, &mut visiting, &mut visited))
 }
 
 fn validate_nonempty(label: &str, value: &str) -> Result<(), ModelError> {
@@ -555,6 +605,22 @@ mod tests {
         let same_id = model.upsert_part(draft("wall:W1:stud:01", "W1-ST-001", 100.0)).unwrap();
         assert_eq!(id, same_id);
         assert_eq!(model.part(id).unwrap().operations().len(), 1);
+    }
+
+    #[test]
+    fn model_rejects_dependency_cycles() {
+        let mut model = ProjectModel::new("project-1").unwrap();
+        let part = model.upsert_part(draft("wall:W1:stud:01", "W1-ST-001", 0.0)).unwrap();
+        let first = model.create_node(ConstructionNodeDraft {
+            kind: "wall".into(), parameters: serde_json::json!({}),
+            member_ids: [part].into_iter().collect(), depends_on: BTreeSet::new(),
+        }).unwrap();
+        let second = model.create_node(ConstructionNodeDraft {
+            kind: "roof".into(), parameters: serde_json::json!({}),
+            member_ids: [part].into_iter().collect(), depends_on: [first].into_iter().collect(),
+        }).unwrap();
+        model.nodes.get_mut(&first).unwrap().depends_on.insert(second);
+        assert!(model.validate().is_err());
     }
 
     #[test]
