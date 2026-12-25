@@ -3,6 +3,8 @@
 //! This crate deliberately contains no SolidCraft/WIT imports. It owns persistent
 //! construction identities and the project data that adapters may render in a CAD host.
 
+pub mod geometry;
+
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
