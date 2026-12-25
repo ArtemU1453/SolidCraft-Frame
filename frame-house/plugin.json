@@ -42,7 +42,8 @@
       "component.list",
       "browser.reparent",
       "sketch.line",
-      "solid.extrude"
+      "solid.extrude",
+      "sketch.insert_svg"
     ],
     "entries": [
       {
@@ -1144,6 +1145,27 @@
             "label": "Каркасное строительство"
           }
         ]
+      },
+      {
+        "name": "prototype-box-batch-svg",
+        "effect": "edit",
+        "input_schema": {
+          "type": "object",
+          "title": "Прототип пакетной SVG-экструзии",
+          "description": "Диагностическая операция создаёт шесть тестовых досок. Запускайте только в новом пустом документе SolidCraft. Основной генератор дома не затрагивается.",
+          "properties": {
+            "run_test": {
+              "type": "boolean",
+              "title": "Создать шесть отдельных тестовых досок",
+              "description": "Явно подтвердите создание геометрии в текущем документе.",
+              "default": false
+            }
+          },
+          "required": [
+            "run_test"
+          ],
+          "x-solidcraft-field-order": "declared"
+        }
       }
     ],
     "limits": {

@@ -12,6 +12,8 @@ use serde_json::{Value, json};
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 
+mod svg_batch_adapter;
+
 #[derive(Clone)]
 struct FrameMemberPath {
     curve_id: String,
@@ -1824,6 +1826,15 @@ impl Opening {
 
 impl Guest for Plugin {
     fn execute(entry: String, params: String) -> Result<String, PluginError> {
+        if entry == "prototype-box-batch-svg" {
+            let prototype_params: Value = serde_json::from_str(&params)
+                .map_err(|e| invalid("params", format!("Не удалось прочитать параметры: {e}")))?;
+            if prototype_params["run_test"].as_bool() != Some(true) {
+                return Err(invalid("run_test", "Для запуска прототипа явно включите создание тестовых деталей."));
+            }
+            reset_material_parts();
+            return svg_batch_adapter::run_prototype().map(|result| result.to_string());
+        }
         if entry != "create-frame-house" {
             return Err(invalid("entry", format!("Неизвестная операция: {entry}")));
         }
