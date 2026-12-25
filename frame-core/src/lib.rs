@@ -322,11 +322,8 @@ impl ProjectModel {
             .ok_or_else(|| ModelError::Invalid(format!("Деталь {:?} не найдена.", id)))?;
         if part.status == PartStatus::Retired { return Ok(()); }
         part.status = PartStatus::Retired;
-        if let Some(assembly_id) = part.assembly_id {
-            if let Some(assembly) = self.assemblies.get_mut(&assembly_id) {
-                assembly.part_ids.remove(&id);
-            }
-        }
+        // Keep assembly and node references as historical links. Active BOM/rendering
+        // must filter by PartStatus rather than erasing the part's provenance.
         self.revision = self.revision.saturating_add(1);
         Ok(())
     }
@@ -478,15 +475,15 @@ impl ProjectModel {
                 }
             }
             for part_id in &assembly.part_ids {
-                if !self.parts.get(part_id).is_some_and(|p| p.status == PartStatus::Active && p.assembly_id == Some(*id)) {
-                    return Err(ModelError::Invalid("Состав сборки содержит неактивную или несвязанную деталь.".into()));
+                if !self.parts.get(part_id).is_some_and(|p| p.assembly_id == Some(*id)) {
+                    return Err(ModelError::Invalid("Состав сборки содержит отсутствующую или несвязанную деталь.".into()));
                 }
             }
         }
         for (id, node) in &self.nodes {
             if *id != node.id { return Err(ModelError::Invalid("Ключ конструктивного узла не совпадает с его ID.".into())); }
-            if node.member_ids.iter().any(|part_id| !self.parts.get(part_id).is_some_and(|p| p.status == PartStatus::Active)) {
-                return Err(ModelError::Invalid("Конструктивный узел ссылается на отсутствующую или выведенную деталь.".into()));
+            if node.member_ids.iter().any(|part_id| !self.parts.contains_key(part_id)) {
+                return Err(ModelError::Invalid("Конструктивный узел ссылается на отсутствующую деталь.".into()));
             }
             if node.depends_on.iter().any(|dependency| *dependency == *id || !self.nodes.contains_key(dependency)) {
                 return Err(ModelError::Invalid("Граф зависимостей содержит самоссылку или отсутствующий узел.".into()));
