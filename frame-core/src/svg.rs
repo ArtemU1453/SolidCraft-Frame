@@ -1,17 +1,17 @@
 //! Сериализация прямоугольных BoxBatch в SVG для будущего SolidCraft host adapter.
 //!
-//! Координаты SVG сохраняются в той же числовой системе, что и origin_mm.
-//! SVG использует ось Y вниз; adapter обязан явно учесть это при передаче
-//! profile points в solid.extrude. Этот модуль не вызывает CAD-хост.
+//! X сохраняет мировую координату, а Y инвертируется для SVG.
+//! При импорте SolidCraft преобразует SVG Y-down в sketch Y-up, поэтому
+//! геометрия возвращается в исходные мировые координаты. Этот модуль не вызывает CAD-хост.
 
 use crate::batch::{BoxBatch, BatchPlanError};
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct SvgBoxBatch {
     pub text: String,
-    /// Точки внутри профилей в координатах исходного SVG (Y направлена вниз).
+    /// Точки внутри профилей в координатах SVG (Y вниз, поэтому значения Y отрицательны).
     pub profile_points_svg: Vec<[f64; 2]>,
-    /// [min_x, min_y, width, height] в миллиметрах.
+    /// [min_x, min_y_svg, width, height] в миллиметрах.
     pub view_box_mm: [f64; 4],
 }
 
@@ -43,25 +43,27 @@ pub fn serialize_box_batch_svg(batch: &BoxBatch) -> Result<SvgBoxBatch, BatchPla
         min_y = min_y.min(y);
         max_x = max_x.max(right);
         max_y = max_y.max(bottom);
-        profile_points_svg.push([x + width / 2.0, y + depth / 2.0]);
+        profile_points_svg.push([x + width / 2.0, -(y + depth / 2.0)]);
     }
 
     let view_width = max_x - min_x;
     let view_height = max_y - min_y;
+    let svg_min_y = -max_y;
     if !view_width.is_finite() || !view_height.is_finite() || view_width <= 0.0 || view_height <= 0.0 {
         return Err(BatchPlanError("Пакет имеет некорректные границы SVG.".into()));
     }
 
     let mut text = format!(
-        r#"<svg xmlns="http://www.w3.org/2000/svg" width="{view_width}mm" height="{view_height}mm" viewBox="{min_x} {min_y} {view_width} {view_height}">"#
+        r#"<svg xmlns="http://www.w3.org/2000/svg" width="{view_width}mm" height="{view_height}mm" viewBox="{min_x} {svg_min_y} {view_width} {view_height}">"#
     );
     for member in &batch.members {
         let x = member.origin_mm[0];
         let y = member.origin_mm[1];
         let right = x + member.size_mm[0];
-        let bottom = y + member.size_mm[1];
+        let svg_top = -(y + member.size_mm[1]);
+        let svg_bottom = -y;
         text.push_str(&format!(
-            r#"<path d="M {x} {y} H {right} V {bottom} H {x} Z"/>"#
+            r#"<path d="M {x} {svg_bottom} H {right} V {svg_top} H {x} Z"/>"#
         ));
     }
     text.push_str("</svg>");
@@ -69,7 +71,7 @@ pub fn serialize_box_batch_svg(batch: &BoxBatch) -> Result<SvgBoxBatch, BatchPla
     Ok(SvgBoxBatch {
         text,
         profile_points_svg,
-        view_box_mm: [min_x, min_y, view_width, view_height],
+        view_box_mm: [min_x, svg_min_y, view_width, view_height],
     })
 }
 
@@ -95,8 +97,9 @@ mod tests {
         ]).unwrap();
         let svg = serialize_box_batch_svg(&batches[0]).unwrap();
 
-        assert_eq!(svg.profile_points_svg, vec![[122.5, 247.5], [522.5, 247.5]]);
-        assert_eq!(svg.view_box_mm, [100.0, 200.0, 445.0, 95.0]);
+        assert_eq!(svg.profile_points_svg, vec![[122.5, -247.5], [522.5, -247.5]]);
+        assert_eq!(svg.view_box_mm, [100.0, -295.0, 445.0, 95.0]);
+        assert!(svg.text.contains("M 100 -200 H 145 V -295 H 100 Z"));
         assert_eq!(svg.text.matches("<path ").count(), 2);
         assert_eq!(svg.text.matches(" Z").count(), 2);
     }
