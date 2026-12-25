@@ -108,7 +108,7 @@ mod tests {
 
         let batches = plan_box_batches(vec![
             member("p1", "Переполнение", f64::MAX, 0.0, f64::MAX, 10.0),
-        ]);
-        assert!(batches.is_err());
+        ]).unwrap();
+        assert!(serialize_box_batch_svg(&batches[0]).is_err());
     }
 }
