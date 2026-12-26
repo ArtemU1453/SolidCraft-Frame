@@ -1,7 +1,7 @@
 {
   "id": "solidcraft-frame",
   "name": "Каркасное строительство",
-  "version": "2.13.86",
+  "version": "2.13.87",
   "description": "Параметрическое проектирование каркасных домов: геометрия основания, стен, проёмов и кровли.",
   "capabilities": [
     "commands@0.2"
@@ -1169,9 +1169,9 @@
       }
     ],
     "limits": {
-      "fuel": 10000000,
+      "fuel": 1000000000,
       "memory_mib": 64,
-      "deadline_ms": 5000,
+      "deadline_ms": 30000,
       "host_calls": 1024
     }
   },
