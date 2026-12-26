@@ -1438,6 +1438,14 @@
           "type": "object",
           "properties": {}
         }
+      },
+      {
+        "name": "open-stage-settings",
+        "effect": "read",
+        "input_schema": {
+          "type": "object",
+          "properties": {}
+        }
       }
     ],
     "limits": {
@@ -1471,19 +1479,9 @@
                 "widget": {
                   "toolbar": [
                     {
-                      "label": "Плоскость",
+                      "label": "Настроить выбранный этап",
                       "icon": null,
-                      "entry": "select-build-plane"
-                    },
-                    {
-                      "label": "Исходные данные",
-                      "icon": null,
-                      "entry": "setup-frame-project"
-                    },
-                    {
-                      "label": "Фундамент",
-                      "icon": null,
-                      "entry": "create-foundation"
+                      "entry": "open-stage-settings"
                     },
                     {
                       "label": "Обновить",
