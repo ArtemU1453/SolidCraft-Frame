@@ -24,6 +24,46 @@ fn integer(params: &Value, key: &str, default: u32) -> Result<u32, PluginError> 
     if value == 0 || value > 100 { Err(invalid(key, "Количество должно быть от 1 до 100.")) } else { Ok(value) }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ConstructionPlane { XY, XZ, YZ }
+
+impl ConstructionPlane {
+    fn parse(value: &str) -> Result<Self, PluginError> {
+        match value {
+            "XY" => Ok(Self::XY),
+            "XZ" => Ok(Self::XZ),
+            "YZ" => Ok(Self::YZ),
+            _ => Err(invalid("construction_plane", "Выберите одну из стандартных плоскостей: XY, XZ или YZ.")),
+        }
+    }
+
+    // Local project axes are always (width, depth, up). The mapping keeps
+    // a right-handed coordinate system for each selected construction plane.
+    fn point(self, p: [f64; 3]) -> [f64; 3] {
+        match self {
+            Self::XY => [p[0], p[1], p[2]],
+            Self::XZ => [p[0], p[2], -p[1]],
+            Self::YZ => [p[2], p[0], p[1]],
+        }
+    }
+
+    fn box_geometry(self, corner: [f64; 3], size: [f64; 3]) -> ([f64; 3], [f64; 3]) {
+        match self {
+            Self::XY => (corner, size),
+            Self::XZ => ([corner[0], corner[2], -(corner[1] + size[1])], [size[0], size[2], size[1]]),
+            Self::YZ => ([corner[2], corner[0], corner[1]], [size[2], size[0], size[1]]),
+        }
+    }
+
+    fn up_axis(self) -> [f64; 3] {
+        match self {
+            Self::XY => [0.0, 0.0, 1.0],
+            Self::XZ => [0.0, 1.0, 0.0],
+            Self::YZ => [1.0, 0.0, 0.0],
+        }
+    }
+}
+
 fn read_document() -> Result<Value, PluginError> {
     let raw = commands::run("storage.get", "{}")?;
     let reply: Value = serde_json::from_str(&raw).map_err(|e| invalid("storage", e))?;
@@ -35,16 +75,50 @@ fn save_document(document: &Value) -> Result<(), PluginError> {
     Ok(())
 }
 
+pub fn legacy_plane_preflight() -> Result<(), PluginError> {
+    let document = read_document()?;
+    let plane = document.get("construction_plane").and_then(Value::as_str)
+        .ok_or_else(|| invalid("construction_plane", "Сначала выполните обязательный этап «Выбор плоскости построения»."))?;
+    if plane != "XY" {
+        return Err(invalid("construction_plane", "Старая монолитная команда пока поддерживает только XY. Для XZ и YZ используйте новый последовательный сценарий проектирования; перенос остальных этапов на выбранную плоскость будет выполняться отдельно."));
+    }
+    Ok(())
+}
+
 pub fn execute(entry: &str, params: &Value) -> Result<Value, PluginError> {
     match entry {
+        "select-build-plane" => select_build_plane(params),
         "setup-frame-project" => setup_project(params),
         "create-foundation" => create_foundation(params),
         _ => Err(invalid("entry", format!("Неизвестный этап проекта: {entry}"))),
     }
 }
 
+fn select_build_plane(params: &Value) -> Result<Value, PluginError> {
+    let mut document = read_document()?;
+    if document.get("project").is_some() {
+        return Err(invalid("construction_plane", "Плоскость уже зафиксирована созданным проектом. Для её изменения потребуется перестроить проект и зависимые этапы."));
+    }
+    let plane = params.get("plane").and_then(Value::as_str)
+        .ok_or_else(|| invalid("plane", "Необходимо выбрать плоскость XY, XZ или YZ."))?;
+    let plane = ConstructionPlane::parse(plane)?;
+    let value = match plane { ConstructionPlane::XY => "XY", ConstructionPlane::XZ => "XZ", ConstructionPlane::YZ => "YZ" };
+    document["construction_plane"] = json!(value);
+    save_document(&document)?;
+    Ok(json!({
+        "этап": "Плоскость построения",
+        "плоскость": value,
+        "статус": "сохранена",
+        "следующий_этап": "Исходные данные проекта"
+    }))
+}
+
 fn setup_project(params: &Value) -> Result<Value, PluginError> {
     let mut document = read_document()?;
+    let plane_name = document.get("construction_plane").and_then(Value::as_str)
+        .ok_or_else(|| invalid("construction_plane", "Сначала выполните обязательный этап «Выбор плоскости построения»."))?;
+    let plane = ConstructionPlane::parse(plane_name)?;
+    let plane_name = match plane { ConstructionPlane::XY => "XY", ConstructionPlane::XZ => "XZ", ConstructionPlane::YZ => "YZ" };
     if document.get("project").is_some() {
         return Err(invalid("project", "Исходные данные проекта уже сохранены в этом документе. Повторная инициализация пока заблокирована, чтобы не потерять связи с созданными этапами."));
     }
@@ -68,7 +142,8 @@ fn setup_project(params: &Value) -> Result<Value, PluginError> {
         "depth_mm": depth,
         "storeys": storeys,
         "origin_mm": [origin_x, origin_y, datum_z],
-        "coordinate_system": "global_xy_z_up",
+        "construction_plane": plane_name,
+        "coordinate_system": "local_width_depth_up",
         "units": "mm"
     });
     document["workflow"] = serde_json::to_value(workflow).map_err(|e| invalid("workflow", e))?;
@@ -79,6 +154,7 @@ fn setup_project(params: &Value) -> Result<Value, PluginError> {
         "габариты_мм": {"ширина": width, "глубина": depth},
         "этажность": storeys,
         "начало_координат_мм": [origin_x, origin_y, datum_z],
+        "плоскость_построения": plane_name,
         "следующий_этап": "Фундамент"
     }))
 }
@@ -102,6 +178,9 @@ fn create_foundation(params: &Value) -> Result<Value, PluginError> {
         "isolated_footings" => FoundationType::IsolatedFootings,
         other => return Err(invalid("foundation_type", format!("Неизвестный тип фундамента: {other}"))),
     };
+    let plane_name = project["construction_plane"].as_str()
+        .ok_or_else(|| invalid("project", "В проекте не сохранена плоскость построения."))?;
+    let plane = ConstructionPlane::parse(plane_name)?;
     let width = project["width_mm"].as_f64().ok_or_else(|| invalid("project", "В проекте отсутствует ширина."))?;
     let depth = project["depth_mm"].as_f64().ok_or_else(|| invalid("project", "В проекте отсутствует глубина."))?;
     let origin = project["origin_mm"].as_array().ok_or_else(|| invalid("project", "В проекте отсутствует начало координат."))?;
@@ -246,15 +325,16 @@ fn create_foundation(params: &Value) -> Result<Value, PluginError> {
     for operation in &operations {
         match operation {
             SolidOperation::Box { length, width, height, corner, name } => {
+                let (world_corner, world_size) = plane.box_geometry(*corner, [*length, *width, *height]);
                 commands::run("solid.box", &json!({
-                    "length": length, "width": width, "height": height,
-                    "corner": corner, "body_name": name
+                    "length": world_size[0], "width": world_size[1], "height": world_size[2],
+                    "corner": world_corner, "body_name": name
                 }).to_string())?;
             }
             SolidOperation::Cylinder { diameter, height, base, name } => {
                 commands::run("solid.cylinder", &json!({
-                    "diameter": diameter, "height": height, "base": base,
-                    "axis": [0.0, 0.0, 1.0], "body_name": name
+                    "diameter": diameter, "height": height, "base": plane.point(*base),
+                    "axis": plane.up_axis(), "body_name": name
                 }).to_string())?;
             }
         }
@@ -276,6 +356,7 @@ fn create_foundation(params: &Value) -> Result<Value, PluginError> {
         "геометрических_элементов": plan.elements.len(),
         "создано_тел": operations.len(),
         "отметка_верха_мм": top_z,
+        "плоскость_построения": plane_name,
         "следующий_этап": "Обвязка и каркас пола",
         "предупреждение": "Создана геометрическая модель. Расчёт грунтов, несущей способности и армирования не выполняется."
     }))
@@ -295,6 +376,23 @@ mod tests {
         let pile = SolidOperation::Cylinder { diameter: 300.0, height: 2500.0, base: [0.0; 3], name: "pile".into() };
         assert!(matches!(strip, SolidOperation::Box { .. }));
         assert!(matches!(pile, SolidOperation::Cylinder { .. }));
+    }
+
+    #[test]
+    fn standard_plane_mappings_keep_the_building_up_axis_normal_to_the_plane() {
+        assert_eq!(ConstructionPlane::XY.point([10.0, 20.0, 30.0]), [10.0, 20.0, 30.0]);
+        assert_eq!(ConstructionPlane::XY.up_axis(), [0.0, 0.0, 1.0]);
+        assert_eq!(ConstructionPlane::XZ.point([10.0, 20.0, 30.0]), [10.0, 30.0, -20.0]);
+        assert_eq!(ConstructionPlane::XZ.up_axis(), [0.0, 1.0, 0.0]);
+        assert_eq!(ConstructionPlane::YZ.point([10.0, 20.0, 30.0]), [30.0, 10.0, 20.0]);
+        assert_eq!(ConstructionPlane::YZ.up_axis(), [1.0, 0.0, 0.0]);
+    }
+
+    #[test]
+    fn box_dimensions_are_permuted_for_each_construction_plane() {
+        assert_eq!(ConstructionPlane::XY.box_geometry([1.0, 2.0, 3.0], [4.0, 5.0, 6.0]), ([1.0, 2.0, 3.0], [4.0, 5.0, 6.0]));
+        assert_eq!(ConstructionPlane::XZ.box_geometry([1.0, 2.0, 3.0], [4.0, 5.0, 6.0]), ([1.0, 3.0, -7.0], [4.0, 6.0, 5.0]));
+        assert_eq!(ConstructionPlane::YZ.box_geometry([1.0, 2.0, 3.0], [4.0, 5.0, 6.0]), ([3.0, 1.0, 2.0], [6.0, 4.0, 5.0]));
     }
 
     #[test]

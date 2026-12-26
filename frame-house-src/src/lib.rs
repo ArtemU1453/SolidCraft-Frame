@@ -1850,7 +1850,7 @@ impl Opening {
 
 impl Guest for Plugin {
     fn execute(entry: String, params: String) -> Result<String, PluginError> {
-        if entry == "setup-frame-project" || entry == "create-foundation" {
+        if entry == "select-build-plane" || entry == "setup-frame-project" || entry == "create-foundation" {
             let stage_params: Value = serde_json::from_str(&params)
                 .map_err(|e| invalid("params", format!("Не удалось прочитать параметры этапа: {e}")))?;
             return foundation_stage::execute(&entry, &stage_params).map(|result| result.to_string());
@@ -1867,6 +1867,7 @@ impl Guest for Plugin {
         if entry != "create-frame-house" {
             return Err(invalid("entry", format!("Неизвестная операция: {entry}")));
         }
+        foundation_stage::legacy_plane_preflight()?;
         reset_material_parts();
         let p: Value = serde_json::from_str(&params)
             .map_err(|e| invalid("params", format!("Не удалось прочитать параметры: {e}")))?;
