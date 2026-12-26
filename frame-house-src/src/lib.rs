@@ -4712,6 +4712,31 @@ fn cut_gable_rafter_birdsmouth(
     Ok(())
 }
 
+fn gable_birdsmouth_dimensions(
+    wall_thickness: f64, slope: f64, rafter_height: f64
+) -> Result<(f64, f64), &'static str> {
+    if !wall_thickness.is_finite() || wall_thickness < 38.1 {
+        return Err("толщина опоры должна быть не менее 38,1 мм");
+    }
+    if !slope.is_finite() || slope <= 0.0 {
+        return Err("уклон должен быть положительным и конечным");
+    }
+    if !rafter_height.is_finite() || rafter_height <= 0.0 {
+        return Err("высота стропила должна быть положительной и конечной");
+    }
+    let max_notch_depth = rafter_height / 4.0;
+    let max_seat_length = max_notch_depth / slope;
+    if !max_seat_length.is_finite() || max_seat_length < 38.1 - 1e-6 {
+        return Err("при заданном уклоне нельзя обеспечить минимальное опирание 38,1 мм без превышения глубины запила 1/4 высоты стропила");
+    }
+    let seat_length = wall_thickness.min(max_seat_length);
+    let notch_depth = slope * seat_length;
+    if !notch_depth.is_finite() || notch_depth > max_notch_depth + 1e-6 {
+        return Err("расчётная глубина запила превышает 1/4 высоты стропила");
+    }
+    Ok((seat_length, notch_depth))
+}
+
 fn build_gable_roof(
     width: f64, depth: f64, wall_height: f64, wall_thickness: f64,
     eave_overhang: f64, rake_overhang: f64, rise: f64,
@@ -4723,19 +4748,13 @@ fn build_gable_roof(
     let ridge_z = wall_height + rise;
     let positions = stud_positions(depth + 2.0 * rake_overhang, rafter_width, spacing);
     let slope = rise / ridge_x;
-    // Как и для односкатной крыши, площадка должна опираться на всю
-    // толщину верхней обвязки. Уменьшение seat_length оставляло часть
-    // опорной стены без полноценной выборки и могло создавать пересечение.
-    let seat_length = wall_thickness;
-    let notch_depth = slope * seat_length;
-    let max_notch_depth = rafter_height / 4.0;
-    if !seat_length.is_finite() || seat_length < 38.1
-        || !notch_depth.is_finite() || notch_depth > max_notch_depth + 1e-6 {
-        return Err(invalid("birdsmouth", format!(
-            "Для двускатной крыши требуется площадка опирания на всю толщину стены ({:.1} мм), но глубина запила {:.1} мм превышает допустимую 1/4 высоты стропила ({:.1} мм). Увеличьте высоту стропила или уменьшите уклон/толщину опоры.",
-            seat_length, notch_depth, max_notch_depth
-        )));
-    }
+    // Полная толщина стены не обязательна: площадка ограничивается
+    // допустимой глубиной запила, но сохраняет минимум 38,1 мм опирания.
+    // Проверка консервативно использует вертикальную глубину выреза,
+    // совпадающую с геометрией фактически создаваемого запила.
+    let (seat_length, notch_depth) = gable_birdsmouth_dimensions(
+        wall_thickness, slope, rafter_height
+    ).map_err(|reason| invalid("birdsmouth", format!("Невозможно построить опорный запил стропила: {reason}. Увеличьте высоту стропила или уменьшите уклон.")))?;
 
     // Путь проходит по нижней кромке стропила. У опор нижняя кромка
     // заходит в верхнюю обвязку на глубину запила, после чего вырез
@@ -5960,3 +5979,30 @@ fn invalid(field: &str, reason: impl ToString) -> PluginError {
 }
 
 export!(Plugin);
+
+
+#[cfg(test)]
+mod gable_birdsmouth_tests {
+    use super::gable_birdsmouth_dimensions;
+
+    #[test]
+    fn shortens_seat_to_respect_quarter_depth_limit() {
+        let (seat, depth) = gable_birdsmouth_dimensions(150.0, 0.72, 200.0).unwrap();
+        assert!((seat - 69.4444444444).abs() < 1e-6);
+        assert!(seat >= 38.1);
+        assert!(seat <= 150.0);
+        assert!(depth <= 50.0 + 1e-6);
+    }
+
+    #[test]
+    fn preserves_full_wall_thickness_when_pitch_allows_it() {
+        let (seat, depth) = gable_birdsmouth_dimensions(150.0, 0.2, 200.0).unwrap();
+        assert_eq!(seat, 150.0);
+        assert!((depth - 30.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn rejects_pitch_that_cannot_provide_minimum_bearing() {
+        assert!(gable_birdsmouth_dimensions(150.0, 0.72, 100.0).is_err());
+    }
+}
