@@ -67,7 +67,7 @@ jobs:
           else
             gh release create "$TAG" dist/solidcraft-frame.zip \
               --title "Каркасное строительство ${VERSION}" \
-              --notes "Установочный пакет плагина для SolidCraft 0.63.0 и новее."
+              --notes "Установочный пакет плагина для SolidCraft 0.73.0 и новее."
           fi
       - name: Опубликовать артефакты сборки
         uses: actions/upload-artifact@v4
