@@ -4902,26 +4902,52 @@ fn build_gable_roof(
         &rafter_members, &rafter_plans, Some([rafter_width / 2.0, 0.0])
     )?;
 
-    // Все торцевые подрезки выполняем одной операцией до запила опорных площадок.
-    // frame.trim должен видеть исходные тела Frame Member: последующие операции
-    // solid.extrude могут изменять стропила, поэтому trim после них запрещён.
+    // Подрезки выполняются отдельными Trim-функциями: одна операция не может
+    // обрезать один и тот же конец стропила несколькими целями.
+    // Сначала торцы у конька, затем противоположные концы на карнизах.
+    // Все Trim создаются до solid.extrude, который формирует birdsmouth.
+
     let ridge_rafter_names: Vec<String> = rafter_members.iter()
         .map(|member| member.body_name.clone())
         .collect();
     commands::run("frame.trim", &json!({
         "members": ridge_rafter_names,
-        "to": [
-            {"member": "Коньковая доска"},
-            {"plane": {"origin": [-eave_overhang, 0.0, 0.0], "normal": [1.0, 0.0, 0.0]}},
-            {"plane": {"origin": [width + eave_overhang, 0.0, 0.0], "normal": [1.0, 0.0, 0.0]}}
-        ],
+        "to": {"member": "Коньковая доска"},
         "end": "auto",
         "gap": 0.0,
-        "name": "Торцевые запилы стропил у конька и карнизов"
+        "name": "Подрезка стропил по коньковой доске"
     }).to_string())?;
 
-    // Запилы "птичий клюв" выполняем после Trim, чтобы он не пытался
-    // повторно обработать уже изменённые solid.extrude тела.
+    let left_eave_rafter_names: Vec<String> = rafter_members.iter()
+        .step_by(2)
+        .map(|member| member.body_name.clone())
+        .collect();
+    if !left_eave_rafter_names.is_empty() {
+        commands::run("frame.trim", &json!({
+            "members": left_eave_rafter_names,
+            "to": {"plane": {"origin": [-eave_overhang, 0.0, 0.0], "normal": [1.0, 0.0, 0.0]}},
+            "end": "start",
+            "gap": 0.0,
+            "name": "Отвесные торцы левых карнизных свесов"
+        }).to_string())?;
+    }
+
+    let right_eave_rafter_names: Vec<String> = rafter_members.iter()
+        .skip(1)
+        .step_by(2)
+        .map(|member| member.body_name.clone())
+        .collect();
+    if !right_eave_rafter_names.is_empty() {
+        commands::run("frame.trim", &json!({
+            "members": right_eave_rafter_names,
+            "to": {"plane": {"origin": [width + eave_overhang, 0.0, 0.0], "normal": [1.0, 0.0, 0.0]}},
+            "end": "end",
+            "gap": 0.0,
+            "name": "Отвесные торцы правых карнизных свесов"
+        }).to_string())?;
+    }
+
+    // Запилы "птичий клюв" выполняем после всех Trim-функций.
     cut_gable_rafter_birdsmouth(
         width, wall_height, rake_overhang, seat_length, notch_depth, &rafter_members
     )?;
