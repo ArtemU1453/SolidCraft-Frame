@@ -1529,6 +1529,19 @@
             "nodes": [
               {
                 "widget": {
+                  "group": [
+                    1,
+                    2
+                  ]
+                }
+              },
+              {
+                "widget": {
+                  "text": "Выберите этап в дереве проекта."
+                }
+              },
+              {
+                "widget": {
                   "table": {
                     "bind": "/details",
                     "row_id": "id",
