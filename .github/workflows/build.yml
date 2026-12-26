@@ -28,6 +28,9 @@ jobs:
             | tar -xz --strip-components=1 -C "$HOME/.cargo/bin"
           chmod +x "$HOME/.cargo/bin/wasm-tools"
           wasm-tools --version
+      - name: Проверить геометрию каркаса крыши
+        working-directory: frame-house-src
+        run: cargo test --lib
       - name: Собрать WebAssembly component
         working-directory: frame-house-src
         run: |
