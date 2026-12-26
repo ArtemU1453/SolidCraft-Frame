@@ -1,5 +1,6 @@
 use super::Plugin;
 use craft::plugin::commands;
+use craft::plugin::forms;
 use craft::plugin::types::{Datum, FieldFailure, PluginError, Value as Cell};
 use craft::plugin::ui::{
     self, ButtonSpec, Column, Declarations, DockZone, Layout, Node, PanelSpec,
@@ -163,6 +164,42 @@ pub fn select_stage(params: &Value) -> UiResult<Value> {
     }))
 }
 
+fn open_stage_settings(params: &Value) -> UiResult<Value> {
+    let stage = params.get("row").and_then(Value::as_str)
+        .ok_or_else(|| invalid("row", "Сначала выберите этап в дереве проекта."))?;
+    let document = read_document()?;
+    let target = match stage {
+        "construction-plane" => {
+            if document.get("project").is_some() {
+                return Err(invalid("stage", "Плоскость уже зафиксирована созданным проектом. Изменение с перестройкой зависимых этапов будет добавлено отдельно."));
+            }
+            "select-build-plane"
+        }
+        "project-setup" => {
+            if document.get("construction_plane").and_then(Value::as_str).is_none() {
+                return Err(invalid("stage", "Сначала выберите плоскость построения."));
+            }
+            if document.get("project").is_some() {
+                return Err(invalid("stage", "Исходные данные уже сохранены. Их редактирование с перестройкой зависимых этапов будет добавлено отдельно."));
+            }
+            "setup-frame-project"
+        }
+        "foundation" => {
+            if document.get("project").is_none() {
+                return Err(invalid("stage", "Сначала задайте исходные данные проекта."));
+            }
+            if document.get("foundation").is_some() {
+                return Err(invalid("stage", "Фундамент уже создан. Перестройка основания и зависимых этапов будет добавлена отдельно."));
+            }
+            "create-foundation"
+        }
+        "project" => return Err(invalid("stage", "Выберите конкретный этап строительства.")),
+        _ => return Err(invalid("stage", "Параметры этого этапа появятся после реализации его геометрического построения.")),
+    };
+    forms::open(target, "{}")?;
+    Ok(json!({"stage": stage, "status": "settings_opened"}))
+}
+
 pub fn execute(entry: &str, params: &Value) -> UiResult<Value> {
     match entry {
         "refresh-frame-ui" => {
@@ -170,6 +207,7 @@ pub fn execute(entry: &str, params: &Value) -> UiResult<Value> {
             Ok(json!({"status": "refreshed", "message": "Дерево проекта обновлено."}))
         }
         "select-stage" => select_stage(params),
+        "open-stage-settings" => open_stage_settings(params),
         _ => Err(invalid("entry", format!("Неизвестная команда интерфейса: {entry}"))),
     }
 }
@@ -206,9 +244,7 @@ impl exports::craft::plugin::ui_provider::Guest for Plugin {
         let tree_nodes = vec![
             Node { widget: Widget::Group(vec![1, 2]) },
             Node { widget: Widget::Toolbar(vec![
-                button("Плоскость", "select-build-plane"),
-                button("Исходные данные", "setup-frame-project"),
-                button("Фундамент", "create-foundation"),
+                button("Настроить выбранный этап", "open-stage-settings"),
                 button("Обновить", "refresh-frame-ui"),
             ])},
             Node { widget: Widget::Table(tree_table) },
