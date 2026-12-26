@@ -6074,3 +6074,21 @@ mod gable_birdsmouth_tests {
         assert!(gable_birdsmouth_dimensions(150.0, 0.72, 100.0).is_err());
     }
 }
+
+
+#[cfg(test)]
+mod wall_brace_placement_tests {
+    use super::{wall_brace_exterior_centerline, WallBraceFace};
+
+    #[test]
+    fn front_and_left_braces_are_outside_negative_faces() {
+        assert_eq!(wall_brace_exterior_centerline(WallBraceFace::Front, 8000.0, 6000.0, 40.0), -20.0);
+        assert_eq!(wall_brace_exterior_centerline(WallBraceFace::Left, 8000.0, 6000.0, 40.0), -20.0);
+    }
+
+    #[test]
+    fn rear_and_right_braces_are_outside_positive_faces() {
+        assert_eq!(wall_brace_exterior_centerline(WallBraceFace::Rear, 8000.0, 6000.0, 40.0), 6020.0);
+        assert_eq!(wall_brace_exterior_centerline(WallBraceFace::Right, 8000.0, 6000.0, 40.0), 8020.0);
+    }
+}
