@@ -1,8 +1,8 @@
 use super::Plugin;
-use craft::plugin::commands;
-use craft::plugin::forms;
-use craft::plugin::types::{Datum, FieldFailure, PluginError, Value as Cell};
-use craft::plugin::ui::{
+use crate::craft::plugin::commands;
+use crate::craft::plugin::forms;
+use crate::craft::plugin::types::{Datum, FieldFailure, PluginError, Value as Cell};
+use crate::craft::plugin::ui::{
     self, ButtonSpec, Column, Declarations, DockZone, Layout, Node, PanelSpec,
     SelectionMode, TableSpec, UiEvent, Widget,
 };
@@ -210,7 +210,7 @@ pub fn execute(entry: &str, params: &Value) -> UiResult<Value> {
     }
 }
 
-impl exports::craft::plugin::ui_provider::Guest for Plugin {
+impl crate::exports::craft::plugin::ui_provider::Guest for Plugin {
     fn describe() -> Declarations {
         let button = |label: &str, entry: &str| ButtonSpec {
             label: label.into(),
