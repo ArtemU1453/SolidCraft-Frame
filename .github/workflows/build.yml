@@ -56,6 +56,7 @@ jobs:
           cd ..
           sha256sum dist/solidcraft-frame.zip dist/solidcraft-frame-export.zip > dist/SHA256SUMS.txt
       - name: Опубликовать GitHub Release для SolidCraft
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
