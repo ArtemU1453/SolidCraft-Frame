@@ -4,9 +4,11 @@
 //! construction identities and the project data that adapters may render in a CAD host.
 
 pub mod batch;
+pub mod foundation;
 pub mod svg;
 pub mod geometry;
 pub mod wall_layout;
+pub mod workflow;
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
