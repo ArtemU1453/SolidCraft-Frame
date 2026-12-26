@@ -70,6 +70,18 @@ impl ProjectWorkflow {
     }
 
     pub fn can_build(&self, stage: ConstructionStage) -> bool {
+        if stage == ConstructionStage::Roof {
+            // Single-storey projects proceed from first-floor walls directly to the roof.
+            // If an upper-storey sequence has started, the upper walls become mandatory.
+            let has_upper_storey = self.status(ConstructionStage::InterfloorFrame) != StageStatus::NotStarted
+                || self.status(ConstructionStage::UpperFloorWalls) != StageStatus::NotStarted;
+            let required = if has_upper_storey {
+                ConstructionStage::UpperFloorWalls
+            } else {
+                ConstructionStage::FirstFloorWalls
+            };
+            return self.status(required) == StageStatus::Complete;
+        }
         stage.prerequisites().iter().all(|dependency| self.status(*dependency) == StageStatus::Complete)
     }
 
