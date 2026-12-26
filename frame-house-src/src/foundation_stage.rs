@@ -1,5 +1,5 @@
-use craft::plugin::commands;
-use craft::plugin::types::{FieldFailure, PluginError};
+use crate::craft::plugin::commands;
+use crate::craft::plugin::types::{FieldFailure, PluginError};
 use frame_core::foundation::{FoundationElement, FoundationGeometry, FoundationPlan, FoundationType};
 use frame_core::workflow::{ConstructionStage, ProjectWorkflow};
 use serde_json::{Value, json};
@@ -298,7 +298,7 @@ mod tests {
     }
 
     #[test]
-    fn project_storey_count_is_limited_to_one_or_two() {
+    fn project_storey_count_input_is_parsed_as_an_integer() {
         assert!(integer(&json!({"storeys": 1}), "storeys", 1).is_ok());
         assert!(integer(&json!({"storeys": 2}), "storeys", 1).is_ok());
         assert!(integer(&json!({"storeys": 3}), "storeys", 1).is_ok()); // rejected by setup's explicit upper bound
