@@ -145,8 +145,6 @@ pub fn refresh_panels() -> UiResult<()> {
     let details = detail_rows(&document, "project");
     ui::clear_data("stage-details")?;
     ui::set_data("stage-details", &details)?;
-    ui::show_panel("project-tree", true)?;
-    ui::show_panel("stage-details", true)?;
     Ok(())
 }
 
