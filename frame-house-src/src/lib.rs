@@ -1210,14 +1210,36 @@ fn trim_roof_ties_to_rafter_pairs(
     Ok(())
 }
 
-fn created_bodies_from_reply(raw: &str, expected: usize) -> Result<Vec<String>, PluginError> {
+fn created_bodies_from_reply(raw: &str, expected_names: &[String]) -> Result<Vec<String>, PluginError> {
     let value: Value = serde_json::from_str(raw)
         .map_err(|e| invalid("frame.member", format!("Не удалось разобрать список созданных тел: {e}")))?;
     let names = value["created_bodies"].as_array()
         .ok_or_else(|| invalid("frame.member", "SolidCraft не вернул created_bodies; ведомость не может надёжно связать детали с телами."))?;
-    let result: Vec<String> = names.iter().filter_map(Value::as_str).map(str::to_string).collect();
-    if result.len() != expected || result.iter().any(String::is_empty) {
-        return Err(invalid("frame.member", format!("Ожидалось тел: {expected}, SolidCraft вернул имён: {}. Генерация ведомости остановлена, чтобы не перепутать марки деталей.", result.len())));
+
+    let expected: BTreeSet<&str> = expected_names.iter().map(String::as_str).collect();
+    if expected.len() != expected_names.len() || expected_names.iter().any(String::is_empty) {
+        return Err(invalid("frame.member", "План содержит пустые или повторяющиеся имена физических деталей."));
+    }
+
+    // SolidCraft may report auxiliary bodies produced by fitted/coped member
+    // geometry as well as the explicitly named frame members. Only the exact
+    // names assigned to our sketch lines belong in the material schedule.
+    let mut returned_counts = BTreeMap::<String, usize>::new();
+    for name in names.iter().filter_map(Value::as_str) {
+        *returned_counts.entry(name.to_string()).or_default() += 1;
+    }
+
+    let mut result = Vec::with_capacity(expected_names.len());
+    for name in expected_names {
+        match returned_counts.get(name).copied().unwrap_or(0) {
+            1 => result.push(name.clone()),
+            0 => return Err(invalid("frame.member", format!(
+                "SolidCraft не вернул тело «{name}», назначенное соответствующей линии каркаса. Генерация ведомости остановлена, чтобы не перепутать марки деталей."
+            ))),
+            count => return Err(invalid("frame.member", format!(
+                "SolidCraft вернул тело «{name}» {count} раз. Генерация ведомости остановлена из-за неоднозначной привязки марки детали."
+            ))),
+        }
     }
     Ok(result)
 }
@@ -1270,8 +1292,9 @@ fn build_named_frame_members_located_options(
         args["coped"] = json!(true);
     }
     let reply = commands::run("frame.member", &args.to_string())?;
-    let created = created_bodies_from_reply(&reply, members.len())?;
-    let expected: BTreeSet<String> = members.iter().map(|member| member.body_name.clone()).collect();
+    let expected_names: Vec<String> = members.iter().map(|member| member.body_name.clone()).collect();
+    let created = created_bodies_from_reply(&reply, &expected_names)?;
+    let expected: BTreeSet<String> = expected_names.iter().cloned().collect();
     let actual: BTreeSet<String> = created.into_iter().collect();
     if actual.len() != members.len() || actual != expected {
         return Err(invalid("frame.member", format!(
@@ -5977,6 +6000,32 @@ fn invalid(field: &str, reason: impl ToString) -> PluginError {
 
 export!(Plugin);
 
+
+#[cfg(test)]
+mod created_bodies_reply_tests {
+    use super::created_bodies_from_reply;
+
+    #[test]
+    fn keeps_requested_members_when_host_reports_additional_bodies() {
+        let raw = r#"{"created_bodies":["Воротниковая связь 1","Воротниковая связь 1 (вспомогательное тело)","Воротниковая связь 2","Воротниковая связь 2 (вспомогательное тело)"]}"#;
+        let expected = vec!["Воротниковая связь 1".to_string(), "Воротниковая связь 2".to_string()];
+        assert_eq!(created_bodies_from_reply(raw, &expected).unwrap(), expected);
+    }
+
+    #[test]
+    fn rejects_a_missing_requested_member() {
+        let raw = r#"{"created_bodies":["Воротниковая связь 1","Вспомогательное тело"]}"#;
+        let expected = vec!["Воротниковая связь 1".to_string(), "Воротниковая связь 2".to_string()];
+        assert!(created_bodies_from_reply(raw, &expected).is_err());
+    }
+
+    #[test]
+    fn rejects_duplicate_requested_member_names_from_host() {
+        let raw = r#"{"created_bodies":["Стропило 1","Стропило 1","Стропило 2"]}"#;
+        let expected = vec!["Стропило 1".to_string(), "Стропило 2".to_string()];
+        assert!(created_bodies_from_reply(raw, &expected).is_err());
+    }
+}
 
 #[cfg(test)]
 mod gable_birdsmouth_tests {
