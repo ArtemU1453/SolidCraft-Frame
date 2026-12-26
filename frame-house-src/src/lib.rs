@@ -1,11 +1,12 @@
 #![recursion_limit = "256"]
-wit_bindgen::generate!({ path: "wit", world: "command-plugin" });
+wit_bindgen::generate!({ path: "wit", world: "panel-plugin" });
 
 
 // Host-independent domain model; migration of existing builders is incremental.
 pub use frame_core as domain_core;
 
 use craft::plugin::commands;
+use craft::plugin::forms;
 use craft::plugin::types::{FieldFailure, PluginError};
 use exports::craft::plugin::entry::Guest;
 use serde_json::{Value, json};
@@ -14,6 +15,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 mod svg_batch_adapter;
 mod foundation_stage;
+mod ui;
 
 #[derive(Clone)]
 struct FrameMemberPath {
@@ -1850,10 +1852,27 @@ impl Opening {
 
 impl Guest for Plugin {
     fn execute(entry: String, params: String) -> Result<String, PluginError> {
+        if entry == "refresh-frame-ui" || entry == "select-stage" {
+            let ui_params: Value = serde_json::from_str(&params)
+                .map_err(|e| invalid("params", format!("Не удалось прочитать событие интерфейса: {e}")))?;
+            return ui::execute(&entry, &ui_params).map(|result| result.to_string());
+        }
         if entry == "select-build-plane" || entry == "setup-frame-project" || entry == "create-foundation" {
             let stage_params: Value = serde_json::from_str(&params)
                 .map_err(|e| invalid("params", format!("Не удалось прочитать параметры этапа: {e}")))?;
-            return foundation_stage::execute(&entry, &stage_params).map(|result| result.to_string());
+            let has_values = match entry.as_str() {
+                "select-build-plane" => stage_params.get("plane").is_some(),
+                "setup-frame-project" => stage_params.get("width").is_some() || stage_params.get("depth").is_some(),
+                "create-foundation" => stage_params.get("foundation_type").is_some(),
+                _ => false,
+            };
+            if !has_values {
+                forms::open(&entry, "{}")?;
+                return Ok(json!({"status": "form_opened", "entry": entry}).to_string());
+            }
+            let result = foundation_stage::execute(&entry, &stage_params)?;
+            let _ = ui::refresh_panels();
+            return Ok(result.to_string());
         }
         if entry == "prototype-box-batch-svg" {
             let prototype_params: Value = serde_json::from_str(&params)
