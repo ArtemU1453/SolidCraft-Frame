@@ -63,23 +63,26 @@ fn stage_status(document: &Value, id: &str) -> &'static str {
 
 fn tree_data(document: &Value) -> Vec<Datum> {
     let stages = [
-        ("construction-plane", "Плоскость построения", 1_i64),
-        ("project-setup", "Исходные данные", 1),
-        ("foundation", "Фундамент", 1),
-        ("floor-frame", "Пол первого этажа", 1),
-        ("first-floor-walls", "Стены первого этажа", 1),
-        ("interfloor-frame", "Межэтажное перекрытие", 1),
-        ("upper-floor-walls", "Стены второго этажа", 1),
-        ("roof", "Кровля", 1),
+        ("construction-plane", "Плоскость построения"),
+        ("project-setup", "Исходные данные"),
+        ("foundation", "Фундамент"),
+        ("floor-frame", "Пол первого этажа"),
+        ("first-floor-walls", "Стены первого этажа"),
+        ("interfloor-frame", "Межэтажное перекрытие"),
+        ("upper-floor-walls", "Стены второго этажа"),
+        ("roof", "Кровля"),
     ];
     let mut cells = Vec::new();
-    let rows = std::iter::once(("project", "Проект дома", 0_i64, "Открыт"))
-        .chain(stages.into_iter().map(|(id, title, indent)| (id, title, indent, stage_status(document, id))));
-    for (row, (id, title, indent, status)) in rows.enumerate() {
+    add_cell(&mut cells, 0, "id", Cell::Text("project".into()));
+    add_cell(&mut cells, 0, "name", Cell::Text("Проект дома".into()));
+    add_cell(&mut cells, 0, "status", Cell::Text("Открыт".into()));
+
+    for (index, (id, title)) in stages.into_iter().enumerate() {
+        let row = index + 1;
+        let branch = if index + 1 == 8 { "└─ " } else { "├─ " };
         add_cell(&mut cells, row, "id", Cell::Text(id.into()));
-        add_cell(&mut cells, row, "name", Cell::Text(title.into()));
-        add_cell(&mut cells, row, "status", Cell::Text(status.into()));
-        add_cell(&mut cells, row, "indent", Cell::Integer(indent));
+        add_cell(&mut cells, row, "name", Cell::Text(format!("  {branch}{title}")));
+        add_cell(&mut cells, row, "status", Cell::Text(stage_status(document, id).into()));
     }
     cells
 }
@@ -135,6 +138,12 @@ pub fn refresh_panels() -> UiResult<()> {
     let tree = tree_data(&document);
     ui::clear_data("project-tree")?;
     ui::set_data("project-tree", &tree)?;
+
+    // The table API does not expose a reliable selected-row getter. Reset the
+    // details pane so it cannot show stale data for a previously selected stage.
+    let details = detail_rows(&document, "project");
+    ui::clear_data("stage-details")?;
+    ui::set_data("stage-details", &details)?;
 
     Ok(())
 }
