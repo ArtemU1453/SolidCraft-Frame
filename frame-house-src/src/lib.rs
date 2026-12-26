@@ -4391,6 +4391,29 @@ fn build_assembly_detail_drawings(
     Ok(created)
 }
 
+// Контур укосины в плоскости стены. Профиль имеет ширину в плоскости
+// стены и толщину по глубине стены; торцы перпендикулярны оси укосины.
+fn wall_brace_profile_polygon(
+    start: [f64; 2], end: [f64; 2], profile_width: f64
+) -> Result<[[f64; 2]; 4], &'static str> {
+    let dx = end[0] - start[0];
+    let dz = end[1] - start[1];
+    let length = (dx * dx + dz * dz).sqrt();
+    if !length.is_finite() || length <= 1e-6
+        || !profile_width.is_finite() || profile_width <= 0.0 {
+        return Err("некорректная длина оси или ширина укосины");
+    }
+    let nx = -dz / length;
+    let nz = dx / length;
+    let half = profile_width / 2.0;
+    Ok([
+        [start[0] - nx * half, start[1] - nz * half],
+        [end[0] - nx * half, end[1] - nz * half],
+        [end[0] + nx * half, end[1] + nz * half],
+        [start[0] + nx * half, start[1] + nz * half],
+    ])
+}
+
 #[derive(Clone, Copy)]
 enum WallBraceFace {
     Front,
@@ -4399,48 +4422,34 @@ enum WallBraceFace {
     Right,
 }
 
-// Для линии в плоскости стены локальная ось X профиля Frame Member
-// направлена по нормали к фасаду. Профиль bar центрируется на линии,
-// поэтому смещаем ось на половину толщины укосины наружу от стены.
-fn wall_brace_exterior_centerline(
-    face: WallBraceFace, width: f64, depth: f64, brace_thickness: f64
-) -> f64 {
-    match face {
-        WallBraceFace::Front | WallBraceFace::Left => -brace_thickness / 2.0,
-        WallBraceFace::Rear => depth + brace_thickness / 2.0,
-        WallBraceFace::Right => width + brace_thickness / 2.0,
-    }
-}
-
 fn build_wall_bracing(
     width: f64, depth: f64, wall_height: f64, sw: f64, sd: f64,
     bay_width: f64, brace_width: f64, brace_height: f64,
     front: [Option<Opening>; 2], rear: [Option<Opening>; 2],
     left: [Option<Opening>; 2], right: [Option<Opening>; 2]
 ) -> Result<u32, PluginError> {
-    let sketch = "Траектории укосин стен";
-    commands::run("sketch.create", &json!({"plane":"XY","name":sketch}).to_string())?;
-    commands::run("sketch.options", &json!({"sketch_3d":true}).to_string())?;
+    if !brace_width.is_finite() || brace_width <= 0.0
+        || !brace_height.is_finite() || brace_height <= 0.0 {
+        return Err(invalid("wall_bracing", "Толщина и ширина укосины должны быть положительными."));
+    }
 
-    let mut created = 0u32;
-    let mut brace_members: Vec<FrameMemberPath> = Vec::new();
-    let wall_top = wall_height - sw / 2.0;
-    let wall_bottom = sw / 2.0;
-
-    // На каждой стене выбирается первый свободный пролёт. Пролёты с дверями
-    // или окнами целиком пропускаются, чтобы укосина не пересекала проём.
-    // Оси укосин вынесены за наружную грань стены на половину толщины профиля.
+    // Габариты стен в плоскости фасада. Укосина ставится в первом свободном
+    // пролёте, а её торцы доводятся до наружных кромок нижней и верхней обвязок.
     let walls = [
-        ("Передняя стена", width, wall_brace_exterior_centerline(WallBraceFace::Front, width, depth, brace_width), 0.0, front, true, sd + sw),
-        ("Задняя стена", width, wall_brace_exterior_centerline(WallBraceFace::Rear, width, depth, brace_width), 0.0, rear, true, sd + sw),
-        ("Левая стена", depth - 2.0 * sd, wall_brace_exterior_centerline(WallBraceFace::Left, width, depth, brace_width), sd, left, false, sw),
-        ("Правая стена", depth - 2.0 * sd, wall_brace_exterior_centerline(WallBraceFace::Right, width, depth, brace_width), sd, right, false, sw)
+        ("Передняя стена", width, 0.0, 0.0, front, true, sd + sw, WallBraceFace::Front),
+        ("Задняя стена", width, 0.0, 0.0, rear, true, sd + sw, WallBraceFace::Rear),
+        ("Левая стена", depth - 2.0 * sd, sd, 0.0, left, false, sw, WallBraceFace::Left),
+        ("Правая стена", depth - 2.0 * sd, sd, 0.0, right, false, sw, WallBraceFace::Right)
     ];
 
-    for (name, length, fixed, offset, openings, along_x, margin) in walls {
+    let all_body_names = current_body_names()?;
+    let mut created = 0u32;
+
+    for (label, length, offset, _unused, openings, along_x, margin, face) in walls {
         let start = margin;
         let end = length - margin;
         let mut position = start;
+        let mut selected_bay = None;
         while position + bay_width <= end + 0.001 {
             let bay_start = position;
             let bay_end = position + bay_width;
@@ -4448,49 +4457,113 @@ fn build_wall_bracing(
                 o.left < bay_end && o.right() > bay_start
             );
             if !has_opening {
-                let (p1, p2) = if along_x {
-                    ([bay_start + offset, fixed, wall_bottom],
-                     [bay_end + offset, fixed, wall_top])
-                } else {
-                    ([fixed, bay_start + offset, wall_bottom],
-                     [fixed, bay_end + offset, wall_top])
-                };
-                let curve_id = add_frame_line(sketch, p1, p2)?;
-                let dx = p2[0] - p1[0];
-                let dy = p2[1] - p1[1];
-                let dz = p2[2] - p1[2];
-                let index = brace_members.len() + 1;
-                brace_members.push(FrameMemberPath {
-                    curve_id,
-                    body_name: format!("Укосина стены {index}"),
-                    display_name: format!("Укосина стены {index} — {name}"),
-                    length: (dx*dx + dy*dy + dz*dz).sqrt(),
-                    start: p1,
-                    end: p2
-                });
-                created += 1;
+                selected_bay = Some((bay_start, bay_end));
                 break;
             }
             position += bay_width;
         }
-        let _ = name;
+        let Some((bay_start, bay_end)) = selected_bay else { continue; };
+
+        // Профиль шириной brace_height занимает плоскость стены, а глубина
+        // выборки и самой доски равна brace_width. Концы смещены так, чтобы
+        // нижняя и верхняя кромки профиля точно совпали с границами обвязок.
+        let dx = bay_end - bay_start;
+        let dz = wall_height;
+        let axis_length = (dx * dx + dz * dz).sqrt();
+        let normal_z = dx / axis_length;
+        let half_profile = brace_height / 2.0;
+        let p1 = [bay_start + offset, half_profile * normal_z];
+        let p2 = [bay_end + offset, wall_height - half_profile * normal_z];
+        let polygon = wall_brace_profile_polygon(p1, p2, brace_height)
+            .map_err(|reason| invalid("wall_bracing", format!("Укосина стены «{label}»: {reason}.")))?;
+
+        let (origin, x_dir, y_dir, extrusion_direction, world_start, world_end) = match face {
+            WallBraceFace::Front => (
+                [0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 0.0, -1.0], "positive",
+                [p1[0], 0.0, p1[1]], [p2[0], 0.0, p2[1]]
+            ),
+            WallBraceFace::Rear => (
+                [0.0, depth, 0.0], [1.0, 0.0, 0.0], [0.0, 0.0, -1.0], "negative",
+                [p1[0], depth, p1[1]], [p2[0], depth, p2[1]]
+            ),
+            WallBraceFace::Left => (
+                [0.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0], "positive",
+                [0.0, p1[0], p1[1]], [0.0, p2[0], p2[1]]
+            ),
+            WallBraceFace::Right => (
+                [width, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0], "negative",
+                [width, p1[0], p1[1]], [width, p2[0], p2[1]]
+            ),
+        };
+
+        let sketch = format!("Паз укосины — {label}");
+        commands::run("sketch.create", &json!({
+            "plane": {"origin":origin,"x_dir":x_dir,"y_dir":y_dir},
+            "name":sketch
+        }).to_string())?;
+
+        let sketch_points: Vec<[f64; 2]> = polygon.iter().map(|point| {
+            if along_x { [point[0], -point[1]] } else { [point[0], point[1]] }
+        }).collect();
+        commands::run("sketch.line", &json!({
+            "points":sketch_points,
+            "closed":true,
+            "sketch":sketch
+        }).to_string())?;
+        commands::run("sketch.finish", "{}")?;
+
+        let prefix = format!("{label} — ");
+        let targets: Vec<String> = all_body_names.iter()
+            .filter(|name| name.starts_with(&prefix))
+            .cloned()
+            .collect();
+        if targets.is_empty() {
+            return Err(invalid("wall_bracing", format!(
+                "Не найдены детали каркаса стены «{label}» для выборки паза укосины."
+            )));
+        }
+
+        // Сначала выбираем канал из стоек и обвязок, затем заполняем его
+        // укосиной той же геометрии. Так наружная поверхность доски заподлицо
+        // с фасадом, а её толщина уходит внутрь стены.
+        commands::run("solid.extrude", &json!({
+            "sketch":sketch,
+            "profiles":"all",
+            "distance":brace_width,
+            "direction":extrusion_direction,
+            "operation":"cut",
+            "targets":targets,
+            "name":format!("Пазы под укосину — {label}")
+        }).to_string())?;
+
+        let body_name = format!("Укосина стены {}", created + 1);
+        commands::run("solid.extrude", &json!({
+            "sketch":sketch,
+            "profiles":"all",
+            "distance":brace_width,
+            "direction":extrusion_direction,
+            "operation":"new",
+            "body_name":body_name,
+            "name":format!("Врезная укосина — {label}")
+        }).to_string())?;
+
+        let dx = world_end[0] - world_start[0];
+        let dy = world_end[1] - world_start[1];
+        let dz = world_end[2] - world_start[2];
+        let member_length = (dx*dx + dy*dy + dz*dz).sqrt();
+        record_material_member(
+            &format!("Укосина стены {} — {label}", created + 1),
+            &body_name,
+            "brace",
+            member_length,
+            brace_height,
+            brace_width,
+            world_start,
+            world_end
+        );
+        created += 1;
     }
 
-    if created > 0 {
-        commands::run("sketch.finish", "{}")?;
-        build_named_frame_members(
-            sketch,
-            "Укосина стены",
-            json!({"kind":"bar","width":brace_width,"height":brace_height}),
-            &brace_members
-        )?;
-        for member in &brace_members {
-            record_material_member(&member.display_name, &member.body_name, "brace", member.length,
-                brace_width, brace_height, member.start, member.end);
-        }
-    } else {
-        commands::run("sketch.finish", "{}")?;
-    }
     Ok(created)
 }
 
@@ -6077,18 +6150,25 @@ mod gable_birdsmouth_tests {
 
 
 #[cfg(test)]
-mod wall_brace_placement_tests {
-    use super::{wall_brace_exterior_centerline, WallBraceFace};
+mod wall_brace_profile_tests {
+    use super::wall_brace_profile_polygon;
 
     #[test]
-    fn front_and_left_braces_are_outside_negative_faces() {
-        assert_eq!(wall_brace_exterior_centerline(WallBraceFace::Front, 8000.0, 6000.0, 40.0), -20.0);
-        assert_eq!(wall_brace_exterior_centerline(WallBraceFace::Left, 8000.0, 6000.0, 40.0), -20.0);
+    fn diagonal_brace_has_constant_width_and_mitered_ends() {
+        let points = wall_brace_profile_polygon([100.0, 50.0], [1900.0, 2650.0], 100.0).unwrap();
+        let distance = |a: [f64; 2], b: [f64; 2]| {
+            ((b[0]-a[0]).powi(2) + (b[1]-a[1]).powi(2)).sqrt()
+        };
+        assert!((distance(points[0], points[3]) - 100.0).abs() < 1e-6);
+        assert!((distance(points[1], points[2]) - 100.0).abs() < 1e-6);
+        let axis = [1800.0, 2600.0];
+        let edge = [points[3][0]-points[0][0], points[3][1]-points[0][1]];
+        assert!((axis[0]*edge[0] + axis[1]*edge[1]).abs() < 1e-6);
     }
 
     #[test]
-    fn rear_and_right_braces_are_outside_positive_faces() {
-        assert_eq!(wall_brace_exterior_centerline(WallBraceFace::Rear, 8000.0, 6000.0, 40.0), 6020.0);
-        assert_eq!(wall_brace_exterior_centerline(WallBraceFace::Right, 8000.0, 6000.0, 40.0), 8020.0);
+    fn rejects_zero_length_or_nonpositive_width() {
+        assert!(wall_brace_profile_polygon([1.0, 1.0], [1.0, 1.0], 40.0).is_err());
+        assert!(wall_brace_profile_polygon([0.0, 0.0], [1.0, 1.0], 0.0).is_err());
     }
 }
