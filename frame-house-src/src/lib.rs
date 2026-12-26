@@ -5563,12 +5563,17 @@ fn add_opening_frame(
         push_scoped_box_plan(plans, label, &format!("{label} — подоконная доска"), "sill", o.width, sd, sw,
             [origin[0] + o.left, origin[1], origin[2] + o.bottom]);
         *count += 1; *plates += 1;
-        add_cripples(label, o.left, o.right(), origin[2] + sw, origin[2] + o.bottom,
+        // Подоконные короткие стойки и стойки над перемычкой — разные физические
+        // группы. Их имена должны различаться, иначе semantic_id совпадёт при
+        // одинаковой порядковой нумерации двух циклов.
+        add_cripples(&format!("{label} — короткие стойки под подоконником"),
+            o.left, o.right(), origin[2] + sw, origin[2] + o.bottom,
             sw, sd, spacing, origin[1], plans, count, studs)?;
     }
     let upper_start = o.top() + header_height;
     let upper_end = stud_height + sw;
-    add_cripples(label, o.left, o.right(), origin[2] + upper_start, origin[2] + upper_end,
+    add_cripples(&format!("{label} — короткие стойки над перемычкой"),
+        o.left, o.right(), origin[2] + upper_start, origin[2] + upper_end,
         sw, sd, spacing, origin[1], plans, count, studs)?;
     Ok(())
 }
