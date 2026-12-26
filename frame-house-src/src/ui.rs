@@ -73,13 +73,13 @@ fn tree_data(document: &Value) -> Vec<Datum> {
         ("roof", "Кровля", 1),
     ];
     let mut cells = Vec::new();
-    let rows = std::iter::once(("project", "Проект дома", 0_i64, "Открыт"))
-        .chain(stages.into_iter().map(|(id, title, indent)| (id, title, indent, stage_status(document, id))));
-    for (row, (id, title, indent, status)) in rows.enumerate() {
+    // The project root is a heading, not an actionable stage. Keeping it out
+    // of the selectable table prevents settings from receiving the root ID.
+    for (row, (id, title, _indent)) in stages.into_iter().enumerate() {
+        let branch = if row + 1 == 8 { "└─ " } else { "├─ " };
         add_cell(&mut cells, row, "id", Cell::Text(id.into()));
-        add_cell(&mut cells, row, "name", Cell::Text(title.into()));
-        add_cell(&mut cells, row, "status", Cell::Text(status.into()));
-        add_cell(&mut cells, row, "indent", Cell::Integer(indent));
+        add_cell(&mut cells, row, "name", Cell::Text(format!("{branch}{title}")));
+        add_cell(&mut cells, row, "status", Cell::Text(stage_status(document, id).into()));
     }
     cells
 }
@@ -232,6 +232,7 @@ impl crate::exports::craft::plugin::ui_provider::Guest for Plugin {
         };
         let tree_nodes = vec![
             Node { widget: Widget::Group(vec![1, 2]) },
+            Node { widget: Widget::Text("Проект дома".into()) },
             Node { widget: Widget::Toolbar(vec![
                 button("Настроить выбранный этап", "open-stage-settings"),
                 button("Обновить", "refresh-frame-ui"),
