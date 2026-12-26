@@ -4561,8 +4561,8 @@ fn build_wall_bracing(
             &body_name,
             "brace",
             member_length,
-            brace_height,
             brace_width,
+            brace_height,
             world_start,
             world_end
         );
