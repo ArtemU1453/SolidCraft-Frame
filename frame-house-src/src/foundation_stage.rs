@@ -75,6 +75,16 @@ fn save_document(document: &Value) -> Result<(), PluginError> {
     Ok(())
 }
 
+pub fn legacy_plane_preflight() -> Result<(), PluginError> {
+    let document = read_document()?;
+    let plane = document.get("construction_plane").and_then(Value::as_str)
+        .ok_or_else(|| invalid("construction_plane", "Сначала выполните обязательный этап «Выбор плоскости построения»."))?;
+    if plane != "XY" {
+        return Err(invalid("construction_plane", "Старая монолитная команда пока поддерживает только XY. Для XZ и YZ используйте новый последовательный сценарий проектирования; перенос остальных этапов на выбранную плоскость будет выполняться отдельно."));
+    }
+    Ok(())
+}
+
 pub fn execute(entry: &str, params: &Value) -> Result<Value, PluginError> {
     match entry {
         "select-build-plane" => select_build_plane(params),
@@ -366,6 +376,23 @@ mod tests {
         let pile = SolidOperation::Cylinder { diameter: 300.0, height: 2500.0, base: [0.0; 3], name: "pile".into() };
         assert!(matches!(strip, SolidOperation::Box { .. }));
         assert!(matches!(pile, SolidOperation::Cylinder { .. }));
+    }
+
+    #[test]
+    fn standard_plane_mappings_keep_the_building_up_axis_normal_to_the_plane() {
+        assert_eq!(ConstructionPlane::XY.point([10.0, 20.0, 30.0]), [10.0, 20.0, 30.0]);
+        assert_eq!(ConstructionPlane::XY.up_axis(), [0.0, 0.0, 1.0]);
+        assert_eq!(ConstructionPlane::XZ.point([10.0, 20.0, 30.0]), [10.0, 30.0, -20.0]);
+        assert_eq!(ConstructionPlane::XZ.up_axis(), [0.0, 1.0, 0.0]);
+        assert_eq!(ConstructionPlane::YZ.point([10.0, 20.0, 30.0]), [30.0, 10.0, 20.0]);
+        assert_eq!(ConstructionPlane::YZ.up_axis(), [1.0, 0.0, 0.0]);
+    }
+
+    #[test]
+    fn box_dimensions_are_permuted_for_each_construction_plane() {
+        assert_eq!(ConstructionPlane::XY.box_geometry([1.0, 2.0, 3.0], [4.0, 5.0, 6.0]), ([1.0, 2.0, 3.0], [4.0, 5.0, 6.0]));
+        assert_eq!(ConstructionPlane::XZ.box_geometry([1.0, 2.0, 3.0], [4.0, 5.0, 6.0]), ([1.0, 3.0, -7.0], [4.0, 6.0, 5.0]));
+        assert_eq!(ConstructionPlane::YZ.box_geometry([1.0, 2.0, 3.0], [4.0, 5.0, 6.0]), ([3.0, 1.0, 2.0], [6.0, 4.0, 5.0]));
     }
 
     #[test]
