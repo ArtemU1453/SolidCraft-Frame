@@ -123,10 +123,10 @@ fn create_foundation(params: &Value) -> Result<Value, PluginError> {
             }
             let z = top_z - h;
             let segments = [
-                ("F-STR-01", "Лента передняя", [x0 + w / 2.0, y0 + w / 2.0, z], [x0 + width - w / 2.0, y0 + w / 2.0, z]),
-                ("F-STR-02", "Лента задняя", [x0 + w / 2.0, y0 + depth - w / 2.0, z], [x0 + width - w / 2.0, y0 + depth - w / 2.0, z]),
-                ("F-STR-03", "Лента левая", [x0 + w / 2.0, y0 + w / 2.0, z], [x0 + w / 2.0, y0 + depth - w / 2.0, z]),
-                ("F-STR-04", "Лента правая", [x0 + width - w / 2.0, y0 + w / 2.0, z], [x0 + width - w / 2.0, y0 + depth - w / 2.0, z]),
+                ("F-STR-01", "Лента передняя", [x0 + w, y0 + w / 2.0, z], [x0 + width - w, y0 + w / 2.0, z]),
+                ("F-STR-02", "Лента задняя", [x0 + w, y0 + depth - w / 2.0, z], [x0 + width - w, y0 + depth - w / 2.0, z]),
+                ("F-STR-03", "Лента левая", [x0 + w / 2.0, y0, z], [x0 + w / 2.0, y0 + depth, z]),
+                ("F-STR-04", "Лента правая", [x0 + width - w / 2.0, y0, z], [x0 + width - w / 2.0, y0 + depth, z]),
             ];
             for (id, name, start, end) in segments {
                 plan.add_element(FoundationElement { id: id.into(), name: name.into(), geometry: FoundationGeometry::Strip {
@@ -149,13 +149,31 @@ fn create_foundation(params: &Value) -> Result<Value, PluginError> {
             let count_y = integer(params, "pile_count_y", 3)?;
             require_positive("pile_diameter", diameter)?;
             require_positive("pile_length", length)?;
-            if count_x > 1 && count_y > 1 && diameter >= (width / (count_x - 1) as f64).min(depth / (count_y - 1) as f64) {
+            let grillage = if foundation_type == FoundationType::PileGrillage {
+                let bw = number(params, "grillage_width", 300.0)?;
+                let bh = number(params, "grillage_height", 500.0)?;
+                require_positive("grillage_width", bw)?;
+                require_positive("grillage_height", bh)?;
+                if bw * 2.0 >= width || bw * 2.0 >= depth {
+                    return Err(invalid("grillage_width", "Ширина ростверка слишком велика для габаритов проекта."));
+                }
+                Some((bw, bh))
+            } else { None };
+            let edge_margin = grillage.map(|(bw, _)| bw / 2.0).unwrap_or(diameter / 2.0);
+            let usable_x = width - 2.0 * edge_margin;
+            let usable_y = depth - 2.0 * edge_margin;
+            if usable_x <= 0.0 || usable_y <= 0.0 {
+                return Err(invalid("pile_diameter", "Свая или ростверк не помещаются в габариты здания."));
+            }
+            let spacing_x = if count_x > 1 { usable_x / (count_x - 1) as f64 } else { f64::INFINITY };
+            let spacing_y = if count_y > 1 { usable_y / (count_y - 1) as f64 } else { f64::INFINITY };
+            if diameter >= spacing_x.min(spacing_y) {
                 return Err(invalid("pile_diameter", "Диаметр свай не должен превышать шаг свайной сетки."));
             }
             for ix in 0..count_x {
                 for iy in 0..count_y {
-                    let x = if count_x == 1 { x0 + width / 2.0 } else { x0 + ix as f64 * width / (count_x - 1) as f64 };
-                    let y = if count_y == 1 { y0 + depth / 2.0 } else { y0 + iy as f64 * depth / (count_y - 1) as f64 };
+                    let x = if count_x == 1 { x0 + width / 2.0 } else { x0 + edge_margin + ix as f64 * usable_x / (count_x - 1) as f64 };
+                    let y = if count_y == 1 { y0 + depth / 2.0 } else { y0 + edge_margin + iy as f64 * usable_y / (count_y - 1) as f64 };
                     let id = format!("F-PILE-{:02}-{:02}", ix + 1, iy + 1);
                     let name = format!("Свая {:02}-{:02}", ix + 1, iy + 1);
                     plan.add_element(FoundationElement { id, name: name.clone(), geometry: FoundationGeometry::Pile {
@@ -164,20 +182,13 @@ fn create_foundation(params: &Value) -> Result<Value, PluginError> {
                     operations.push(SolidOperation::Cylinder { diameter, height: length, base: [x, y, top_z - length], name });
                 }
             }
-            if foundation_type == FoundationType::PileGrillage {
-                let bw = number(params, "grillage_width", 300.0)?;
-                let bh = number(params, "grillage_height", 500.0)?;
-                require_positive("grillage_width", bw)?;
-                require_positive("grillage_height", bh)?;
-                if bw * 2.0 >= width || bw * 2.0 >= depth {
-                    return Err(invalid("grillage_width", "Ширина ростверка слишком велика для габаритов проекта."));
-                }
+            if let Some((bw, bh)) = grillage {
                 let z = top_z - bh;
                 let beams = [
-                    ("F-GR-01", "Ростверк передний", [x0 + bw / 2.0, y0 + bw / 2.0, z], [x0 + width - bw / 2.0, y0 + bw / 2.0, z]),
-                    ("F-GR-02", "Ростверк задний", [x0 + bw / 2.0, y0 + depth - bw / 2.0, z], [x0 + width - bw / 2.0, y0 + depth - bw / 2.0, z]),
-                    ("F-GR-03", "Ростверк левый", [x0 + bw / 2.0, y0 + bw / 2.0, z], [x0 + bw / 2.0, y0 + depth - bw / 2.0, z]),
-                    ("F-GR-04", "Ростверк правый", [x0 + width - bw / 2.0, y0 + bw / 2.0, z], [x0 + width - bw / 2.0, y0 + depth - bw / 2.0, z]),
+                    ("F-GR-01", "Ростверк передний", [x0 + bw, y0 + bw / 2.0, z], [x0 + width - bw, y0 + bw / 2.0, z]),
+                    ("F-GR-02", "Ростверк задний", [x0 + bw, y0 + depth - bw / 2.0, z], [x0 + width - bw, y0 + depth - bw / 2.0, z]),
+                    ("F-GR-03", "Ростверк левый", [x0 + bw / 2.0, y0, z], [x0 + bw / 2.0, y0 + depth, z]),
+                    ("F-GR-04", "Ростверк правый", [x0 + width - bw / 2.0, y0, z], [x0 + width - bw / 2.0, y0 + depth, z]),
                 ];
                 for (id, name, start, end) in beams {
                     plan.add_element(FoundationElement { id: id.into(), name: name.into(), geometry: FoundationGeometry::GrillageBeam {
