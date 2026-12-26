@@ -1,7 +1,7 @@
 {
   "id": "solidcraft-frame",
   "name": "Каркасное строительство",
-  "version": "2.13.91",
+  "version": "2.13.92",
   "description": "Параметрическое проектирование каркасных домов: геометрия основания, стен, проёмов и кровли.",
   "capabilities": [
     "commands@0.2",
@@ -50,6 +50,29 @@
       "storage.set"
     ],
     "entries": [
+      {
+        "name": "select-build-plane",
+        "effect": "edit",
+        "input_schema": {
+          "type": "object",
+          "properties": {
+            "plane": {
+              "type": "string",
+              "title": "Плоскость построения",
+              "description": "Выберите базовую плоскость всего проекта. Выбор сохраняется в документе и задаёт направление ширины, глубины и вертикали здания.",
+              "enum": [
+                "XY",
+                "XZ",
+                "YZ"
+              ],
+              "default": "XY"
+            }
+          },
+          "required": [
+            "plane"
+          ]
+        }
+      },
       {
         "name": "create-frame-house",
         "effect": "edit",
@@ -1183,7 +1206,8 @@
               "default": 8000,
               "minimum": 2000,
               "maximum": 30000,
-              "unit": "mm"
+              "unit": "mm",
+              "description": "Габарит здания вдоль локальной оси ширины выбранной плоскости."
             },
             "depth": {
               "type": "number",
@@ -1191,7 +1215,8 @@
               "default": 6000,
               "minimum": 2000,
               "maximum": 30000,
-              "unit": "mm"
+              "unit": "mm",
+              "description": "Габарит здания вдоль локальной оси глубины выбранной плоскости."
             },
             "storeys": {
               "type": "integer",
