@@ -4391,6 +4391,27 @@ fn build_assembly_detail_drawings(
     Ok(created)
 }
 
+#[derive(Clone, Copy)]
+enum WallBraceFace {
+    Front,
+    Rear,
+    Left,
+    Right,
+}
+
+// Для линии в плоскости стены локальная ось X профиля Frame Member
+// направлена по нормали к фасаду. Профиль bar центрируется на линии,
+// поэтому смещаем ось на половину толщины укосины наружу от стены.
+fn wall_brace_exterior_centerline(
+    face: WallBraceFace, width: f64, depth: f64, brace_thickness: f64
+) -> f64 {
+    match face {
+        WallBraceFace::Front | WallBraceFace::Left => -brace_thickness / 2.0,
+        WallBraceFace::Rear => depth + brace_thickness / 2.0,
+        WallBraceFace::Right => width + brace_thickness / 2.0,
+    }
+}
+
 fn build_wall_bracing(
     width: f64, depth: f64, wall_height: f64, sw: f64, sd: f64,
     bay_width: f64, brace_width: f64, brace_height: f64,
@@ -4408,11 +4429,12 @@ fn build_wall_bracing(
 
     // На каждой стене выбирается первый свободный пролёт. Пролёты с дверями
     // или окнами целиком пропускаются, чтобы укосина не пересекала проём.
+    // Оси укосин вынесены за наружную грань стены на половину толщины профиля.
     let walls = [
-        ("Передняя стена", width, sd / 2.0, 0.0, front, true, sd + sw),
-        ("Задняя стена", width, depth - sd / 2.0, 0.0, rear, true, sd + sw),
-        ("Левая стена", depth - 2.0 * sd, sd / 2.0, sd, left, false, sw),
-        ("Правая стена", depth - 2.0 * sd, width - sd / 2.0, sd, right, false, sw)
+        ("Передняя стена", width, wall_brace_exterior_centerline(WallBraceFace::Front, width, depth, brace_width), 0.0, front, true, sd + sw),
+        ("Задняя стена", width, wall_brace_exterior_centerline(WallBraceFace::Rear, width, depth, brace_width), 0.0, rear, true, sd + sw),
+        ("Левая стена", depth - 2.0 * sd, wall_brace_exterior_centerline(WallBraceFace::Left, width, depth, brace_width), sd, left, false, sw),
+        ("Правая стена", depth - 2.0 * sd, wall_brace_exterior_centerline(WallBraceFace::Right, width, depth, brace_width), sd, right, false, sw)
     ];
 
     for (name, length, fixed, offset, openings, along_x, margin) in walls {
