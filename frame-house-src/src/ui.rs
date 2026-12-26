@@ -24,12 +24,6 @@ fn add_cell(cells: &mut Vec<Datum>, row: usize, key: &str, value: Cell) {
     cells.push(Datum { path: format!("/stages/{row}/{key}"), value });
 }
 
-fn add_detail(cells: &mut Vec<Datum>, row: usize, name: &str, value: &str) {
-    cells.push(Datum { path: format!("/details/{row}/id"), value: Cell::Text(format!("detail-{row}")) });
-    cells.push(Datum { path: format!("/details/{row}/name"), value: Cell::Text(name.into()) });
-    cells.push(Datum { path: format!("/details/{row}/value"), value: Cell::Text(value.into()) });
-}
-
 fn workflow_status(document: &Value, index: usize) -> &'static str {
     match document.get("workflow")
         .and_then(|workflow| workflow.get("statuses"))
@@ -142,9 +136,6 @@ pub fn refresh_panels() -> UiResult<()> {
     ui::clear_data("project-tree")?;
     ui::set_data("project-tree", &tree)?;
 
-    let details = detail_rows(&document, "project");
-    ui::clear_data("stage-details")?;
-    ui::set_data("stage-details", &details)?;
     Ok(())
 }
 
@@ -247,7 +238,11 @@ impl crate::exports::craft::plugin::ui_provider::Guest for Plugin {
             ])},
             Node { widget: Widget::Table(tree_table) },
         ];
-        let detail_nodes = vec![Node { widget: Widget::Table(detail_table) }];
+        let detail_nodes = vec![
+            Node { widget: Widget::Group(vec![1, 2]) },
+            Node { widget: Widget::Text("Выберите этап в дереве проекта.".into()) },
+            Node { widget: Widget::Table(detail_table) },
+        ];
         Declarations {
             ui_version: 1,
             panels: vec![
