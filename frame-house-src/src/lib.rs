@@ -13,6 +13,7 @@ use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 
 mod svg_batch_adapter;
+mod foundation_stage;
 
 #[derive(Clone)]
 struct FrameMemberPath {
@@ -1849,6 +1850,11 @@ impl Opening {
 
 impl Guest for Plugin {
     fn execute(entry: String, params: String) -> Result<String, PluginError> {
+        if entry == "setup-frame-project" || entry == "create-foundation" {
+            let stage_params: Value = serde_json::from_str(&params)
+                .map_err(|e| invalid("params", format!("Не удалось прочитать параметры этапа: {e}")))?;
+            return foundation_stage::execute(&entry, &stage_params).map(|result| result.to_string());
+        }
         if entry == "prototype-box-batch-svg" {
             let prototype_params: Value = serde_json::from_str(&params)
                 .map_err(|e| invalid("params", format!("Не удалось прочитать параметры: {e}")))?;

@@ -1,10 +1,11 @@
 {
   "id": "solidcraft-frame",
   "name": "Каркасное строительство",
-  "version": "2.13.90",
+  "version": "2.13.91",
   "description": "Параметрическое проектирование каркасных домов: геометрия основания, стен, проёмов и кровли.",
   "capabilities": [
-    "commands@0.2"
+    "commands@0.2",
+    "storage@0.1"
   ],
   "runtime": {
     "module": "solidcraft-frame.wasm",
@@ -43,7 +44,10 @@
       "browser.reparent",
       "sketch.line",
       "solid.extrude",
-      "sketch.insert_svg"
+      "sketch.insert_svg",
+      "solid.cylinder",
+      "storage.get",
+      "storage.set"
     ],
     "entries": [
       {
@@ -1166,6 +1170,231 @@
           ],
           "x-solidcraft-field-order": "declared"
         }
+      },
+      {
+        "name": "setup-frame-project",
+        "effect": "edit",
+        "input_schema": {
+          "type": "object",
+          "properties": {
+            "width": {
+              "type": "number",
+              "title": "Ширина здания",
+              "default": 8000,
+              "minimum": 2000,
+              "maximum": 30000,
+              "unit": "mm"
+            },
+            "depth": {
+              "type": "number",
+              "title": "Глубина здания",
+              "default": 6000,
+              "minimum": 2000,
+              "maximum": 30000,
+              "unit": "mm"
+            },
+            "storeys": {
+              "type": "integer",
+              "title": "Количество этажей",
+              "default": 1,
+              "minimum": 1,
+              "maximum": 2
+            },
+            "origin_x": {
+              "type": "number",
+              "title": "Начало координат X",
+              "default": 0,
+              "unit": "mm"
+            },
+            "origin_y": {
+              "type": "number",
+              "title": "Начало координат Y",
+              "default": 0,
+              "unit": "mm"
+            },
+            "datum_z": {
+              "type": "number",
+              "title": "Базовая отметка Z",
+              "default": 0,
+              "unit": "mm"
+            }
+          }
+        }
+      },
+      {
+        "name": "create-foundation",
+        "effect": "edit",
+        "input_schema": {
+          "type": "object",
+          "properties": {
+            "foundation_type": {
+              "type": "string",
+              "title": "Тип фундамента",
+              "enum": [
+                "strip",
+                "piles",
+                "pile_grillage",
+                "slab",
+                "isolated_footings"
+              ],
+              "default": "strip"
+            },
+            "top_elevation": {
+              "type": "number",
+              "title": "Отметка верха фундамента",
+              "default": 0,
+              "unit": "mm"
+            },
+            "foundation_width": {
+              "type": "number",
+              "title": "Ширина ленты",
+              "default": 400,
+              "minimum": 100,
+              "maximum": 2000,
+              "unit": "mm",
+              "x-solidcraft-visible-when": {
+                "field": "foundation_type",
+                "eq": "strip"
+              }
+            },
+            "foundation_height": {
+              "type": "number",
+              "title": "Высота ленты",
+              "default": 700,
+              "minimum": 100,
+              "maximum": 3000,
+              "unit": "mm",
+              "x-solidcraft-visible-when": {
+                "field": "foundation_type",
+                "eq": "strip"
+              }
+            },
+            "pile_diameter": {
+              "type": "number",
+              "title": "Диаметр сваи",
+              "default": 300,
+              "minimum": 100,
+              "maximum": 1500,
+              "unit": "mm"
+            },
+            "pile_length": {
+              "type": "number",
+              "title": "Длина сваи",
+              "default": 2500,
+              "minimum": 500,
+              "maximum": 20000,
+              "unit": "mm"
+            },
+            "pile_count_x": {
+              "type": "integer",
+              "title": "Количество свай по X",
+              "default": 3,
+              "minimum": 1,
+              "maximum": 20
+            },
+            "pile_count_y": {
+              "type": "integer",
+              "title": "Количество свай по Y",
+              "default": 3,
+              "minimum": 1,
+              "maximum": 20
+            },
+            "grillage_width": {
+              "type": "number",
+              "title": "Ширина ростверка",
+              "default": 300,
+              "minimum": 100,
+              "maximum": 1500,
+              "unit": "mm",
+              "x-solidcraft-visible-when": {
+                "field": "foundation_type",
+                "eq": "pile_grillage"
+              }
+            },
+            "grillage_height": {
+              "type": "number",
+              "title": "Высота ростверка",
+              "default": 500,
+              "minimum": 100,
+              "maximum": 2000,
+              "unit": "mm",
+              "x-solidcraft-visible-when": {
+                "field": "foundation_type",
+                "eq": "pile_grillage"
+              }
+            },
+            "slab_thickness": {
+              "type": "number",
+              "title": "Толщина плиты",
+              "default": 200,
+              "minimum": 100,
+              "maximum": 1000,
+              "unit": "mm",
+              "x-solidcraft-visible-when": {
+                "field": "foundation_type",
+                "eq": "slab"
+              }
+            },
+            "footing_size_x": {
+              "type": "number",
+              "title": "Размер отдельной опоры по X",
+              "default": 600,
+              "minimum": 200,
+              "maximum": 3000,
+              "unit": "mm",
+              "x-solidcraft-visible-when": {
+                "field": "foundation_type",
+                "eq": "isolated_footings"
+              }
+            },
+            "footing_size_y": {
+              "type": "number",
+              "title": "Размер отдельной опоры по Y",
+              "default": 600,
+              "minimum": 200,
+              "maximum": 3000,
+              "unit": "mm",
+              "x-solidcraft-visible-when": {
+                "field": "foundation_type",
+                "eq": "isolated_footings"
+              }
+            },
+            "footing_height": {
+              "type": "number",
+              "title": "Высота отдельной опоры",
+              "default": 400,
+              "minimum": 100,
+              "maximum": 2000,
+              "unit": "mm",
+              "x-solidcraft-visible-when": {
+                "field": "foundation_type",
+                "eq": "isolated_footings"
+              }
+            },
+            "footing_count_x": {
+              "type": "integer",
+              "title": "Количество опор по X",
+              "default": 3,
+              "minimum": 1,
+              "maximum": 20,
+              "x-solidcraft-visible-when": {
+                "field": "foundation_type",
+                "eq": "isolated_footings"
+              }
+            },
+            "footing_count_y": {
+              "type": "integer",
+              "title": "Количество опор по Y",
+              "default": 3,
+              "minimum": 1,
+              "maximum": 20,
+              "x-solidcraft-visible-when": {
+                "field": "foundation_type",
+                "eq": "isolated_footings"
+              }
+            }
+          }
+        }
       }
     ],
     "limits": {
@@ -1173,7 +1402,8 @@
       "memory_mib": 64,
       "deadline_ms": 30000,
       "host_calls": 1024
-    }
+    },
+    "data_format": 1
   },
   "updates": {
     "github": "ArtemU1453/SolidCraft-Frame"
