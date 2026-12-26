@@ -4432,6 +4432,11 @@ fn build_wall_bracing(
         || !brace_height.is_finite() || brace_height <= 0.0 {
         return Err(invalid("wall_bracing", "Толщина и ширина укосины должны быть положительными."));
     }
+    if brace_width > sd + 1e-6 {
+        return Err(invalid("wall_bracing", format!(
+            "Толщина укосины ({brace_width:.1} мм) больше толщины стены ({sd:.1} мм). Уменьшите толщину укосины, чтобы она полностью утапливалась в каркас."
+        )));
+    }
 
     // Габариты стен в плоскости фасада. Укосина ставится в первом свободном
     // пролёте, а её торцы доводятся до наружных кромок нижней и верхней обвязок.
@@ -6164,6 +6169,22 @@ mod wall_brace_profile_tests {
         let axis = [1800.0, 2600.0];
         let edge = [points[3][0]-points[0][0], points[3][1]-points[0][1]];
         assert!((axis[0]*edge[0] + axis[1]*edge[1]).abs() < 1e-6);
+    }
+
+    #[test]
+    fn diagonal_profile_can_be_placed_exactly_between_plate_edges() {
+        let run = 1800.0_f64;
+        let height = 2700.0_f64;
+        let width = 100.0_f64;
+        let normal_z = run / (run * run + height * height).sqrt();
+        let half = width / 2.0;
+        let start = [100.0, half * normal_z];
+        let end = [1900.0, height - half * normal_z];
+        let points = wall_brace_profile_polygon(start, end, width).unwrap();
+        let min_z = points.iter().map(|p| p[1]).fold(f64::INFINITY, f64::min);
+        let max_z = points.iter().map(|p| p[1]).fold(f64::NEG_INFINITY, f64::max);
+        assert!(min_z.abs() < 1e-6);
+        assert!((max_z - height).abs() < 1e-6);
     }
 
     #[test]
