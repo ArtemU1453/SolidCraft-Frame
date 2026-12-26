@@ -1852,7 +1852,7 @@ impl Opening {
 
 impl Guest for Plugin {
     fn execute(entry: String, params: String) -> Result<String, PluginError> {
-        if entry == "refresh-frame-ui" || entry == "select-stage" {
+        if entry == "refresh-frame-ui" || entry == "select-stage" || entry == "open-stage-settings" {
             let ui_params: Value = serde_json::from_str(&params)
                 .map_err(|e| invalid("params", format!("Не удалось прочитать событие интерфейса: {e}")))?;
             return ui::execute(&entry, &ui_params).map(|result| result.to_string());
