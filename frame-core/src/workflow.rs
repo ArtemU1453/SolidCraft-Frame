@@ -87,7 +87,14 @@ impl ProjectWorkflow {
 
     pub fn complete(&mut self, stage: ConstructionStage) -> Result<(), String> {
         if !self.can_build(stage) {
-            let missing = stage.prerequisites().iter()
+            let required: Vec<ConstructionStage> = if stage == ConstructionStage::Roof
+                && (self.status(ConstructionStage::InterfloorFrame) != StageStatus::NotStarted
+                    || self.status(ConstructionStage::UpperFloorWalls) != StageStatus::NotStarted) {
+                vec![ConstructionStage::UpperFloorWalls]
+            } else {
+                stage.prerequisites().to_vec()
+            };
+            let missing = required.iter()
                 .filter(|dependency| self.status(**dependency) != StageStatus::Complete)
                 .map(|dependency| dependency.title())
                 .collect::<Vec<_>>().join(", ");
@@ -141,12 +148,18 @@ mod tests {
 
     #[test]
     fn upper_floor_requires_interfloor_stage_but_single_storey_roof_does_not() {
-        let mut workflow = ProjectWorkflow::default();
-        workflow.complete(ConstructionStage::ProjectSetup).unwrap();
-        workflow.complete(ConstructionStage::Foundation).unwrap();
-        workflow.complete(ConstructionStage::FloorFrame).unwrap();
-        workflow.complete(ConstructionStage::FirstFloorWalls).unwrap();
-        assert!(workflow.can_build(ConstructionStage::Roof));
-        assert!(!workflow.can_build(ConstructionStage::UpperFloorWalls));
+        let mut single_storey = ProjectWorkflow::default();
+        single_storey.complete(ConstructionStage::ProjectSetup).unwrap();
+        single_storey.complete(ConstructionStage::Foundation).unwrap();
+        single_storey.complete(ConstructionStage::FloorFrame).unwrap();
+        single_storey.complete(ConstructionStage::FirstFloorWalls).unwrap();
+        assert!(single_storey.can_build(ConstructionStage::Roof));
+
+        let mut two_storey = single_storey.clone();
+        two_storey.complete(ConstructionStage::InterfloorFrame).unwrap();
+        assert!(!two_storey.can_build(ConstructionStage::Roof));
+        assert!(two_storey.complete(ConstructionStage::Roof).unwrap_err().contains("Стены верхнего этажа"));
+        two_storey.complete(ConstructionStage::UpperFloorWalls).unwrap();
+        assert!(two_storey.can_build(ConstructionStage::Roof));
     }
 }
