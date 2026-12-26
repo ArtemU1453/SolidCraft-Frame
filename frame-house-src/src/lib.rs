@@ -4436,16 +4436,16 @@ fn build_wall_bracing(
     // Габариты стен в плоскости фасада. Укосина ставится в первом свободном
     // пролёте, а её торцы доводятся до наружных кромок нижней и верхней обвязок.
     let walls = [
-        ("Передняя стена", width, 0.0, 0.0, front, true, sd + sw, WallBraceFace::Front),
-        ("Задняя стена", width, 0.0, 0.0, rear, true, sd + sw, WallBraceFace::Rear),
-        ("Левая стена", depth - 2.0 * sd, sd, 0.0, left, false, sw, WallBraceFace::Left),
-        ("Правая стена", depth - 2.0 * sd, sd, 0.0, right, false, sw, WallBraceFace::Right)
+        ("Передняя стена", width, 0.0, front, true, sd + sw, WallBraceFace::Front),
+        ("Задняя стена", width, 0.0, rear, true, sd + sw, WallBraceFace::Rear),
+        ("Левая стена", depth - 2.0 * sd, sd, left, false, sw, WallBraceFace::Left),
+        ("Правая стена", depth - 2.0 * sd, sd, right, false, sw, WallBraceFace::Right)
     ];
 
     let all_body_names = current_body_names()?;
     let mut created = 0u32;
 
-    for (label, length, offset, _unused, openings, along_x, margin, face) in walls {
+    for (label, length, offset, openings, along_x, margin, face) in walls {
         let start = margin;
         let end = length - margin;
         let mut position = start;
