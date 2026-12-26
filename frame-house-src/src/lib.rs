@@ -4391,6 +4391,30 @@ fn build_assembly_detail_drawings(
     Ok(created)
 }
 
+fn wall_brace_centerline(
+    start_u: f64, end_u: f64, wall_height: f64, profile_width: f64
+) -> Result<([f64; 2], [f64; 2]), &'static str> {
+    let run = end_u - start_u;
+    if !run.is_finite() || run <= 0.0
+        || !wall_height.is_finite() || wall_height <= 0.0
+        || !profile_width.is_finite() || profile_width <= 0.0
+        || profile_width >= wall_height {
+        return Err("некорректные габариты пролёта или укосины");
+    }
+    // Итерационно учитываем изменение наклона после смещения торцов:
+    // торцевые кромки профиля должны точно попасть в z=0 и z=wall_height.
+    let mut normal_z = run / (run * run + wall_height * wall_height).sqrt();
+    for _ in 0..12 {
+        let center_rise = wall_height - profile_width * normal_z;
+        normal_z = run / (run * run + center_rise * center_rise).sqrt();
+    }
+    let half = profile_width / 2.0;
+    Ok((
+        [start_u, half * normal_z],
+        [end_u, wall_height - half * normal_z],
+    ))
+}
+
 // Контур укосины в плоскости стены. Профиль имеет ширину в плоскости
 // стены и толщину по глубине стены; торцы перпендикулярны оси укосины.
 fn wall_brace_profile_polygon(
@@ -4472,13 +4496,11 @@ fn build_wall_bracing(
         // Профиль шириной brace_height занимает плоскость стены, а глубина
         // выборки и самой доски равна brace_width. Концы смещены так, чтобы
         // нижняя и верхняя кромки профиля точно совпали с границами обвязок.
-        let dx = bay_end - bay_start;
-        let dz = wall_height;
-        let axis_length = (dx * dx + dz * dz).sqrt();
-        let normal_z = dx / axis_length;
-        let half_profile = brace_height / 2.0;
-        let p1 = [bay_start + offset, half_profile * normal_z];
-        let p2 = [bay_end + offset, wall_height - half_profile * normal_z];
+        let (p1_local, p2_local) = wall_brace_centerline(
+            bay_start, bay_end, wall_height, brace_height
+        ).map_err(|reason| invalid("wall_bracing", format!("Укосина стены «{label}»: {reason}.")))?;
+        let p1 = [p1_local[0] + offset, p1_local[1]];
+        let p2 = [p2_local[0] + offset, p2_local[1]];
         let polygon = wall_brace_profile_polygon(p1, p2, brace_height)
             .map_err(|reason| invalid("wall_bracing", format!("Укосина стены «{label}»: {reason}.")))?;
 
@@ -6156,7 +6178,7 @@ mod gable_birdsmouth_tests {
 
 #[cfg(test)]
 mod wall_brace_profile_tests {
-    use super::wall_brace_profile_polygon;
+    use super::{wall_brace_centerline, wall_brace_profile_polygon};
 
     #[test]
     fn diagonal_brace_has_constant_width_and_mitered_ends() {
@@ -6176,10 +6198,7 @@ mod wall_brace_profile_tests {
         let run = 1800.0_f64;
         let height = 2700.0_f64;
         let width = 100.0_f64;
-        let normal_z = run / (run * run + height * height).sqrt();
-        let half = width / 2.0;
-        let start = [100.0, half * normal_z];
-        let end = [1900.0, height - half * normal_z];
+        let (start, end) = wall_brace_centerline(100.0, 1900.0, height, width).unwrap();
         let points = wall_brace_profile_polygon(start, end, width).unwrap();
         let min_z = points.iter().map(|p| p[1]).fold(f64::INFINITY, f64::min);
         let max_z = points.iter().map(|p| p[1]).fold(f64::NEG_INFINITY, f64::max);
